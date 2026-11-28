@@ -1,6 +1,5 @@
 use crate::plugins::screens::ScreenState;
 use bevy::{
-    app::AppExit,
     input::{keyboard::Key, keyboard::KeyboardInput, ButtonState},
     input_focus::InputFocus,
     prelude::*,
@@ -110,7 +109,7 @@ fn nav_escape_system(
     mut focus_cleared_events: MessageReader<PuzzleCellFocusCleared>,
     current_screen: Option<Res<State<ScreenState>>>,
     mut next_screen: Option<ResMut<NextState<ScreenState>>>,
-    mut commands: Commands,
+    #[cfg(not(target_family = "wasm"))] mut commands: Commands,
 ) {
     let focus_cleared = !focus_cleared_events.is_empty();
     focus_cleared_events.clear();
@@ -133,7 +132,9 @@ fn nav_escape_system(
     if let Some(screen_state) = current_screen.as_ref() {
         match screen_state.get() {
             ScreenState::Home => {
-                commands.write_message(AppExit::Success);
+                // Exiting the browser event loop leaves an unresponsive canvas.
+                #[cfg(not(target_family = "wasm"))]
+                commands.write_message(bevy::app::AppExit::Success);
             }
             _ => {
                 if let Some(ref mut next) = next_screen {
@@ -148,6 +149,32 @@ fn nav_escape_system(
 mod tests {
     use super::*;
     use bevy::state::app::StatesPlugin;
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn escape_on_home_only_exits_the_native_app() {
+        let mut app = App::new();
+        app.add_plugins(StatesPlugin)
+            .init_state::<ScreenState>()
+            .add_message::<KeyboardInput>()
+            .add_plugins(nav_plugin);
+        app.update();
+
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::Escape,
+            logical_key: Key::Escape,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        app.update();
+
+        #[cfg(target_family = "wasm")]
+        assert_eq!(app.should_exit(), None);
+        #[cfg(not(target_family = "wasm"))]
+        assert_eq!(app.should_exit(), Some(bevy::app::AppExit::Success));
+    }
 
     #[cfg_attr(not(target_family = "wasm"), test)]
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
