@@ -13,6 +13,7 @@ use crate::{
                 PUZZLE_CELL_NEIGHBOR_HIGHLIGHT_COLOR,
             },
             clipboard::ClipboardResource,
+            svg::{icon_label, SvgIcon},
             theme::{
                 node::{
                     ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect,
@@ -89,8 +90,8 @@ type PuzzleCellHighlightQuery<'w, 's> = Query<
     With<PuzzleCell>,
 >;
 
-const COPY_ICON: &str = "❐";
-const CHECK_ICON: &str = "✔";
+const COPY_ICON: &str = "icons/copy.svg";
+const CHECK_ICON: &str = "icons/check.svg";
 
 pub fn game_plugin(app: &mut App) {
     app.add_message::<PuzzleCellEdited>()
@@ -181,12 +182,11 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
                 Node {
                     width: Val::Px(80.0),
                     height: Val::Px(60.0),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
                     flex_shrink: 0.0,
                     ..default()
                 },
-                "⏸",
+                "icons/pause.svg",
+                "Pause",
             ),
         ));
         if classic_grid.is_some() {
@@ -235,12 +235,15 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
                             ),
                             (
                                 SeedCopyIcon,
-                                ThemedTextColor,
-                                ThemedFontWeight::Symbolic,
-                                Text::from(COPY_ICON),
-                                TextFont::from_font_size(22.0),
-                                TextLayout::new_with_justify(Justify::Right),
-                            )
+                                SvgIcon::new(COPY_ICON).with_preload(CHECK_ICON),
+                                Node {
+                                    width: Val::Px(24.0),
+                                    height: Val::Px(24.0),
+                                    flex_shrink: 0.0,
+                                    ..default()
+                                },
+                            ),
+                            icon_label("Copy seed"),
                         ],
                     ));
                 });
@@ -385,7 +388,7 @@ fn game_timer_system(
 
 fn seed_button_interaction_system(
     mut interaction_query: SeedButtonInteractionQuery,
-    mut icon_query: Query<(Entity, &mut Text), With<SeedCopyIcon>>,
+    mut icon_query: Query<(Entity, &mut SvgIcon), With<SeedCopyIcon>>,
     mut clipboard: ResMut<ClipboardResource>,
     puzzle_settings: Res<PuzzleSettings>,
     mut commands: Commands,
@@ -400,8 +403,8 @@ fn seed_button_interaction_system(
         }
 
         for child in children.iter() {
-            if let Ok((icon_entity, mut icon_text)) = icon_query.get_mut(child) {
-                icon_text.0 = CHECK_ICON.to_string();
+            if let Ok((icon_entity, mut icon)) = icon_query.get_mut(child) {
+                icon.source = CHECK_ICON;
                 commands
                     .entity(icon_entity)
                     .insert(SeedCopyFeedbackTimer(Timer::from_seconds(
@@ -416,11 +419,11 @@ fn seed_button_interaction_system(
 fn seed_copy_feedback_system(
     time: Res<Time>,
     mut commands: Commands,
-    mut query: Query<(Entity, &mut SeedCopyFeedbackTimer, &mut Text), With<SeedCopyIcon>>,
+    mut query: Query<(Entity, &mut SeedCopyFeedbackTimer, &mut SvgIcon), With<SeedCopyIcon>>,
 ) {
-    for (entity, mut feedback_timer, mut text) in &mut query {
+    for (entity, mut feedback_timer, mut icon) in &mut query {
         if feedback_timer.0.tick(time.delta()).is_finished() {
-            text.0 = COPY_ICON.to_string();
+            icon.source = COPY_ICON;
             commands.entity(entity).remove::<SeedCopyFeedbackTimer>();
         }
     }

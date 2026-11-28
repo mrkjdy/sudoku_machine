@@ -74,9 +74,3 @@ the [LICENSE.txt](LICENSE.txt) file for details.
 The fonts located in `assets/fonts/` are licensed under the **SIL Open Font
 License (OFL)**. For more information, see
 [`assets/fonts/LICENSE-OpenFont.txt`](assets/fonts/LICENSE-OpenFont.txt)
-
-#### Icons
-
-The icons located in `assets/icons/` are part of **Heroicons**, which are
-licensed under the **MIT License**. For more information, see
-[`assets/icons/LICENSE-Heroicons.txt`](assets/icons/LICENSE-Heroicons.txt).

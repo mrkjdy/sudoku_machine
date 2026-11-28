@@ -8,10 +8,8 @@ use bevy::{
 
 use super::common::{
     bundles::puzzle_cell::{puzzle_cell_input_system, PuzzleCellFocusCleared},
-    theme::{
-        node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
-        text::{ThemedFontWeight, ThemedTextColor},
-    },
+    svg::{icon_label, SvgIcon},
+    theme::node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
 };
 
 pub fn nav_plugin(app: &mut App) {
@@ -48,28 +46,34 @@ fn nav_setup(mut commands: Commands) {
                 height: Val::Px(60.0),
                 ..default()
             },
-            "🡠",
+            "icons/back.svg",
+            "Back",
         ),
     ));
 }
 
-pub(super) fn nav_button_bundle(node: Node, icon: &str) -> impl Bundle {
-    // TODO - use SVGs instead of text
-    let nav_button_icon_bundle = (
-        Text::new(icon),
-        TextFont::from_font_size(50.0),
-        ThemedFontWeight::Symbolic,
-        ThemedTextColor,
-        TextLayout::new_with_justify(Justify::Center),
-        Node {
-            width: Val::Percent(100.0),
-            height: Val::Percent(100.0),
-            margin: UiRect::top(Val::Px(4.0)),
-            ..default()
-        },
-    );
-
-    (NavButton, node, children![nav_button_icon_bundle])
+pub(super) fn nav_button_bundle(
+    mut node: Node,
+    icon: &'static str,
+    label: &'static str,
+) -> impl Bundle {
+    node.justify_content = JustifyContent::Center;
+    node.align_items = AlignItems::Center;
+    (
+        NavButton,
+        node,
+        children![
+            (
+                SvgIcon::new(icon),
+                Node {
+                    width: Val::Px(40.0),
+                    height: Val::Px(40.0),
+                    ..default()
+                },
+            ),
+            icon_label(label),
+        ],
+    )
 }
 
 type NavButtonInteractionQuery<'w, 's> = Query<
