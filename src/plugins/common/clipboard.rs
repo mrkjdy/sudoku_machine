@@ -11,9 +11,9 @@ use wasm_bindgen_futures::JsFuture;
 use web_sys::{console, DomException, Event};
 
 #[cfg(not(target_family = "wasm"))]
-#[derive(Resource)]
+#[derive(Resource, Default)]
 pub struct ClipboardResource {
-    native_clipboard: arboard::Clipboard,
+    native_clipboard: Option<arboard::Clipboard>,
 }
 
 #[cfg(target_family = "wasm")]
@@ -28,34 +28,23 @@ thread_local! {
     static TOUCH_END_HANDLER: RefCell<Option<Closure<dyn FnMut(Event)>>> = RefCell::new(None);
 }
 
-#[cfg(not(target_family = "wasm"))]
-impl Default for ClipboardResource {
-    fn default() -> Self {
-        Self {
-            native_clipboard: arboard::Clipboard::new().expect("Failed to create native clipboard"),
-        }
-    }
-}
-
 impl ClipboardResource {
     #[cfg(not(target_family = "wasm"))]
-    fn native_write_text(&mut self, val: String) {
-        self.native_clipboard
-            .set_text(val)
-            .expect("Failed to write text to native clipboard");
-    }
-
-    #[cfg(not(target_family = "wasm"))]
-    fn native_read_text(&mut self) -> String {
-        self.native_clipboard
-            .get_text()
-            .expect("Failed to read text from native clipboard")
+    fn native_clipboard(&mut self) -> Result<&mut arboard::Clipboard, arboard::Error> {
+        match &mut self.native_clipboard {
+            Some(clipboard) => Ok(clipboard),
+            slot @ None => Ok(slot.insert(arboard::Clipboard::new()?)),
+        }
     }
 
     #[cfg(target_family = "wasm")]
     fn wasm_get_clipboard() -> Result<web_sys::Clipboard, JsValue> {
         let window = web_sys::window().ok_or_else(|| JsValue::from_str("Failed to get window"))?;
-        Ok(window.navigator().clipboard())
+        let clipboard = window.navigator().clipboard();
+        if clipboard.is_null() || clipboard.is_undefined() {
+            return Err(JsValue::from_str("navigator.clipboard unavailable"));
+        }
+        Ok(clipboard)
     }
 
     #[cfg(target_family = "wasm")]
@@ -111,12 +100,12 @@ impl ClipboardResource {
     }
 
     #[cfg(target_family = "wasm")]
-    fn start_clipboard_write(text: String, clear_pending_on_success: bool) {
+    fn start_clipboard_write(text: String, clear_pending_on_success: bool) -> bool {
         let clipboard = match Self::wasm_get_clipboard() {
             Ok(clipboard) => clipboard,
             Err(error) => {
                 console::error_2(&"navigator.clipboard unavailable: ".into(), &error);
-                return;
+                return false;
             }
         };
 
@@ -147,49 +136,64 @@ impl ClipboardResource {
                 }
             }
         });
+        true
     }
 
     #[cfg(target_family = "wasm")]
-    fn wasm_write_text(val: impl Into<String>) {
+    fn wasm_write_text(text: String) -> bool {
         Self::ensure_wasm_event_handlers();
 
-        let text = val.into();
         PENDING_COPY_TEXT.with(|pending| {
             *pending.borrow_mut() = Some(text.clone());
         });
 
-        Self::start_clipboard_write(text, true);
+        Self::start_clipboard_write(text, true)
     }
 
     #[cfg(target_family = "wasm")]
-    pub(crate) async fn wasm_read_text() -> String {
-        let clipboard = Self::wasm_get_clipboard().expect("Failed to access wasm clipboard");
+    pub(crate) async fn wasm_read_text() -> Result<String, JsValue> {
+        let clipboard = Self::wasm_get_clipboard()?;
         JsFuture::from(clipboard.read_text())
-            .await
-            .expect("Failed to read text from wasm clipboard")
+            .await?
             .as_string()
-            .expect("Failed to convert wasm clipboard data to string")
+            .ok_or_else(|| JsValue::from_str("Browser clipboard did not return text"))
     }
 
-    /// Copies the given text to the clipboard.
-    pub fn copy(&mut self, into_text: impl Into<String>) {
+    /// Returns whether a native copy succeeded or a browser copy was started.
+    pub fn copy(&mut self, into_text: impl Into<String>) -> bool {
         let text = into_text.into();
 
         #[cfg(not(target_family = "wasm"))]
         {
-            self.native_write_text(text.clone());
+            match self
+                .native_clipboard()
+                .and_then(|clipboard| clipboard.set_text(text))
+            {
+                Ok(()) => true,
+                Err(error) => {
+                    warn!("Failed to write to the system clipboard: {error}");
+                    false
+                }
+            }
         }
 
         #[cfg(target_family = "wasm")]
         {
-            Self::wasm_write_text(text);
+            Self::wasm_write_text(text)
         }
     }
 
     /// Pastes the text from the clipboard into the given text reference.
     #[cfg(not(target_family = "wasm"))]
     pub fn native_paste(&mut self, destination: &mut String) {
-        destination.push_str(&self.native_read_text());
+        match self
+            .native_clipboard()
+            .and_then(arboard::Clipboard::get_text)
+        {
+            Ok(text) => destination.push_str(&text),
+            Err(arboard::Error::ContentNotAvailable) => {}
+            Err(error) => warn!("Failed to read the system clipboard: {error}"),
+        }
     }
 }
 
@@ -249,10 +253,68 @@ mod tests {
         export function next_browser_task() {
             return new Promise(resolve => setTimeout(resolve, 0));
         }
+
+        export function reject_clipboard_read() {
+            const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+            let reads = 0;
+            Object.defineProperty(navigator, 'clipboard', {
+                configurable: true,
+                value: {
+                    readText() {
+                        reads++;
+                        return Promise.reject(new DOMException('Test rejection', 'NotAllowedError'));
+                    },
+                },
+            });
+            return () => {
+                if (original) Object.defineProperty(navigator, 'clipboard', original);
+                else delete navigator.clipboard;
+                return reads;
+            };
+        }
     ")]
     extern "C" {
         fn reject_first_clipboard_write() -> js_sys::Function;
+        fn reject_clipboard_read() -> js_sys::Function;
         fn next_browser_task() -> js_sys::Promise;
+    }
+
+    #[wasm_bindgen_test]
+    async fn rejected_paste_preserves_seed_and_allows_typing() {
+        let restore_clipboard = reject_clipboard_read();
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, InputPlugin, focus_plugin, text_input_plugin));
+        let input = app
+            .world_mut()
+            .spawn(text_input_bundle(TextInputBundleOptions::default()))
+            .id();
+        *app.world_mut().get_mut::<Interaction>(input).unwrap() = Interaction::Pressed;
+        press_key(
+            &mut app,
+            KeyCode::KeyE,
+            Key::Character("example-seed".into()),
+        );
+        press_key(&mut app, KeyCode::ControlLeft, Key::Control);
+        press_key(&mut app, KeyCode::KeyV, Key::Character("v".into()));
+        app.update();
+        JsFuture::from(next_browser_task()).await.unwrap();
+        app.update();
+
+        let reads = restore_clipboard.call0(&JsValue::UNDEFINED).unwrap();
+        assert_eq!(reads.as_f64(), Some(1.0));
+        assert_eq!(
+            app.world().get::<TextInputContainer>(input).unwrap().value,
+            "example-seed"
+        );
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::ControlLeft);
+        press_key(&mut app, KeyCode::KeyX, Key::Character("x".into()));
+        assert_eq!(
+            app.world().get::<TextInputContainer>(input).unwrap().value,
+            "example-seedx"
+        );
     }
 
     #[wasm_bindgen_test]

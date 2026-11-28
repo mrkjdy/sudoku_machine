@@ -395,7 +395,9 @@ fn seed_button_interaction_system(
             continue;
         }
 
-        clipboard.copy(puzzle_settings.seed.clone());
+        if !clipboard.copy(&puzzle_settings.seed) {
+            continue;
+        }
 
         for child in children.iter() {
             if let Ok((icon_entity, mut icon_text)) = icon_query.get_mut(child) {
