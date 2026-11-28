@@ -1,6 +1,6 @@
 use bevy::{
     input::{keyboard::Key, keyboard::KeyboardInput, ButtonState},
-    input_focus::InputFocus,
+    input_focus::{FocusCause, InputFocus},
     prelude::*,
 };
 
@@ -237,7 +237,7 @@ pub fn puzzle_cell_input_system(
             if let Some(new_focus) =
                 find_cell_entity(&cell_query, new_row as usize, new_col as usize)
             {
-                input_focus.set(new_focus);
+                input_focus.set(new_focus, FocusCause::Navigated);
                 board.last_focused_cell = Some(new_focus);
             }
         }
@@ -281,7 +281,7 @@ pub fn puzzle_cell_input_system(
     }
 
     if !has_current_focus {
-        input_focus.set(target_entity);
+        input_focus.set(target_entity, FocusCause::Navigated);
     }
 }
 

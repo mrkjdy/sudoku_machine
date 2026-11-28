@@ -165,7 +165,7 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
                 width: Val::Percent(100.0),
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
-                justify_content: JustifyContent::SpaceBetween,
+                justify_content: JustifyContent::FlexStart,
                 flex_wrap: FlexWrap::Wrap,
                 row_gap: Val::Px(12.0),
                 column_gap: Val::Px(16.0),
@@ -207,7 +207,7 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
                         TextFont::from_font_size(30.0),
                         ThemedFontWeight::Bold,
                         ThemedTextColor,
-                        TextLayout::new_with_justify(Justify::Center),
+                        TextLayout::justify(Justify::Center),
                     ));
                     info.spawn((
                         SeedButton,
@@ -231,7 +231,7 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
                                 ThemedFontWeight::Regular,
                                 Text::from(puzzle_settings.seed.clone()),
                                 TextFont::from_font_size(20.0),
-                                TextLayout::new_with_justify(Justify::Left),
+                                TextLayout::justify(Justify::Left),
                             ),
                             (
                                 SeedCopyIcon,
@@ -255,6 +255,11 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::FlexEnd,
                 justify_content: JustifyContent::Center,
+                margin: UiRect::left(if classic_grid.is_some() {
+                    Val::ZERO
+                } else {
+                    Val::Auto
+                }),
                 padding: UiRect::all(Val::Px(12.0)),
                 row_gap: Val::Px(4.0),
                 flex_shrink: 0.0,
@@ -270,7 +275,7 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
                 ThemedFontWeight::Bold,
                 Text::from("0:00"),
                 TextFont::from_font_size(28.0),
-                TextLayout::new_with_justify(Justify::Right),
+                TextLayout::justify(Justify::Right),
             )],
         ));
     });
@@ -312,7 +317,7 @@ fn game_header_layout_system(
     header_query: Query<(Entity, &ComputedNode, &Children), With<GameHeader>>,
     nav_query: Query<(Entity, &ComputedNode), With<NavButtonGameLayout>>,
     title_query: Query<(Entity, &ComputedNode), With<GameTitleSeedGroup>>,
-    timer_query: Query<(Entity, &ComputedNode), With<GameTimerContainer>>,
+    mut timer_query: Query<(Entity, &ComputedNode, &mut Node), With<GameTimerContainer>>,
 ) {
     let Ok((header_entity, header_node, header_children)) = header_query.single() else {
         return;
@@ -323,7 +328,7 @@ fn game_header_layout_system(
     let Ok((title_entity, title_node)) = title_query.single() else {
         return;
     };
-    let Ok((timer_entity, timer_node)) = timer_query.single() else {
+    let Ok((timer_entity, timer_node, mut timer_style)) = timer_query.single_mut() else {
         return;
     };
 
@@ -342,7 +347,8 @@ fn game_header_layout_system(
     const HEADER_COLUMN_GAP: f32 = 16.0;
     let total_required = nav_width + title_width + timer_width + (2.0 * HEADER_COLUMN_GAP);
 
-    let desired_children: [Entity; 3] = if total_required <= available_width {
+    let fits_one_row = total_required <= available_width;
+    let desired_children: [Entity; 3] = if fits_one_row {
         [nav_entity, title_entity, timer_entity]
     } else {
         [nav_entity, timer_entity, title_entity]
@@ -359,6 +365,8 @@ fn game_header_layout_system(
     };
 
     if needs_reorder {
+        // Use auto margins to align each row without also distributing space via SpaceBetween.
+        timer_style.margin.left = if fits_one_row { Val::ZERO } else { Val::Auto };
         commands
             .entity(header_entity)
             .replace_children(&desired_children);
