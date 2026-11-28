@@ -1,20 +1,21 @@
 use bevy::{ecs::spawn::SpawnIter, prelude::*};
-use strum_macros::Display;
 
-use crate::plugins::common::theme::{
-    node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
-    text::{ThemedFontWeight, ThemedTextColor},
+use crate::plugins::common::{
+    svg::SvgIcon,
+    theme::{
+        node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
+        text::{ThemedFontWeight, ThemedTextColor},
+    },
 };
 
 pub fn dropdown_plugin(app: &mut App) {
     app.add_systems(
         Update,
         (
-            dropdown_button_text_system,
+            dropdown_button_text_system.after(dropdown_list_selection_system),
             dropdown_list_selection_system,
-            dropdown_list_visibility_system,
-            dropdown_button_icon_system,
-            dropdown_list_position_system,
+            dropdown_list_visibility_system.after(dropdown_list_selection_system),
+            dropdown_button_icon_system.after(dropdown_list_visibility_system),
         ),
     );
 }
@@ -24,39 +25,6 @@ pub fn dropdown_plugin(app: &mut App) {
 pub struct DropdownContainer {
     pub selected: usize,
     pub options: Vec<String>,
-}
-
-#[derive(Default, Display)]
-enum DropdownIcon {
-    #[default]
-    #[strum(to_string = "v")]
-    Closed,
-    #[strum(to_string = "^")]
-    Open,
-}
-
-impl From<DropdownIcon> for String {
-    fn from(value: DropdownIcon) -> Self {
-        value.to_string()
-    }
-}
-
-#[derive(Display)]
-enum SelectionIcon {
-    #[strum(to_string = "*")]
-    Selected,
-    #[strum(to_string = "")]
-    Unselected,
-}
-
-impl From<bool> for SelectionIcon {
-    fn from(b: bool) -> Self {
-        if b {
-            SelectionIcon::Selected
-        } else {
-            SelectionIcon::Unselected
-        }
-    }
 }
 
 #[derive(Component)]
@@ -74,7 +42,6 @@ struct DropdownButton;
 struct DropdownButtonText;
 
 #[derive(Component)]
-#[require(Text, ThemedFontWeight::Regular, ThemedTextColor)]
 struct DropdownButtonIcon;
 
 #[derive(Component)]
@@ -96,7 +63,6 @@ struct DropdownListItem(usize);
 struct DropdownListItemText;
 
 #[derive(Component)]
-#[require(Text, ThemedFontWeight::Regular, ThemedTextColor)]
 struct DropdownListItemIcon;
 
 struct DropdownButtonBundleOptions {
@@ -124,14 +90,19 @@ fn dropdown_button_bundle(options: DropdownButtonBundleOptions) -> impl Bundle {
     let dropdown_button_text_bundle = (
         DropdownButtonText,
         Text::new(text),
-        text_font.clone(),
+        text_font,
         button_text_node,
     );
 
     let dropdown_button_icon_bundle = (
         DropdownButtonIcon,
-        Text::new(DropdownIcon::Closed.to_string()),
-        text_font,
+        SvgIcon::new("icons/chevron-down.svg"),
+        Node {
+            width: Val::Px(18.0),
+            height: Val::Px(18.0),
+            flex_shrink: 0.0,
+            ..default()
+        },
     );
 
     (
@@ -163,12 +134,22 @@ fn dropdown_list_item_bundle(options: DropdownListItemBundleOptions) -> impl Bun
         selected,
     } = options;
 
-    let dropdown_list_item_text = (DropdownListItemText, Text::new(text), text_font.clone());
+    let dropdown_list_item_text = (DropdownListItemText, Text::new(text), text_font);
 
     let dropdown_list_item_icon = (
         DropdownListItemIcon,
-        Text::new(SelectionIcon::from(selected).to_string()),
-        text_font,
+        SvgIcon::new("icons/check.svg"),
+        Node {
+            width: Val::Px(18.0),
+            height: Val::Px(18.0),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        if selected {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        },
     );
 
     (
@@ -214,6 +195,7 @@ fn dropdown_list_bundle(options: DropdownListBundleOptions) -> impl Bundle {
         DropdownList,
         Node {
             position_type: PositionType::Absolute,
+            top: Val::Percent(100.0),
             flex_direction: FlexDirection::Column,
             width: Val::Percent(100.0),
             ..list_node
@@ -295,7 +277,7 @@ fn dropdown_button_icon_system(
     list_query: Query<(&ChildOf, &Visibility), (Changed<Visibility>, With<DropdownList>)>,
     container_query: Query<&Children, With<DropdownContainer>>,
     button_query: Query<&Children, With<DropdownButton>>,
-    mut button_icon_query: Query<&mut Text, With<DropdownButtonIcon>>,
+    mut button_icon_query: Query<&mut ImageNode, With<DropdownButtonIcon>>,
 ) {
     for (list_childof, list_visibility) in list_query.iter() {
         // Get the container and its children
@@ -307,11 +289,7 @@ fn dropdown_button_icon_system(
         // Set the corresponding icon
         let button_icon_id = button_children[1];
         let mut button_icon = button_icon_query.get_mut(button_icon_id).unwrap();
-        button_icon.0 = match *list_visibility {
-            Visibility::Visible => DropdownIcon::Open,
-            _ => DropdownIcon::Closed,
-        }
-        .to_string();
+        button_icon.flip_y = *list_visibility == Visibility::Visible;
     }
 }
 
@@ -355,7 +333,7 @@ fn dropdown_list_selection_system(
     list_query: Query<(&ChildOf, &Children), With<DropdownList>>,
     mut container_query: Query<&mut DropdownContainer>,
     previous_list_item_query: Query<&Children, With<DropdownListItem>>,
-    mut list_item_icon_query: Query<&mut Text, With<DropdownListItemIcon>>,
+    mut list_item_icon_query: Query<&mut Visibility, With<DropdownListItemIcon>>,
 ) {
     for (interaction, childof, list_item, interacted_list_item_children) in
         interacted_list_item_query.iter()
@@ -377,7 +355,7 @@ fn dropdown_list_selection_system(
             let mut previous_list_item_icon = list_item_icon_query
                 .get_mut(previous_list_item_icon_id)
                 .unwrap();
-            previous_list_item_icon.0 = SelectionIcon::Unselected.to_string();
+            *previous_list_item_icon = Visibility::Hidden;
         }
         // Change the selected option in the container
         dropdown_container.selected = list_item.0;
@@ -386,25 +364,58 @@ fn dropdown_list_selection_system(
         let mut pressed_list_item_icon = list_item_icon_query
             .get_mut(pressed_list_item_icon_id)
             .unwrap();
-        pressed_list_item_icon.0 = SelectionIcon::Selected.to_string();
-    }
-}
-
-#[allow(clippy::type_complexity)]
-fn dropdown_list_position_system(
-    button_query: Query<
-        (&ChildOf, &Node),
-        (Changed<Node>, With<DropdownButton>, Without<DropdownList>),
-    >,
-    container_query: Query<&Children, With<DropdownContainer>>,
-    mut list_query: Query<&mut Node, With<DropdownList>>,
-) {
-    for (button_childof, button_node) in button_query.iter() {
-        let container_id = button_childof.parent();
-        let container_children = container_query.get(container_id).unwrap();
-        let mut list_style = list_query.get_mut(container_children[1]).unwrap();
-        list_style.top = button_node.height;
+        *pressed_list_item_icon = Visibility::Inherited;
     }
 }
 
 // TODO - System to change focus back to dropdown button after clicking a list option?
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn checkmark_moves_to_the_selected_option() {
+        let mut app = App::new();
+        app.add_plugins(dropdown_plugin);
+        let world = app.world_mut();
+        let dropdown = world
+            .spawn(dropdown_bundle(DropdownBundleOptions {
+                options: vec!["First".into(), "Second".into()],
+                ..default()
+            }))
+            .id();
+        let list = world.get::<Children>(dropdown).unwrap()[1];
+        let items = world.get::<Children>(list).unwrap();
+        let first_checkmark = world.get::<Children>(items[0]).unwrap()[1];
+        let second_item = items[1];
+        let second_checkmark = world.get::<Children>(second_item).unwrap()[1];
+        assert_eq!(
+            world.get::<Visibility>(first_checkmark),
+            Some(&Visibility::Inherited)
+        );
+        assert_eq!(
+            world.get::<Visibility>(second_checkmark),
+            Some(&Visibility::Hidden)
+        );
+
+        app.update();
+        *app.world_mut().get_mut::<Interaction>(second_item).unwrap() = Interaction::Pressed;
+        app.update();
+
+        let world = app.world();
+        assert_eq!(
+            world.get::<DropdownContainer>(dropdown).unwrap().selected,
+            1
+        );
+        assert_eq!(
+            world.get::<Visibility>(first_checkmark),
+            Some(&Visibility::Hidden)
+        );
+        assert_eq!(
+            world.get::<Visibility>(second_checkmark),
+            Some(&Visibility::Inherited)
+        );
+    }
+}

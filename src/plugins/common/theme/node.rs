@@ -7,6 +7,9 @@ use crate::plugins::common::bundles::puzzle_cell::PuzzleCellKind;
 pub struct ThemedBackgroundColor;
 
 #[derive(Component, Default)]
+pub struct ThemedIconColor;
+
+#[derive(Component, Default)]
 pub struct ThemedBorderColor;
 
 #[derive(Component, Default)]
@@ -32,11 +35,23 @@ pub fn themed_node_plugin(app: &mut App) {
         (
             theme_changed_system.run_if(resource_changed::<Theme>),
             themed_background_color_added_system,
+            themed_icon_color_system,
             themed_border_radius_added_system,
             themed_border_rect_added_system,
         ),
     )
     .add_systems(PostUpdate, themed_border_color_system);
+}
+
+fn themed_icon_color_system(
+    theme: Res<Theme>,
+    mut icons: Query<(&mut ImageNode, Ref<ThemedIconColor>)>,
+) {
+    for (mut image, themed_color) in &mut icons {
+        if theme.is_changed() || themed_color.is_added() {
+            image.color = theme.text_color;
+        }
+    }
 }
 
 fn theme_changed_system(

@@ -4,7 +4,10 @@ use bevy::{prelude::*, window::PresentMode};
 #[cfg(debug_assertions)]
 use sudoku_machine::plugins::fps;
 use sudoku_machine::{
-    plugins::{common::theme, nav, screens},
+    plugins::{
+        common::{svg, theme},
+        nav, screens,
+    },
     APP_TITLE,
 };
 
@@ -28,6 +31,7 @@ fn main() {
         }))
         .add_plugins((
             theme::theme_plugin,
+            svg::svg_plugin,
             screens::screen_plugin,
             nav::nav_plugin,
             #[cfg(debug_assertions)]

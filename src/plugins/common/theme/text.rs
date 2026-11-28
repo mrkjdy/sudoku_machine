@@ -10,7 +10,6 @@ pub enum ThemedFontWeight {
     #[default]
     Regular,
     Bold,
-    Symbolic,
 }
 
 impl ThemedFontWeight {
@@ -18,7 +17,6 @@ impl ThemedFontWeight {
         let (font, weight) = match self {
             Self::Regular => (&theme.text_font_regular, FontWeight::NORMAL),
             Self::Bold => (&theme.text_font_bold, FontWeight::BOLD),
-            Self::Symbolic => (&theme.text_font_symbols, FontWeight::NORMAL),
         };
         text_font.font = font.clone();
         text_font.weight = weight;
