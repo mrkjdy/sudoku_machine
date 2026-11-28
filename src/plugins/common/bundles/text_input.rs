@@ -211,7 +211,13 @@ pub(crate) fn typing_system(
                 clipboard_resource.native_paste(&mut text_input.value);
                 #[cfg(target_family = "wasm")]
                 commands.spawn_task(move || async move {
-                    let clipboard_text = ClipboardResource::wasm_read_text().await;
+                    let clipboard_text = match ClipboardResource::wasm_read_text().await {
+                        Ok(text) => text,
+                        Err(error) => {
+                            warn!("Failed to read the browser clipboard: {error:?}");
+                            return Ok(());
+                        }
+                    };
                     bevy_defer::fetch!(entity, &mut TextInputContainer).get_mut(|mut text_input| {
                         text_input.value.push_str(&clipboard_text);
                     })
