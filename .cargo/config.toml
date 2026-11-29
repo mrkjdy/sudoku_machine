@@ -23,6 +23,7 @@ clippyw = "clippy --target wasm32-unknown-unknown"
 checkww = "check --target wasm32-unknown-unknown --features bevy/webgpu"
 buildww = "build --target wasm32-unknown-unknown --features bevy/webgpu"
 runww = "run --target wasm32-unknown-unknown --features bevy/webgpu"
+testww = "test --target wasm32-unknown-unknown --features bevy/webgpu"
 clippyww = "clippy --target wasm32-unknown-unknown --features bevy/webgpu"
 
 [target.'cfg(target_family = "wasm")']
