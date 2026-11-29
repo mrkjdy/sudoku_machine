@@ -1,7 +1,7 @@
 use bevy::{
     ecs::{message::MessageCursor, system::SystemParam},
     input::{keyboard::KeyboardInput, ButtonState, InputSystems},
-    input_focus::{FocusCause, InputFocus, InputFocusSystems},
+    input_focus::{process_recorded_focus_changes, FocusCause, InputFocus, InputFocusSystems},
     picking::PickingSystems,
     prelude::*,
     ui::InteractionDisabled,
@@ -150,6 +150,10 @@ fn route_window_input(
     }
 
     for event in events {
+        // Deliver focus cleanup before the next event can edit or select text.
+        world
+            .run_system_cached(process_recorded_focus_changes)
+            .expect("focus changes have valid system parameters");
         let event = match event {
             WindowEvent::Ime(ime) => {
                 world

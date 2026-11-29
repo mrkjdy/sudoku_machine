@@ -259,9 +259,7 @@ mod tests {
         window::{Ime, PrimaryWindow, WindowEvent},
     };
 
-    #[cfg_attr(not(target_family = "wasm"), test)]
-    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
-    fn ime_commit_and_typing_share_input_order() {
+    fn focused_seed_app() -> (App, Entity, Entity) {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
@@ -294,13 +292,64 @@ mod tests {
         world
             .resource_mut::<InputFocus>()
             .set(seed, FocusCause::Navigated);
+        (app, window, seed)
+    }
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn focus_round_trip_preserves_new_selection() {
+        let (mut app, window, seed) = focused_seed_app();
+        let typed = KeyboardInput {
+            key_code: KeyCode::KeyA,
+            logical_key: Key::Character("ab".into()),
+            state: ButtonState::Pressed,
+            text: Some("ab".into()),
+            repeat: false,
+            window,
+        };
+        app.world_mut().write_message(typed.clone());
+        app.world_mut()
+            .write_message(WindowEvent::KeyboardInput(typed.clone()));
+        app.update();
+
+        let world = app.world_mut();
+        for (key_code, logical_key) in [
+            (KeyCode::ArrowDown, Key::ArrowDown),
+            (KeyCode::ArrowUp, Key::ArrowUp),
+            (KeyCode::ShiftLeft, Key::Shift),
+            (KeyCode::ArrowLeft, Key::ArrowLeft),
+        ] {
+            let key = KeyboardInput {
+                key_code,
+                logical_key,
+                text: None,
+                ..typed.clone()
+            };
+            world.write_message(key.clone());
+            world.write_message(WindowEvent::KeyboardInput(key));
+        }
+        app.update();
+        // Any focus cleanup deferred to PostUpdate has now reached the editor.
+        app.update();
+
+        let world = app.world();
+        let input = world.get::<EditableText>(seed).unwrap();
+        assert_eq!(world.resource::<InputFocus>().get(), Some(seed));
+        assert_eq!(input.value(), "ab");
+        assert_eq!(input.editor().selected_text(), Some("b"));
+    }
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn ime_commit_and_typing_share_input_order() {
+        let (mut app, window, seed) = focused_seed_app();
         let preedit = Ime::Preedit {
             window,
             value: "e".into(),
             cursor: Some((1, 1)),
         };
-        world.write_message(preedit.clone());
-        world.write_message(WindowEvent::Ime(preedit));
+        app.world_mut().write_message(preedit.clone());
+        app.world_mut().write_message(WindowEvent::Ime(preedit));
         app.update();
         assert!(app
             .world()
