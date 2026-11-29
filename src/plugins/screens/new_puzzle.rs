@@ -28,6 +28,7 @@ use crate::{
             text::{ThemedFontWeight, ThemedTextColor},
         },
     },
+    plugins::nav::BackButton,
     puzzles::PuzzleType,
     utility::seed::SeedRng,
 };
@@ -39,10 +40,7 @@ pub fn new_puzzle_menu_plugin(app: &mut App) {
         .add_plugins((dropdown::dropdown_plugin, text_input_plugin))
         .add_systems(
             Update,
-            (
-                description_system,
-                navigate_seed_and_start.after(typing_system),
-            )
+            (description_system, navigate_new_puzzle.after(typing_system))
                 .run_if(in_state(ScreenState::NewPuzzle)),
         );
 }
@@ -217,10 +215,11 @@ fn description_system(
     }
 }
 
-fn navigate_seed_and_start(
+fn navigate_new_puzzle(
     mut keyboard: MessageReader<KeyboardInput>,
     #[cfg(not(target_family = "wasm"))] keys: Res<ButtonInput<KeyCode>>,
     seed: Single<Entity, With<SeedTextInput>>,
+    back: Option<Single<Entity, With<BackButton>>>,
     start: Single<Entity, With<StartButton>>,
     mut focus: ResMut<InputFocus>,
 ) {
@@ -228,17 +227,44 @@ fn navigate_seed_and_start(
         if event.state != ButtonState::Pressed || event.repeat {
             continue;
         }
+        let current = focus.get();
+        let back = back.as_ref().map(|button| **button);
         let next = match event.key_code {
+            KeyCode::ArrowUp if current == Some(*seed) => back.unwrap_or(*seed),
+            KeyCode::ArrowUp if current.is_some() && current == back => continue,
             KeyCode::ArrowUp => *seed,
+            KeyCode::ArrowDown if current.is_some() && current == back => *seed,
             KeyCode::ArrowDown => *start,
             // On Wasm, Tab remains available for leaving the browser canvas.
             #[cfg(not(target_family = "wasm"))]
-            KeyCode::Tab => match focus.get() {
-                Some(entity) if entity == *seed => *start,
-                Some(entity) if entity == *start => *seed,
-                _ if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) => *start,
-                _ => *seed,
-            },
+            KeyCode::Tab => {
+                let backward = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+                match current {
+                    Some(entity) if Some(entity) == back => {
+                        if backward {
+                            *start
+                        } else {
+                            *seed
+                        }
+                    }
+                    Some(entity) if entity == *seed => {
+                        if backward {
+                            back.unwrap_or(*start)
+                        } else {
+                            *start
+                        }
+                    }
+                    Some(entity) if entity == *start => {
+                        if backward {
+                            *seed
+                        } else {
+                            back.unwrap_or(*seed)
+                        }
+                    }
+                    _ if backward => *start,
+                    _ => *seed,
+                }
+            }
             _ => continue,
         };
         if focus.get() != Some(next) {
@@ -291,7 +317,7 @@ mod tests {
         ))
         .init_resource::<PuzzleSettings>()
         .init_resource::<NextState<ScreenState>>()
-        .add_systems(Update, navigate_seed_and_start);
+        .add_systems(Update, navigate_new_puzzle);
         let world = app.world_mut();
         let window = world.spawn((Window::default(), PrimaryWindow)).id();
         let start = world.spawn(StartButton).observe(start_puzzle).id();
