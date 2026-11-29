@@ -15,6 +15,7 @@ pub struct PuzzleCellBundleOptions {
     pub text_node: Node,
 }
 
+// TODO(#167): Replace the legacy Button and Interaction with explicit cell interaction handling in Bevy 0.20.
 #[derive(Component)]
 #[require(
     Button,
