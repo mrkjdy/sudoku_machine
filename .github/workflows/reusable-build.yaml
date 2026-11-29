@@ -96,7 +96,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ${{ runner.os }}-${{ inputs.target }}${{ inputs.mode == 'build' && '-ci' || '' }}
+          shared-key: cargo-downloads
+          cache-targets: false
+          cache-bin: false
           cache-on-failure: true
 
       - name: Install Linux dependencies

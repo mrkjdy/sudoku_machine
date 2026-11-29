@@ -36,6 +36,9 @@ jobs:
           profile: minimal
       - uses: Swatinem/rust-cache@v2
         with:
+          shared-key: cargo-downloads
+          cache-targets: false
+          cache-bin: false
           cache-on-failure: true
       - name: Install Linux dependencies
         uses: ./.github/actions/install-linux-dependencies
