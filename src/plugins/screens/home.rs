@@ -27,18 +27,18 @@ pub fn home_menu_plugin(app: &mut App) {
     app.add_systems(OnEnter(ScreenState::Home), home_menu_setup)
         .add_systems(
             PreUpdate,
-            focus_new_puzzle
+            focus_home_buttons
                 .after(InputSystems)
                 .before(InputFocusSystems::Dispatch)
                 .run_if(in_state(ScreenState::Home)),
         )
         .add_systems(
             Update,
-            home_menu_action_system.run_if(in_state(ScreenState::Home)),
+            history_button_action.run_if(in_state(ScreenState::Home)),
         );
 }
 
-#[derive(Component, EnumIter, Display)]
+#[derive(Component, EnumIter, Display, PartialEq, Eq)]
 #[require(
     Button,
     ThemedBackgroundColor,
@@ -55,7 +55,10 @@ enum HomeMenuButton {
 
 #[derive(Component)]
 #[require(WidgetButton, ActivateOnPress)]
-struct NewPuzzleButton;
+struct HomeWidgetButton;
+
+#[derive(Component)]
+struct HistoryButton;
 
 fn home_menu_setup(mut commands: Commands) {
     let title_bundle = (
@@ -70,7 +73,7 @@ fn home_menu_setup(mut commands: Commands) {
     );
 
     let button_bundles = HomeMenuButton::iter().map(|home_menu_button| {
-        let is_new_puzzle = matches!(home_menu_button, HomeMenuButton::NewPuzzle);
+        let is_widget = !matches!(home_menu_button, HomeMenuButton::History);
         let button_text_bundle = (
             ThemedFontWeight::Regular,
             ThemedTextColor,
@@ -89,14 +92,14 @@ fn home_menu_setup(mut commands: Commands) {
             },
             children![(
                 button_text_bundle,
-                if is_new_puzzle {
+                if is_widget {
                     Pickable::IGNORE
                 } else {
                     Pickable::default()
                 }
             )],
         );
-        (button, is_new_puzzle)
+        (button, is_widget)
     });
 
     commands
@@ -114,66 +117,77 @@ fn home_menu_setup(mut commands: Commands) {
             children![title_bundle],
         ))
         .with_children(|parent| {
-            for (button, is_new_puzzle) in button_bundles {
+            for (button, is_widget) in button_bundles {
                 let mut entity = parent.spawn(button);
-                if is_new_puzzle {
-                    entity.insert(NewPuzzleButton).observe(open_new_puzzle);
+                if is_widget {
+                    entity
+                        .insert(HomeWidgetButton)
+                        .observe(activate_home_button);
+                } else {
+                    entity.insert(HistoryButton);
                 }
             }
         });
 }
 
-#[allow(clippy::type_complexity)]
-fn home_menu_action_system(
-    interaction_query: Query<
-        (&Interaction, &HomeMenuButton),
-        (Changed<Interaction>, Without<NewPuzzleButton>),
-    >,
+fn history_button_action(
+    history: Single<&Interaction, (Changed<Interaction>, With<HistoryButton>)>,
     mut screen_state: ResMut<NextState<ScreenState>>,
 ) {
-    for (_, menu_button) in interaction_query
-        .iter()
-        .filter(|(interaction, _)| **interaction == Interaction::Pressed)
-    {
-        match menu_button {
-            HomeMenuButton::Continue => {
-                screen_state.set(ScreenState::Game);
-            }
-            HomeMenuButton::History => {
-                screen_state.set(ScreenState::History);
-            }
-            HomeMenuButton::NewPuzzle => {}
+    if **history == Interaction::Pressed {
+        screen_state.set(ScreenState::History);
+    }
+}
+
+fn focus_home_buttons(
+    mut keyboard: MessageReader<KeyboardInput>,
+    #[cfg(not(target_family = "wasm"))] keys: Res<ButtonInput<KeyCode>>,
+    buttons: Query<(Entity, &HomeMenuButton), With<HomeWidgetButton>>,
+    mut focus: ResMut<InputFocus>,
+) {
+    for event in keyboard.read() {
+        if event.state != ButtonState::Pressed || event.repeat {
+            continue;
+        }
+
+        let current = focus.get().and_then(|entity| buttons.get(entity).ok());
+        let target = match event.key_code {
+            KeyCode::ArrowUp => HomeMenuButton::Continue,
+            KeyCode::ArrowDown => HomeMenuButton::NewPuzzle,
+            #[cfg(not(target_family = "wasm"))]
+            KeyCode::Tab => match current {
+                Some((_, HomeMenuButton::Continue)) => HomeMenuButton::NewPuzzle,
+                Some((_, HomeMenuButton::NewPuzzle)) => HomeMenuButton::Continue,
+                _ if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) => {
+                    HomeMenuButton::NewPuzzle
+                }
+                _ => HomeMenuButton::Continue,
+            },
+            _ => continue,
+        };
+        if current.is_some_and(|(_, button)| *button == target) {
+            continue;
+        }
+        if let Some((entity, _)) = buttons.iter().find(|(_, button)| **button == target) {
+            focus.set(entity, FocusCause::Navigated);
         }
     }
 }
 
-fn focus_new_puzzle(
-    mut keyboard: MessageReader<KeyboardInput>,
-    button: Single<Entity, With<NewPuzzleButton>>,
-    mut focus: ResMut<InputFocus>,
-) {
-    let navigate = keyboard.read().any(|event| {
-        event.state == ButtonState::Pressed
-            && !event.repeat
-            && match event.key_code {
-                KeyCode::ArrowUp | KeyCode::ArrowDown => true,
-                #[cfg(not(target_family = "wasm"))]
-                KeyCode::Tab => true,
-                _ => false,
-            }
-    });
-    if navigate && focus.get() != Some(*button) {
-        focus.set(*button, FocusCause::Navigated);
-    }
-}
-
-fn open_new_puzzle(
+fn activate_home_button(
     activation: On<Activate>,
     presses: Option<Res<Messages<Pointer<Press>>>>,
+    buttons: Query<&HomeMenuButton, With<HomeWidgetButton>>,
     mut screen_state: ResMut<NextState<ScreenState>>,
 ) {
-    if !is_non_primary_activation(activation.entity, presses.as_deref()) {
-        screen_state.set(ScreenState::NewPuzzle);
+    if is_non_primary_activation(activation.entity, presses.as_deref()) {
+        return;
+    }
+
+    match buttons.get(activation.entity) {
+        Ok(HomeMenuButton::Continue) => screen_state.set(ScreenState::Game),
+        Ok(HomeMenuButton::NewPuzzle) => screen_state.set(ScreenState::NewPuzzle),
+        _ => {}
     }
 }
 
@@ -191,6 +205,16 @@ mod tests {
     #[cfg_attr(not(target_family = "wasm"), test)]
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
     fn keyboard_opens_new_puzzle_from_home() {
+        assert_keyboard_navigation(KeyCode::ArrowDown, Key::ArrowDown, ScreenState::NewPuzzle);
+    }
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn keyboard_continues_from_home() {
+        assert_keyboard_navigation(KeyCode::ArrowUp, Key::ArrowUp, ScreenState::Game);
+    }
+
+    fn assert_keyboard_navigation(direction: KeyCode, key: Key, expected: ScreenState) {
         let mut app = App::new();
         app.add_plugins((
             StatesPlugin,
@@ -208,10 +232,7 @@ mod tests {
             .id();
         app.update();
 
-        for (key_code, logical_key) in [
-            (KeyCode::ArrowDown, Key::ArrowDown),
-            (KeyCode::Space, Key::Space),
-        ] {
+        for (key_code, logical_key) in [(direction, key), (KeyCode::Space, Key::Space)] {
             app.world_mut().write_message(KeyboardInput {
                 key_code,
                 logical_key,
@@ -225,7 +246,7 @@ mod tests {
 
         assert_eq!(
             app.world().resource::<State<ScreenState>>().get(),
-            &ScreenState::NewPuzzle
+            &expected
         );
     }
 }
