@@ -1,6 +1,6 @@
 use bevy::{
     input_focus::{FocusCause, InputFocus},
-    picking::PickingSystems,
+    picking::events::pointer_events,
     prelude::*,
     ui::UiSystems,
 };
@@ -43,7 +43,7 @@ pub fn focus_plugin(app: &mut App) {
             PreUpdate,
             pointer_focus_system
                 .after(UiSystems::Focus)
-                .before(PickingSystems::Hover),
+                .before(pointer_events),
         );
 }
 

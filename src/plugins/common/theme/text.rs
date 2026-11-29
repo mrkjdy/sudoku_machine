@@ -1,6 +1,4 @@
-use bevy::prelude::*;
-
-use crate::plugins::common::bundles::text_input::TextInputCursor;
+use bevy::{prelude::*, text::TextCursorStyle};
 
 use super::Theme;
 
@@ -31,41 +29,38 @@ pub fn themed_text_plugin(app: &mut App) {
     app.add_systems(
         Update,
         (
-            themed_text_change_system.run_if(resource_changed::<Theme>),
-            themed_text_color_added_system,
+            themed_font_change_system.run_if(resource_changed::<Theme>),
+            themed_text_color_system,
             themed_font_weight_system,
         ),
     );
 }
 
-/// Sets and changes the text color and font using the theme
-fn themed_text_change_system(
+fn themed_font_change_system(
     theme: Res<Theme>,
-    mut themed_text_color_query: Query<&mut TextColor, With<ThemedTextColor>>,
-    mut text_cursor_query: Query<&mut BackgroundColor, With<TextInputCursor>>,
     mut themed_font_weight_query: Query<(&mut TextFont, &ThemedFontWeight)>,
 ) {
-    for mut text_color in &mut themed_text_color_query {
-        text_color.0 = theme.text_color;
-    }
-    for mut text_input_cursor_background_color in &mut text_cursor_query {
-        text_input_cursor_background_color.0 = theme.text_color;
-    }
     for (mut text_font, font_weight) in &mut themed_font_weight_query {
         font_weight.apply(&theme, &mut text_font);
     }
 }
 
-fn themed_text_color_added_system(
+fn themed_text_color_system(
     theme: Res<Theme>,
-    mut themed_text_color_query: Query<&mut TextColor, Added<ThemedTextColor>>,
-    mut text_cursor_query: Query<&mut BackgroundColor, Added<TextInputCursor>>,
+    mut query: Query<(
+        Ref<ThemedTextColor>,
+        &mut TextColor,
+        Option<&mut TextCursorStyle>,
+    )>,
 ) {
-    for mut text_color in &mut themed_text_color_query {
-        text_color.0 = theme.text_color;
-    }
-    for mut text_cursor_background_color in &mut text_cursor_query {
-        text_cursor_background_color.0 = theme.text_color;
+    for (themed, mut text_color, cursor) in &mut query {
+        if theme.is_changed() || themed.is_added() {
+            text_color.0 = theme.text_color;
+            if let Some(mut cursor) = cursor {
+                cursor.color = theme.text_color;
+                cursor.selection_color = theme.button_pressed_background.0.with_alpha(0.35);
+            }
+        }
     }
 }
 

@@ -1,11 +1,18 @@
 use bevy::{
+    camera::NormalizedRenderTarget,
     ecs::{message::MessageCursor, system::SystemParam},
-    input::{keyboard::KeyboardInput, ButtonState, InputSystems},
-    input_focus::{FocusCause, InputFocus, InputFocusSystems},
-    picking::PickingSystems,
+    input::{keyboard::KeyboardInput, touch::TouchPhase, ButtonState, InputSystems},
+    input_focus::{process_recorded_focus_changes, FocusCause, InputFocus, InputFocusSystems},
+    picking::{
+        events::pointer_events,
+        hover::{generate_hovermap, HoverMap},
+        pointer::{PointerButton, PointerId, PointerInput},
+        PickingSystems,
+    },
     prelude::*,
     ui::InteractionDisabled,
-    ui_widgets::{Activate, Button as WidgetButton},
+    ui_widgets::{Activate, Button as WidgetButton, ImeSystems},
+    window::{Ime, WindowEvent},
 };
 
 use super::{
@@ -16,7 +23,7 @@ use super::{
                 PuzzleCell, PuzzleCellBoard, PuzzleCellEdited, PuzzleCellKeyboard,
                 PuzzleCellPosition,
             },
-            text_input::TextInputKeyboard,
+            text_input::{route_ime, TextInputKeyboard},
         },
         theme::focus::{pointer_focus_system, EscapeNavigation},
     },
@@ -57,16 +64,28 @@ struct KeyboardNavigationPlugin;
 impl Plugin for KeyboardNavigationPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<InputFocus>()
+            .init_resource::<WindowInputBatch>()
             .add_message::<KeyboardInput>()
+            .add_message::<Ime>()
+            .add_message::<WindowEvent>()
             .add_message::<EscapeNavigation>()
             .add_message::<PuzzleCellEdited>()
+            // The ordered router handles IME alongside keys, so each event is applied once.
+            .configure_sets(PreUpdate, ImeSystems::HandleEvents.run_if(|| false))
             .add_systems(
                 PreUpdate,
-                route_keyboard
-                    .after(InputSystems)
-                    .after(pointer_focus_system)
-                    .after(PickingSystems::Last)
-                    .before(InputFocusSystems::Dispatch),
+                (
+                    prepare_window_input
+                        .after(InputSystems)
+                        .after(generate_hovermap)
+                        .before(pointer_focus_system)
+                        .before(pointer_events),
+                    route_window_input
+                        .after(prepare_window_input)
+                        .after(pointer_focus_system)
+                        .after(PickingSystems::Last)
+                        .before(InputFocusSystems::Dispatch),
+                ),
             );
     }
 }
@@ -80,12 +99,57 @@ const COPY_MODIFIERS: [KeyCode; 4] = [
 const ALT_MODIFIERS: [KeyCode; 2] = [KeyCode::AltLeft, KeyCode::AltRight];
 const SHIFT_MODIFIERS: [KeyCode; 2] = [KeyCode::ShiftLeft, KeyCode::ShiftRight];
 
-fn route_keyboard(world: &mut World, mut cursor: Local<MessageCursor<KeyboardInput>>) {
-    let events: Vec<_> = cursor
-        .read(world.resource::<Messages<KeyboardInput>>())
+#[derive(Resource, Default)]
+struct WindowInputBatch {
+    events: Vec<WindowEvent>,
+    keys: ButtonInput<KeyCode>,
+}
+
+fn prepare_window_input(
+    world: &mut World,
+    mut window_cursor: Local<MessageCursor<WindowEvent>>,
+    mut keyboard_cursor: Local<MessageCursor<KeyboardInput>>,
+    mut ime_cursor: Local<MessageCursor<Ime>>,
+    mut pointer_cursor: Local<MessageCursor<PointerInput>>,
+) {
+    let mut events: Vec<_> = window_cursor
+        .read(world.resource::<Messages<WindowEvent>>())
+        .filter(|event| {
+            matches!(event, WindowEvent::KeyboardInput(_) | WindowEvent::Ime(_))
+                || primary_pointer_press(event).is_some()
+        })
         .cloned()
         .collect();
-    if events.is_empty() {
+    // Winit mirrors input into the typed channels. Read those channels only
+    // when a caller supplies input directly, as in the headless tests.
+    let keyboard_messages = world.resource::<Messages<KeyboardInput>>();
+    if events
+        .iter()
+        .any(|event| matches!(event, WindowEvent::KeyboardInput(_)))
+    {
+        keyboard_cursor.clear(keyboard_messages);
+    } else {
+        events.extend(
+            keyboard_cursor
+                .read(keyboard_messages)
+                .cloned()
+                .map(WindowEvent::KeyboardInput),
+        );
+    }
+    let ime_messages = world.resource::<Messages<Ime>>();
+    if events
+        .iter()
+        .any(|event| matches!(event, WindowEvent::Ime(_)))
+    {
+        ime_cursor.clear(ime_messages);
+    } else {
+        events.splice(
+            ..0,
+            ime_cursor.read(ime_messages).cloned().map(WindowEvent::Ime),
+        );
+    }
+    let start_press = start_press_boundary(world, &events, &mut pointer_cursor);
+    if events.is_empty() || screen_transition_pending(world) {
         return;
     }
 
@@ -95,7 +159,10 @@ fn route_keyboard(world: &mut World, mut cursor: Local<MessageCursor<KeyboardInp
         .get_resource::<ButtonInput<KeyCode>>()
         .cloned()
         .unwrap_or_default();
-    for event in events.iter().rev().filter(|event| !event.repeat) {
+    for event in events.iter().rev().filter_map(|event| match event {
+        WindowEvent::KeyboardInput(key) if !key.repeat => Some(key),
+        _ => None,
+    }) {
         if COPY_MODIFIERS.contains(&event.key_code)
             || ALT_MODIFIERS.contains(&event.key_code)
             || SHIFT_MODIFIERS.contains(&event.key_code)
@@ -107,7 +174,105 @@ fn route_keyboard(world: &mut World, mut cursor: Local<MessageCursor<KeyboardInp
         }
     }
 
-    for event in events {
+    if let Some(index) = start_press {
+        // Bevy activates Start during picking. Route the prefix while the
+        // preceding control still has focus, then let clicking Start submit it.
+        let remaining = events.split_off(index);
+        events = if route_window_events(world, events, &mut keys) {
+            Vec::new()
+        } else {
+            remaining
+        };
+    }
+    *world.resource_mut::<WindowInputBatch>() = WindowInputBatch { events, keys };
+}
+
+fn primary_pointer_press(event: &WindowEvent) -> Option<(PointerId, Entity)> {
+    match event {
+        WindowEvent::MouseButtonInput(input)
+            if input.state.is_pressed() && input.button == MouseButton::Left =>
+        {
+            Some((PointerId::Mouse, input.window))
+        }
+        WindowEvent::TouchInput(input) if input.phase == TouchPhase::Started => {
+            Some((PointerId::Touch(input.id), input.window))
+        }
+        _ => None,
+    }
+}
+
+fn start_press_boundary(
+    world: &World,
+    events: &[WindowEvent],
+    pointer_cursor: &mut MessageCursor<PointerInput>,
+) -> Option<usize> {
+    let hovered = world.get_resource::<HoverMap>()?;
+    let pointer_inputs = world.get_resource::<Messages<PointerInput>>()?;
+    let start_pointers: Vec<_> = pointer_cursor
+        .read(pointer_inputs)
+        .filter(|input| input.button_just_pressed(PointerButton::Primary))
+        .filter_map(|input| {
+            let NormalizedRenderTarget::Window(window) = input.location.target else {
+                return None;
+            };
+            let hits = hovered.0.get(&input.pointer_id)?;
+            hits.keys()
+                .any(|entity| world.get::<MenuTarget>(*entity) == Some(&MenuTarget::Start))
+                .then_some((input.pointer_id, window.entity()))
+        })
+        .collect();
+    if start_pointers.is_empty() {
+        return None;
+    }
+    // Synthetic picking input may have no matching window event. Treat the
+    // standalone keyboard and IME messages as preceding that press.
+    Some(
+        events
+            .iter()
+            .position(|event| {
+                primary_pointer_press(event).is_some_and(|press| start_pointers.contains(&press))
+            })
+            .unwrap_or(events.len()),
+    )
+}
+
+fn screen_transition_pending(world: &World) -> bool {
+    world
+        .get_resource::<NextState<ScreenState>>()
+        .is_some_and(|state| !matches!(state, NextState::Unchanged))
+}
+
+fn route_window_input(world: &mut World) {
+    let WindowInputBatch { events, mut keys } =
+        std::mem::take(&mut *world.resource_mut::<WindowInputBatch>());
+    if !screen_transition_pending(world) {
+        route_window_events(world, events, &mut keys);
+    }
+}
+
+fn route_window_events(
+    world: &mut World,
+    events: Vec<WindowEvent>,
+    keys: &mut ButtonInput<KeyCode>,
+) -> bool {
+    for event in events
+        .into_iter()
+        .filter(|event| matches!(event, WindowEvent::KeyboardInput(_) | WindowEvent::Ime(_)))
+    {
+        // Deliver focus cleanup before the next event can edit or select text.
+        world
+            .run_system_cached(process_recorded_focus_changes)
+            .expect("focus changes have valid system parameters");
+        let event = match event {
+            WindowEvent::Ime(ime) => {
+                world
+                    .run_system_cached_with(route_ime, ime)
+                    .expect("IME controls have valid system parameters");
+                continue;
+            }
+            WindowEvent::KeyboardInput(key) => key,
+            _ => unreachable!("only keyboard and IME events are routed here"),
+        };
         match event.state {
             ButtonState::Pressed => keys.press(event.key_code),
             ButtonState::Released => {
@@ -126,14 +291,11 @@ fn route_keyboard(world: &mut World, mut cursor: Local<MessageCursor<KeyboardInp
         let navigating_back = world
             .run_system_cached_with(route_key, key)
             .expect("keyboard controls have valid system parameters");
-        if navigating_back
-            || world
-                .get_resource::<NextState<ScreenState>>()
-                .is_some_and(|state| !matches!(state, NextState::Unchanged))
-        {
-            break;
+        if navigating_back || screen_transition_pending(world) {
+            return true;
         }
     }
+    false
 }
 
 #[derive(SystemParam)]
@@ -165,6 +327,9 @@ fn route_key(
     let screen = screen.as_deref().map(State::get);
     let event = &key.event;
     let current = focus.get();
+    if current.is_some_and(|entity| controls.text.is_composing(entity)) {
+        return false;
+    }
     if let (Some(cell), Some(board)) = (
         current.filter(|entity| controls.game.cells.contains(*entity)),
         controls.game.board.as_deref_mut(),
@@ -234,7 +399,9 @@ fn route_key(
         }
     }
     if let Some(entity) = current {
-        controls.text.handle(entity, event, control_pressed);
+        controls
+            .text
+            .handle(entity, event, control_pressed, key.alt, key.shift);
     }
     false
 }
