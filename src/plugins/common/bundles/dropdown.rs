@@ -481,12 +481,92 @@ mod tests {
         screens::ScreenState,
     };
     use bevy::{
+        camera::NormalizedRenderTarget,
         input::{keyboard::Key, ButtonState, InputPlugin},
         input_focus::InputFocusPlugin,
+        picking::{
+            backend::{HitData, PointerHits},
+            pointer::{
+                Location, PointerAction, PointerButton, PointerId, PointerInput, PointerLocation,
+            },
+            InteractionPlugin, PickingPlugin,
+        },
         state::app::StatesPlugin,
         ui_widgets::ButtonPlugin,
-        window::PrimaryWindow,
+        window::{PrimaryWindow, WindowRef},
     };
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn dropdown_pointer_press_sets_item_focus_before_keyboard_routing() {
+        for escape in [false, true] {
+            let mut app = App::new();
+            app.add_plugins((
+                MinimalPlugins,
+                InputPlugin,
+                PickingPlugin,
+                InteractionPlugin,
+                ButtonPlugin,
+                focus_plugin,
+                dropdown_plugin,
+                keyboard_navigation_plugin,
+            ))
+            .insert_resource(State::new(ScreenState::NewPuzzle));
+            let world = app.world_mut();
+            let window = world.spawn((Window::default(), PrimaryWindow)).id();
+            let location = Location {
+                target: NormalizedRenderTarget::Window(
+                    WindowRef::Entity(window).normalize(None).unwrap(),
+                ),
+                position: Vec2::ZERO,
+            };
+            world.spawn((PointerId::Mouse, PointerLocation::new(location.clone())));
+            let dropdown = world
+                .spawn(dropdown_bundle(DropdownBundleOptions {
+                    options: vec!["Classic".into()],
+                    ..default()
+                }))
+                .id();
+            let children = world.get::<Children>(dropdown).unwrap();
+            let (button, list) = (children[0], children[1]);
+            let item = world.get::<Children>(list).unwrap()[0];
+            app.update();
+
+            // Supply the hit and legacy UI interaction without laying out a window.
+            let world = app.world_mut();
+            *world.get_mut::<Interaction>(button).unwrap() = Interaction::Pressed;
+            world.write_message(PointerHits::new(
+                PointerId::Mouse,
+                vec![(button, HitData::new(window, 0.0, None, None))],
+                0.0,
+            ));
+            world.write_message(PointerInput::new(
+                PointerId::Mouse,
+                location,
+                PointerAction::Press(PointerButton::Primary),
+            ));
+            if escape {
+                world.write_message(KeyboardInput {
+                    key_code: KeyCode::Escape,
+                    logical_key: Key::Escape,
+                    state: ButtonState::Pressed,
+                    text: None,
+                    repeat: false,
+                    window,
+                });
+            }
+            app.update();
+
+            let world = app.world();
+            let (expected_focus, expected_visibility) = if escape {
+                (button, Visibility::Hidden)
+            } else {
+                (item, Visibility::Visible)
+            };
+            assert_eq!(world.resource::<InputFocus>().get(), Some(expected_focus));
+            assert_eq!(world.get::<Visibility>(list), Some(&expected_visibility));
+        }
+    }
 
     #[cfg_attr(not(target_family = "wasm"), test)]
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]

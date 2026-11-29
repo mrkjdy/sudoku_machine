@@ -2,6 +2,7 @@ use bevy::{
     ecs::{message::MessageCursor, system::SystemParam},
     input::{keyboard::KeyboardInput, ButtonState, InputSystems},
     input_focus::{FocusCause, InputFocus, InputFocusSystems},
+    picking::PickingSystems,
     prelude::*,
     ui::InteractionDisabled,
     ui_widgets::{Activate, Button as WidgetButton},
@@ -64,6 +65,7 @@ impl Plugin for KeyboardNavigationPlugin {
                 route_keyboard
                     .after(InputSystems)
                     .after(pointer_focus_system)
+                    .after(PickingSystems::Last)
                     .before(InputFocusSystems::Dispatch),
             );
     }

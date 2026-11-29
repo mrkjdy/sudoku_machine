@@ -295,7 +295,8 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
     }
 }
 
-fn clear_classic_grid_state(mut commands: Commands) {
+fn clear_classic_grid_state(mut commands: Commands, mut edits: ResMut<Messages<PuzzleCellEdited>>) {
+    edits.clear();
     commands.remove_resource::<ClassicGridState>();
     commands.remove_resource::<PuzzleCellBoard>();
 }
@@ -730,6 +731,48 @@ mod tests {
         assert_eq!(world.resource::<InputFocus>().get(), Some(pressed));
     }
 
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn pending_edit_does_not_reach_the_board_recreated_by_continue() {
+        let mut app = game_app();
+        app.add_plugins(super::super::home::home_menu_plugin);
+        let world = app.world_mut();
+        let (cell, position, _) = world
+            .query::<(Entity, &PuzzleCellPosition, &PuzzleCellKind)>()
+            .iter(world)
+            .find(|(_, _, kind)| **kind == PuzzleCellKind::Editable)
+            .unwrap();
+        let position = *position;
+        world
+            .resource_mut::<InputFocus>()
+            .set(cell, bevy::input_focus::FocusCause::Navigated);
+
+        queue_key(world, KeyCode::Digit4, Key::Character("4".into()), false);
+        queue_key(world, KeyCode::KeyP, Key::Character("p".into()), false);
+        queue_key(world, KeyCode::Enter, Key::Enter, false);
+        app.update();
+        assert_eq!(
+            app.world().resource::<State<ScreenState>>().get(),
+            &ScreenState::Home
+        );
+
+        let world = app.world_mut();
+        queue_key(world, KeyCode::ArrowUp, Key::ArrowUp, false);
+        queue_key(world, KeyCode::Enter, Key::Enter, false);
+        app.update();
+        let world = app.world();
+        assert_eq!(
+            world.resource::<State<ScreenState>>().get(),
+            &ScreenState::Game
+        );
+        assert_eq!(
+            world
+                .resource::<ClassicGridState>()
+                .get(position.row, position.col),
+            None
+        );
+    }
+
     fn game_app() -> App {
         let mut app = App::new();
         app.add_plugins(StatesPlugin)
@@ -746,7 +789,12 @@ mod tests {
     }
 
     fn press_key(app: &mut App, key_code: KeyCode, logical_key: Key, repeat: bool) {
-        app.world_mut().write_message(KeyboardInput {
+        queue_key(app.world_mut(), key_code, logical_key, repeat);
+        app.update();
+    }
+
+    fn queue_key(world: &mut World, key_code: KeyCode, logical_key: Key, repeat: bool) {
+        world.write_message(KeyboardInput {
             key_code,
             logical_key,
             state: ButtonState::Pressed,
@@ -754,6 +802,5 @@ mod tests {
             repeat,
             window: Entity::PLACEHOLDER,
         });
-        app.update();
     }
 }
