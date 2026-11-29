@@ -14,7 +14,10 @@ use strum::IntoEnumIterator;
 use crate::{
     plugins::common::{
         bundles::{
-            dropdown::{self, dropdown_bundle, DropdownBundleOptions, DropdownContainer},
+            dropdown::{
+                self, dropdown_bundle, DropdownBundleOptions, DropdownButton, DropdownContainer,
+                DropdownList,
+            },
             text_input::{
                 text_input_bundle, text_input_plugin, typing_system, TextInputBundleOptions,
                 TextInputContainer,
@@ -215,14 +218,25 @@ fn description_system(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn navigate_new_puzzle(
     mut keyboard: MessageReader<KeyboardInput>,
     #[cfg(not(target_family = "wasm"))] keys: Res<ButtonInput<KeyCode>>,
     seed: Single<Entity, With<SeedTextInput>>,
     back: Option<Single<Entity, With<BackButton>>>,
     start: Single<Entity, With<StartButton>>,
+    dropdown: Option<Single<Entity, With<DropdownButton>>>,
+    lists: Query<&Visibility, With<DropdownList>>,
     mut focus: ResMut<InputFocus>,
 ) {
+    if lists
+        .iter()
+        .any(|visibility| *visibility == Visibility::Visible)
+    {
+        keyboard.clear();
+        return;
+    }
+    let dropdown = dropdown.map(|button| *button);
     for event in keyboard.read() {
         if event.state != ButtonState::Pressed || event.repeat {
             continue;
@@ -230,10 +244,12 @@ fn navigate_new_puzzle(
         let current = focus.get();
         let back = back.as_ref().map(|button| **button);
         let next = match event.key_code {
-            KeyCode::ArrowUp if current == Some(*seed) => back.unwrap_or(*seed),
+            KeyCode::ArrowUp if current == Some(*seed) => dropdown.or(back).unwrap_or(*seed),
+            KeyCode::ArrowUp if current.is_some() && current == dropdown => back.unwrap_or(*seed),
             KeyCode::ArrowUp if current.is_some() && current == back => continue,
             KeyCode::ArrowUp => *seed,
-            KeyCode::ArrowDown if current.is_some() && current == back => *seed,
+            KeyCode::ArrowDown if current.is_some() && current == back => dropdown.unwrap_or(*seed),
+            KeyCode::ArrowDown if current.is_some() && current == dropdown => *seed,
             KeyCode::ArrowDown => *start,
             // On Wasm, Tab remains available for leaving the browser canvas.
             #[cfg(not(target_family = "wasm"))]
@@ -244,12 +260,19 @@ fn navigate_new_puzzle(
                         if backward {
                             *start
                         } else {
+                            dropdown.unwrap_or(*seed)
+                        }
+                    }
+                    Some(entity) if Some(entity) == dropdown => {
+                        if backward {
+                            back.unwrap_or(*start)
+                        } else {
                             *seed
                         }
                     }
                     Some(entity) if entity == *seed => {
                         if backward {
-                            back.unwrap_or(*start)
+                            dropdown.or(back).unwrap_or(*start)
                         } else {
                             *start
                         }
@@ -258,7 +281,7 @@ fn navigate_new_puzzle(
                         if backward {
                             *seed
                         } else {
-                            back.unwrap_or(*seed)
+                            back.or(dropdown).unwrap_or(*seed)
                         }
                     }
                     _ if backward => *start,
