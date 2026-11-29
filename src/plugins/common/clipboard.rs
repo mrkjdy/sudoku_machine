@@ -151,12 +151,14 @@ impl ClipboardResource {
     }
 
     #[cfg(target_family = "wasm")]
-    pub(crate) async fn wasm_read_text() -> Result<String, JsValue> {
-        let clipboard = Self::wasm_get_clipboard()?;
-        JsFuture::from(clipboard.read_text())
-            .await?
-            .as_string()
-            .ok_or_else(|| JsValue::from_str("Browser clipboard did not return text"))
+    pub(crate) fn wasm_clipboard_available() -> bool {
+        match Self::wasm_get_clipboard() {
+            Ok(_) => true,
+            Err(error) => {
+                warn!("Failed to read the browser clipboard: {error:?}");
+                false
+            }
+        }
     }
 
     /// Returns whether a native copy succeeded or a browser copy was started.
@@ -202,10 +204,7 @@ impl ClipboardResource {
 
 pub fn clipboard_plugin(app: &mut App) {
     #[cfg(target_family = "wasm")]
-    {
-        app.add_plugins(bevy_defer::AsyncPlugin::default_settings());
-        ClipboardResource::ensure_wasm_event_handlers();
-    }
+    ClipboardResource::ensure_wasm_event_handlers();
     app.init_resource::<ClipboardResource>();
 }
 
@@ -214,8 +213,8 @@ mod tests {
     use super::*;
     use crate::plugins::{
         common::{
-            bundles::text_input::{text_input_bundle, text_input_plugin},
-            theme::focus::focus_plugin,
+            bundles::text_input::{text_input_bundle, text_input_plugin, TextInput},
+            theme::{focus::focus_plugin, Theme},
         },
         nav::SeedButton,
         screens::{screen_plugin, PuzzleSettings, ScreenState},
@@ -226,7 +225,7 @@ mod tests {
             keyboard::{Key, KeyboardInput},
             ButtonState, InputPlugin,
         },
-        input_focus::InputFocus,
+        input_focus::{FocusCause, InputFocus},
         state::app::StatesPlugin,
         text::{EditableText, EditableTextSystems, TextPlugin},
         ui::widget::update_editable_text_styles,
@@ -264,35 +263,103 @@ mod tests {
             return new Promise(resolve => setTimeout(resolve, 0));
         }
 
-        export function reject_clipboard_read() {
+        export function delay_clipboard_read() {
             const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+            let resolveRead, rejectRead;
+            const read = new Promise((resolve, reject) => {
+                resolveRead = resolve;
+                rejectRead = reject;
+            });
             let reads = 0;
             Object.defineProperty(navigator, 'clipboard', {
                 configurable: true,
                 value: {
                     readText() {
                         reads++;
-                        return Promise.reject(new DOMException('Test rejection', 'NotAllowedError'));
+                        return read;
                     },
                 },
             });
-            return () => {
-                if (original) Object.defineProperty(navigator, 'clipboard', original);
-                else delete navigator.clipboard;
-                return reads;
+            return {
+                resolve(text) { resolveRead(text); },
+                reject() { rejectRead(new DOMException('Test rejection', 'NotAllowedError')); },
+                restore() {
+                    if (original) Object.defineProperty(navigator, 'clipboard', original);
+                    else delete navigator.clipboard;
+                    return reads;
+                },
             };
         }
     ")]
     extern "C" {
         fn reject_first_clipboard_write() -> js_sys::Function;
-        fn reject_clipboard_read() -> js_sys::Function;
         fn next_browser_task() -> js_sys::Promise;
+        fn delay_clipboard_read() -> DelayedClipboardRead;
+
+        type DelayedClipboardRead;
+        #[wasm_bindgen(method)]
+        fn resolve(this: &DelayedClipboardRead, text: &str);
+        #[wasm_bindgen(method)]
+        fn reject(this: &DelayedClipboardRead);
+        #[wasm_bindgen(method)]
+        fn restore(this: &DelayedClipboardRead) -> u32;
+    }
+
+    #[wasm_bindgen_test]
+    async fn delayed_paste_preserves_edit_order_and_blocks_early_start() {
+        let read = delay_clipboard_read();
+        let mut app = clipboard_test_app();
+        app.add_plugins(StatesPlugin)
+            .insert_state(ScreenState::NewPuzzle)
+            .init_resource::<Theme>()
+            .add_plugins(screen_plugin);
+        app.update();
+
+        let world = app.world_mut();
+        let seed = world
+            .query_filtered::<Entity, With<TextInput>>()
+            .single(world)
+            .unwrap();
+        world
+            .resource_mut::<InputFocus>()
+            .set(seed, FocusCause::Navigated);
+        press_key(&mut app, KeyCode::KeyA, Key::Character("ab".into()));
+        press_key(&mut app, KeyCode::ArrowLeft, Key::ArrowLeft);
+
+        // Paste at a|b, then move left and type x while the clipboard is pending.
+        press_key(&mut app, KeyCode::KeyV, Key::Paste);
+        JsFuture::from(next_browser_task()).await.unwrap();
+        press_key(&mut app, KeyCode::ArrowLeft, Key::ArrowLeft);
+        press_key(&mut app, KeyCode::KeyX, Key::Character("x".into()));
+        assert_eq!(seed_value(&app, seed), "ab");
+
+        press_key(&mut app, KeyCode::ArrowDown, Key::ArrowDown);
+        press_key(&mut app, KeyCode::Enter, Key::Enter);
+        assert_eq!(
+            app.world().resource::<State<ScreenState>>().get(),
+            &ScreenState::NewPuzzle
+        );
+        assert!(app.world().resource::<PuzzleSettings>().seed.is_empty());
+
+        read.resolve("P");
+        JsFuture::from(next_browser_task()).await.unwrap();
+        app.update();
+        assert_eq!(read.restore(), 1);
+        assert_eq!(seed_value(&app, seed), "axPb");
+
+        press_key(&mut app, KeyCode::Enter, Key::Enter);
+        assert_eq!(
+            app.world().resource::<State<ScreenState>>().get(),
+            &ScreenState::Game
+        );
+        assert_eq!(app.world().resource::<PuzzleSettings>().seed, "axPb");
     }
 
     #[wasm_bindgen_test]
     async fn rejected_paste_preserves_seed_and_allows_typing() {
-        let restore_clipboard = reject_clipboard_read();
+        let read = delay_clipboard_read();
         let mut app = clipboard_test_app();
+        app.add_plugins(text_input_plugin);
         let input = app
             .world_mut()
             .spawn(text_input_bundle("Random...", 20.0, Node::default()))
@@ -305,18 +372,17 @@ mod tests {
         );
         press_key(&mut app, KeyCode::ControlLeft, Key::Control);
         press_key(&mut app, KeyCode::KeyV, Key::Character("v".into()));
-        app.update();
         JsFuture::from(next_browser_task()).await.unwrap();
-        app.update();
-
-        let reads = restore_clipboard.call0(&JsValue::UNDEFINED).unwrap();
-        assert_eq!(reads.as_f64(), Some(1.0));
-        assert_eq!(seed_value(&app, input), "example-seed");
-
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .release(KeyCode::ControlLeft);
         press_key(&mut app, KeyCode::KeyX, Key::Character("x".into()));
+        assert_eq!(seed_value(&app, input), "example-seed");
+
+        read.reject();
+        JsFuture::from(next_browser_task()).await.unwrap();
+        app.update();
+        assert_eq!(read.restore(), 1);
         assert_eq!(seed_value(&app, input), "example-seedx");
     }
 
@@ -324,6 +390,7 @@ mod tests {
     async fn rejected_copy_retries_on_pointer_up() {
         let restore_clipboard = reject_first_clipboard_write();
         let mut app = clipboard_test_app();
+        app.add_plugins(text_input_plugin);
         let world = app.world_mut();
         let input = world
             .spawn(text_input_bundle("Random...", 20.0, Node::default()))
@@ -438,7 +505,6 @@ mod tests {
             TextPlugin,
             InputPlugin,
             focus_plugin,
-            text_input_plugin,
         ))
         .add_systems(
             PostUpdate,

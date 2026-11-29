@@ -10,8 +10,6 @@ use bevy::{
     },
     ui::UiSystems,
 };
-#[cfg(target_family = "wasm")]
-use bevy_defer::AsyncCommandsExtension;
 
 use crate::plugins::common::{
     clipboard::{clipboard_plugin, ClipboardResource},
@@ -125,20 +123,20 @@ pub(in crate::plugins) struct TextInputEdits<'w> {
 impl TextInputEdits<'_> {
     /// Bevy normally applies these edits in PostUpdate. Actions such as Start and
     /// Copy need the value from all edits that preceded their key in this update.
-    pub(in crate::plugins) fn apply(&mut self, input: &mut EditableText) {
+    /// Returns false while a browser clipboard read is blocking those edits.
+    pub(in crate::plugins) fn apply(&mut self, input: &mut EditableText) -> bool {
         input.apply_pending_edits(
             &mut self.fonts,
             &mut self.layout,
             &mut self.clipboard,
             single_line_character,
         );
+        input.pending_paste.is_none()
     }
 }
 
 #[derive(SystemParam)]
 pub(in crate::plugins) struct TextInputKeyboard<'w, 's> {
-    #[cfg(target_family = "wasm")]
-    commands: Commands<'w, 's>,
     inputs: Query<'w, 's, &'static mut EditableText, With<TextInput>>,
     clipboard: Option<ResMut<'w, ClipboardResource>>,
     edits: Option<TextInputEdits<'w>>,
@@ -172,7 +170,9 @@ impl TextInputKeyboard<'_, '_> {
         let edit = match key {
             Key::Copy => {
                 if let (Some(clipboard), Some(edits)) = (&mut self.clipboard, &mut self.edits) {
-                    edits.apply(&mut input);
+                    if !edits.apply(&mut input) {
+                        return;
+                    }
                     let text = input
                         .editor()
                         .selected_text()
@@ -191,16 +191,9 @@ impl TextInputKeyboard<'_, '_> {
                     input.queue_edit(TextEdit::Insert(text.into()));
                 }
                 #[cfg(target_family = "wasm")]
-                self.commands.spawn_task(move || async move {
-                    match ClipboardResource::wasm_read_text().await {
-                        Ok(text) => bevy_defer::fetch!(entity, &mut EditableText)
-                            .get_mut(|mut input| input.queue_edit(TextEdit::Insert(text.into()))),
-                        Err(error) => {
-                            warn!("Failed to read the browser clipboard: {error:?}");
-                            Ok(())
-                        }
-                    }
-                });
+                if ClipboardResource::wasm_clipboard_available() {
+                    input.queue_edit(TextEdit::Paste);
+                }
                 return;
             }
             Key::Character(text) if command && text.eq_ignore_ascii_case("a") => {

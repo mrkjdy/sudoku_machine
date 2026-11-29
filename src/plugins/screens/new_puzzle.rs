@@ -222,12 +222,13 @@ fn start_puzzle(
     mut puzzle_settings: ResMut<PuzzleSettings>,
     mut next_screen_state: ResMut<NextState<ScreenState>>,
 ) {
-    if is_non_primary_activation(activation.entity, presses.as_deref()) {
+    if is_non_primary_activation(activation.entity, presses.as_deref())
+        || !edits.apply(&mut seed_input)
+    {
         return;
     }
 
     puzzle_settings.puzzle_type = PuzzleType::try_from(dropdown.selected).unwrap();
-    edits.apply(&mut seed_input);
     let seed = seed_input.value().to_string();
     puzzle_settings.seed = if seed.is_empty() {
         rand::rng().gen_seed()
