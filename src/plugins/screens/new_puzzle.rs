@@ -222,7 +222,8 @@ fn start_puzzle(
     mut puzzle_settings: ResMut<PuzzleSettings>,
     mut next_screen_state: ResMut<NextState<ScreenState>>,
 ) {
-    if is_non_primary_activation(activation.entity, presses.as_deref())
+    if !matches!(*next_screen_state, NextState::Unchanged)
+        || is_non_primary_activation(activation.entity, presses.as_deref())
         || !edits.apply(&mut seed_input)
     {
         return;
@@ -242,16 +243,23 @@ fn start_puzzle(
 mod tests {
     use super::*;
     use crate::plugins::common::bundles::text_input::TextInput;
+    use crate::plugins::common::theme::focus::focus_plugin;
     use crate::plugins::keyboard_navigation::keyboard_navigation_plugin;
     use crate::puzzles::classic::puzzle::ClassicPuzzle;
     use bevy::{
         asset::AssetPlugin,
         input::{
             keyboard::{Key, KeyboardInput},
+            mouse::MouseButtonInput,
+            touch::{TouchInput, TouchPhase},
             ButtonState, InputPlugin,
         },
         input_focus::{FocusCause, InputFocus, InputFocusPlugin},
-        picking::events::Release,
+        picking::{
+            backend::{HitData, PointerHits},
+            pointer::PointerId,
+            DefaultPickingPlugins,
+        },
         state::app::StatesPlugin,
         text::{EditableTextSystems, TextPlugin},
         ui::{widget::update_editable_text_styles, UiScale},
@@ -268,12 +276,15 @@ mod tests {
             InputPlugin,
             InputFocusPlugin,
             EditableTextInputPlugin,
+            DefaultPickingPlugins,
+            ButtonPlugin,
+            focus_plugin,
             StatesPlugin,
             new_puzzle_menu_plugin,
         ))
         .insert_state(ScreenState::NewPuzzle)
+        .init_resource::<PuzzleSettings>()
         .init_resource::<UiScale>()
-        .add_message::<Pointer<Release>>()
         .add_systems(
             PostUpdate,
             update_editable_text_styles.before(EditableTextSystems),
@@ -293,6 +304,104 @@ mod tests {
             .resource_mut::<InputFocus>()
             .set(seed, FocusCause::Navigated);
         (app, window, seed)
+    }
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn start_pointer_press_submits_only_preceding_seed_input() {
+        for (pointer, input_is_ime, press_first, expected_seed) in [
+            (PointerId::Mouse, false, false, "oldx"),
+            (PointerId::Mouse, true, false, "oldé"),
+            (PointerId::Mouse, false, true, "old"),
+            (PointerId::Touch(1), false, false, "oldx"),
+        ] {
+            let (mut app, window, seed) = focused_seed_app();
+            let typed = KeyboardInput {
+                key_code: KeyCode::KeyO,
+                logical_key: Key::Character("old".into()),
+                text: Some("old".into()),
+                state: ButtonState::Pressed,
+                repeat: false,
+                window,
+            };
+            app.world_mut().write_message(typed.clone());
+            app.update();
+            if input_is_ime {
+                app.world_mut().write_message(Ime::Preedit {
+                    window,
+                    value: "e".into(),
+                    cursor: Some((1, 1)),
+                });
+                app.update();
+                assert!(app
+                    .world()
+                    .get::<EditableText>(seed)
+                    .unwrap()
+                    .is_composing());
+            }
+
+            let world = app.world_mut();
+            let start = world
+                .query_filtered::<Entity, With<StartButton>>()
+                .single(world)
+                .unwrap();
+            // Supply the picking hit and legacy interaction without rendering a window.
+            *world.get_mut::<Interaction>(start).unwrap() = Interaction::Pressed;
+            world.write_message(PointerHits::new(
+                pointer,
+                vec![(start, HitData::new(window, 0.0, None, None))],
+                0.0,
+            ));
+
+            let input = if input_is_ime {
+                let commit = Ime::Commit {
+                    window,
+                    value: "é".into(),
+                };
+                world.write_message(commit.clone());
+                WindowEvent::Ime(commit)
+            } else {
+                let typed = KeyboardInput {
+                    key_code: KeyCode::KeyX,
+                    logical_key: Key::Character("x".into()),
+                    text: Some("x".into()),
+                    ..typed
+                };
+                world.write_message(typed.clone());
+                WindowEvent::KeyboardInput(typed)
+            };
+            let press = if let PointerId::Touch(id) = pointer {
+                let press = TouchInput {
+                    phase: TouchPhase::Started,
+                    position: Vec2::ZERO,
+                    window,
+                    force: None,
+                    id,
+                };
+                world.write_message(press);
+                WindowEvent::TouchInput(press)
+            } else {
+                let press = MouseButtonInput {
+                    button: MouseButton::Left,
+                    state: ButtonState::Pressed,
+                    window,
+                };
+                world.write_message(press);
+                WindowEvent::MouseButtonInput(press)
+            };
+            let mut events = [input, press];
+            if press_first {
+                events.reverse();
+            }
+            world.write_message_batch(events);
+            app.update();
+
+            assert_eq!(
+                app.world().resource::<State<ScreenState>>().get(),
+                &ScreenState::Game
+            );
+            assert_eq!(app.world().resource::<PuzzleSettings>().seed, expected_seed);
+        }
     }
 
     #[cfg_attr(not(target_family = "wasm"), test)]
