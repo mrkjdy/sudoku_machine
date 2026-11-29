@@ -1,8 +1,13 @@
 use bevy::{
     input_focus::{FocusCause, InputFocus},
+    picking::PickingSystems,
     prelude::*,
     ui::UiSystems,
 };
+
+/// Escape was pressed with no focused control.
+#[derive(Message, Default)]
+pub struct EscapeNavigation;
 
 #[derive(Component, Clone, Copy)]
 pub struct FocusOutline {
@@ -34,10 +39,15 @@ impl Default for FocusOutline {
 pub fn focus_plugin(app: &mut App) {
     app.init_resource::<InputFocus>()
         .add_observer(clear_despawned_focus)
-        .add_systems(PreUpdate, pointer_focus_system.after(UiSystems::Focus));
+        .add_systems(
+            PreUpdate,
+            pointer_focus_system
+                .after(UiSystems::Focus)
+                .before(PickingSystems::Hover),
+        );
 }
 
-fn pointer_focus_system(
+pub(in crate::plugins) fn pointer_focus_system(
     buttons: Res<ButtonInput<MouseButton>>,
     interaction_query: Query<(&Interaction, Entity), Changed<Interaction>>,
     mut input_focus: ResMut<InputFocus>,

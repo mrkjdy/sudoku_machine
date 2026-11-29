@@ -1,4 +1,11 @@
-use bevy::prelude::*;
+use bevy::{
+    ecs::message::Messages,
+    picking::{
+        events::{Pointer, Press},
+        pointer::PointerButton,
+    },
+    prelude::*,
+};
 
 use super::{node::ThemedBackgroundColor, Theme};
 use crate::plugins::common::bundles::puzzle_cell::PuzzleCellKind;
@@ -29,4 +36,18 @@ fn themed_button_interaction_system(
             Interaction::Pressed => theme.button_pressed_background,
         };
     }
+}
+
+/// Bevy's widget also activates on secondary presses. Menu actions use the primary press.
+pub(crate) fn is_non_primary_activation(
+    entity: Entity,
+    presses: Option<&Messages<Pointer<Press>>>,
+) -> bool {
+    // TODO: Filter the originating pointer press before emitting Activate so mixed-button
+    // presses in one update can't suppress a valid primary activation.
+    presses.is_some_and(|presses| {
+        presses
+            .iter_current_update_messages()
+            .any(|press| press.entity == entity && press.button != PointerButton::Primary)
+    })
 }

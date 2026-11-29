@@ -1,6 +1,6 @@
 #[cfg(not(target_family = "wasm"))]
 use bevy::window::WindowMode;
-use bevy::{prelude::*, window::PresentMode};
+use bevy::{input_focus::InputDispatchPlugin, prelude::*, window::PresentMode};
 #[cfg(debug_assertions)]
 use sudoku_machine::plugins::fps;
 use sudoku_machine::{
@@ -13,22 +13,28 @@ use sudoku_machine::{
 
 fn main() {
     App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: APP_TITLE.into(),
-                present_mode: PresentMode::AutoVsync,
-                #[cfg(not(target_family = "wasm"))]
-                mode: WindowMode::BorderlessFullscreen(MonitorSelection::Primary),
-                // Tells bevy to use the system theme
-                window_theme: None,
-                // Tells Wasm to resize the window according to the available canvas
-                fit_canvas_to_parent: true,
-                // Tells Wasm not to override default event handling, like F5, Ctrl+R etc.
-                prevent_default_event_handling: false,
-                ..default()
-            }),
-            ..default()
-        }))
+        .add_plugins(
+            DefaultPlugins
+                .build()
+                // TODO(#166): Restore Bevy dispatch when it preserves focus for each key in order.
+                .disable::<InputDispatchPlugin>()
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: APP_TITLE.into(),
+                        present_mode: PresentMode::AutoVsync,
+                        #[cfg(not(target_family = "wasm"))]
+                        mode: WindowMode::BorderlessFullscreen(MonitorSelection::Primary),
+                        // Tells bevy to use the system theme
+                        window_theme: None,
+                        // Tells Wasm to resize the window according to the available canvas
+                        fit_canvas_to_parent: true,
+                        // Tells Wasm not to override default event handling, like F5, Ctrl+R etc.
+                        prevent_default_event_handling: false,
+                        ..default()
+                    }),
+                    ..default()
+                }),
+        )
         .add_plugins((
             theme::theme_plugin,
             svg::svg_plugin,

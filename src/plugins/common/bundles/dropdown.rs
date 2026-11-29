@@ -1,23 +1,39 @@
-use bevy::{ecs::spawn::SpawnIter, prelude::*};
+use bevy::{
+    ecs::{message::Messages, spawn::SpawnIter, system::SystemParam},
+    input::keyboard::KeyboardInput,
+    input_focus::{FocusCause, InputFocus},
+    picking::{
+        events::{Pointer, Press},
+        Pickable,
+    },
+    prelude::*,
+    ui_widgets::{Activate, ActivateOnPress, Button as WidgetButton},
+};
+
+use crate::plugins::keyboard_navigation::MenuTarget;
 
 use crate::plugins::common::{
     svg::SvgIcon,
     theme::{
+        button::is_non_primary_activation,
+        focus::FocusOutline,
         node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
         text::{ThemedFontWeight, ThemedTextColor},
     },
 };
 
 pub fn dropdown_plugin(app: &mut App) {
-    app.add_systems(
-        Update,
-        (
-            dropdown_button_text_system.after(dropdown_list_selection_system),
-            dropdown_list_selection_system,
-            dropdown_list_visibility_system.after(dropdown_list_selection_system),
-            dropdown_button_icon_system.after(dropdown_list_visibility_system),
-        ),
-    );
+    app.init_resource::<InputFocus>()
+        .add_observer(toggle_dropdown)
+        .add_observer(select_dropdown_item)
+        .add_systems(
+            Update,
+            (
+                reconcile_dropdown_focus,
+                dropdown_button_text_system,
+                dropdown_button_icon_system,
+            ),
+        );
 }
 
 #[derive(Default, Component, Clone)]
@@ -30,6 +46,9 @@ pub struct DropdownContainer {
 #[derive(Component)]
 #[require(
     Button,
+    WidgetButton,
+    ActivateOnPress,
+    MenuTarget::PuzzleType,
     ThemedBackgroundColor,
     ThemedBorderColor,
     ThemedBorderRadius,
@@ -55,7 +74,15 @@ struct DropdownButtonIcon;
 struct DropdownList;
 
 #[derive(Component)]
-#[require(Button, ThemedBackgroundColor, ThemedBorderRadius)]
+#[require(
+    Button,
+    WidgetButton,
+    ActivateOnPress,
+    ThemedBackgroundColor,
+    ThemedBorderRadius,
+    ThemedBorderColor,
+    ThemedBorderRect
+)]
 struct DropdownListItem(usize);
 
 #[derive(Component)]
@@ -72,13 +99,6 @@ struct DropdownButtonBundleOptions {
     button_text_node: Node,
 }
 
-type DropdownButtonInteractionQuery<'w, 's> = Query<
-    'w,
-    's,
-    (&'static Interaction, &'static ChildOf),
-    (Changed<Interaction>, With<DropdownButton>),
->;
-
 fn dropdown_button_bundle(options: DropdownButtonBundleOptions) -> impl Bundle {
     let DropdownButtonBundleOptions {
         text,
@@ -89,6 +109,7 @@ fn dropdown_button_bundle(options: DropdownButtonBundleOptions) -> impl Bundle {
 
     let dropdown_button_text_bundle = (
         DropdownButtonText,
+        Pickable::IGNORE,
         Text::new(text),
         text_font,
         button_text_node,
@@ -96,6 +117,7 @@ fn dropdown_button_bundle(options: DropdownButtonBundleOptions) -> impl Bundle {
 
     let dropdown_button_icon_bundle = (
         DropdownButtonIcon,
+        Pickable::IGNORE,
         SvgIcon::new("icons/chevron-down.svg"),
         Node {
             width: Val::Px(18.0),
@@ -134,10 +156,16 @@ fn dropdown_list_item_bundle(options: DropdownListItemBundleOptions) -> impl Bun
         selected,
     } = options;
 
-    let dropdown_list_item_text = (DropdownListItemText, Text::new(text), text_font);
+    let dropdown_list_item_text = (
+        DropdownListItemText,
+        Pickable::IGNORE,
+        Text::new(text),
+        text_font,
+    );
 
     let dropdown_list_item_icon = (
         DropdownListItemIcon,
+        Pickable::IGNORE,
         SvgIcon::new("icons/check.svg"),
         Node {
             width: Val::Px(18.0),
@@ -154,6 +182,7 @@ fn dropdown_list_item_bundle(options: DropdownListItemBundleOptions) -> impl Bun
 
     (
         DropdownListItem(index),
+        FocusOutline::default(),
         Node {
             justify_content: JustifyContent::SpaceBetween,
             width: Val::Percent(100.0),
@@ -266,9 +295,11 @@ fn dropdown_button_text_system(
         // Set the button text
         let button_text_id = button_children[0];
         let mut button_text = button_text_query.get_mut(button_text_id).unwrap();
-        button_text
-            .0
-            .clone_from(&dropdown.options[dropdown.selected]);
+        if let Some(text) = dropdown.options.get(dropdown.selected) {
+            button_text.0.clone_from(text);
+        } else {
+            button_text.0.clear();
+        }
     }
 }
 
@@ -293,93 +324,317 @@ fn dropdown_button_icon_system(
     }
 }
 
-fn dropdown_list_visibility_system(
-    button_query: DropdownButtonInteractionQuery,
-    container_query: Query<&Children, With<DropdownContainer>>,
-    mut list_query: Query<&mut Visibility, With<DropdownList>>,
-    changed_containers: Query<Entity, (With<DropdownContainer>, Changed<DropdownContainer>)>,
+fn toggle_dropdown(
+    activation: On<Activate>,
+    presses: Option<Res<Messages<Pointer<Press>>>>,
+    buttons: Query<&ChildOf, With<DropdownButton>>,
+    containers: Query<(&DropdownContainer, &Children)>,
+    mut lists: Query<(&Children, &mut Visibility), With<DropdownList>>,
+    mut focus: ResMut<InputFocus>,
 ) {
-    for container_entity in changed_containers.iter() {
-        if let Ok(children) = container_query.get(container_entity) {
-            if let Ok(mut visibility) = list_query.get_mut(children[1]) {
-                *visibility = Visibility::Hidden;
-            }
-        }
+    let Ok(parent) = buttons.get(activation.entity) else {
+        return;
+    };
+    if is_non_primary_activation(activation.entity, presses.as_deref()) {
+        return;
     }
-
-    for (&button_interaction, button_childof) in button_query.iter() {
-        if button_interaction != Interaction::Pressed {
-            continue;
-        }
-        // Get the list
-        let container_id = button_childof.parent();
-        let container_children = container_query.get(container_id).unwrap();
-        let list_id = container_children[1];
-        let mut list_visibility = list_query.get_mut(list_id).unwrap();
-        // Set the list visibility
-        *list_visibility = if *list_visibility == Visibility::Hidden {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        };
+    let Ok((container, children)) = containers.get(parent.parent()) else {
+        return;
+    };
+    let Ok((items, mut visibility)) = lists.get_mut(children[1]) else {
+        return;
+    };
+    if *visibility == Visibility::Visible {
+        *visibility = Visibility::Hidden;
+        focus.set(activation.entity, FocusCause::Navigated);
+    } else if let Some(item) = items.get(container.selected).or_else(|| items.first()) {
+        *visibility = Visibility::Visible;
+        focus.set(*item, FocusCause::Navigated);
     }
 }
 
-fn dropdown_list_selection_system(
-    interacted_list_item_query: Query<
-        (&Interaction, &ChildOf, &DropdownListItem, &Children),
-        Changed<Interaction>,
+fn select_dropdown_item(
+    activation: On<Activate>,
+    presses: Option<Res<Messages<Pointer<Press>>>>,
+    items: Query<(&ChildOf, &DropdownListItem, &Children)>,
+    mut lists: Query<(&ChildOf, &Children, &mut Visibility), With<DropdownList>>,
+    mut containers: Query<(&mut DropdownContainer, &Children)>,
+    mut icons: Query<&mut Visibility, (With<DropdownListItemIcon>, Without<DropdownList>)>,
+    mut focus: ResMut<InputFocus>,
+) {
+    let Ok((parent, item, item_children)) = items.get(activation.entity) else {
+        return;
+    };
+    if is_non_primary_activation(activation.entity, presses.as_deref()) {
+        return;
+    }
+    let Ok((list_parent, list_items, mut visibility)) = lists.get_mut(parent.parent()) else {
+        return;
+    };
+    if *visibility != Visibility::Visible {
+        return;
+    }
+    let Ok((mut dropdown, children)) = containers.get_mut(list_parent.parent()) else {
+        return;
+    };
+    if let Some(previous) = list_items.get(dropdown.selected) {
+        let (_, _, previous_children) = items.get(*previous).unwrap();
+        *icons.get_mut(previous_children[1]).unwrap() = Visibility::Hidden;
+    }
+    dropdown.selected = item.0;
+    *icons.get_mut(item_children[1]).unwrap() = Visibility::Inherited;
+    *visibility = Visibility::Hidden;
+    focus.set(children[0], FocusCause::Navigated);
+}
+
+#[derive(SystemParam)]
+pub(in crate::plugins) struct DropdownNavigation<'w, 's> {
+    lists: Query<
+        'w,
+        's,
+        (&'static ChildOf, &'static Children, &'static mut Visibility),
+        With<DropdownList>,
     >,
-    list_query: Query<(&ChildOf, &Children), With<DropdownList>>,
-    mut container_query: Query<&mut DropdownContainer>,
-    previous_list_item_query: Query<&Children, With<DropdownListItem>>,
-    mut list_item_icon_query: Query<&mut Visibility, With<DropdownListItemIcon>>,
-) {
-    for (interaction, childof, list_item, interacted_list_item_children) in
-        interacted_list_item_query.iter()
-    {
-        if *interaction != Interaction::Pressed {
-            continue;
+    containers: Query<'w, 's, &'static Children, With<DropdownContainer>>,
+}
+
+impl DropdownNavigation<'_, '_> {
+    pub(in crate::plugins) fn handle(
+        &mut self,
+        event: &KeyboardInput,
+        focus: &mut InputFocus,
+    ) -> bool {
+        let Some((parent, items, mut visibility)) = self
+            .lists
+            .iter_mut()
+            .find(|(_, _, visibility)| **visibility == Visibility::Visible)
+        else {
+            return false;
+        };
+        let button = self.containers.get(parent.parent()).unwrap()[0];
+        let current = focus.get();
+        let focused_item = current.and_then(|entity| items.iter().position(|item| item == entity));
+        if current != Some(button) && focused_item.is_none() {
+            *visibility = Visibility::Hidden;
+            return false;
         }
-        // Find the dropdown container for this pressed option
-        let list_id = childof.parent();
-        let (dropdown_list_childof, list_items) = list_query.get(list_id).unwrap();
-        let dropdown_list_parent_id = dropdown_list_childof.parent();
-        let mut dropdown_container = container_query.get_mut(dropdown_list_parent_id).unwrap();
-        // Remove the selected icon from the previous option (if one exists)
-        if let Some(previous_list_item_id) = list_items.get(dropdown_container.selected) {
-            let previous_list_item_children = previous_list_item_query
-                .get(*previous_list_item_id)
-                .unwrap();
-            let previous_list_item_icon_id = previous_list_item_children[1];
-            let mut previous_list_item_icon = list_item_icon_query
-                .get_mut(previous_list_item_icon_id)
-                .unwrap();
-            *previous_list_item_icon = Visibility::Hidden;
+
+        match event.key_code {
+            KeyCode::Tab if cfg!(not(target_family = "wasm")) && !event.repeat => {
+                *visibility = Visibility::Hidden;
+                focus.set(button, FocusCause::Navigated);
+                return false;
+            }
+            KeyCode::Escape if !event.repeat => {
+                *visibility = Visibility::Hidden;
+                focus.set(button, FocusCause::Navigated);
+            }
+            KeyCode::ArrowUp | KeyCode::ArrowDown => {
+                let index = match (focused_item, event.key_code) {
+                    (Some(index), KeyCode::ArrowUp) => index.saturating_sub(1),
+                    (Some(index), _) => (index + 1).min(items.len() - 1),
+                    (None, _) => 0,
+                };
+                if let Some(item) = items.get(index) {
+                    focus.set(*item, FocusCause::Navigated);
+                }
+            }
+            _ => {}
         }
-        // Change the selected option in the container
-        dropdown_container.selected = list_item.0;
-        // Add the selected icon to the newly selected option
-        let pressed_list_item_icon_id = interacted_list_item_children[1];
-        let mut pressed_list_item_icon = list_item_icon_query
-            .get_mut(pressed_list_item_icon_id)
-            .unwrap();
-        *pressed_list_item_icon = Visibility::Inherited;
+        true
     }
 }
 
-// TODO - System to change focus back to dropdown button after clicking a list option?
+fn reconcile_dropdown_focus(
+    mouse: Option<Res<ButtonInput<MouseButton>>>,
+    mut lists: Query<(&ChildOf, &Children, &mut Visibility), With<DropdownList>>,
+    containers: Query<&Children, With<DropdownContainer>>,
+    mut focus: ResMut<InputFocus>,
+) {
+    for (parent, items, mut visibility) in &mut lists {
+        let button = containers.get(parent.parent()).unwrap()[0];
+        let item_focused = focus.get().is_some_and(|entity| items.contains(&entity));
+        if *visibility == Visibility::Hidden && item_focused {
+            focus.set(button, FocusCause::Navigated);
+        } else if *visibility == Visibility::Visible
+            && mouse
+                .as_ref()
+                .is_some_and(|mouse| mouse.just_pressed(MouseButton::Left))
+            && !item_focused
+            && focus.get() != Some(button)
+        {
+            *visibility = Visibility::Hidden;
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::{
+        common::{
+            bundles::text_input::TextInputContainer, clipboard::ClipboardResource,
+            theme::focus::focus_plugin,
+        },
+        keyboard_navigation::keyboard_navigation_plugin,
+        nav::nav_plugin,
+        screens::ScreenState,
+    };
+    use bevy::{
+        camera::NormalizedRenderTarget,
+        input::{keyboard::Key, ButtonState, InputPlugin},
+        input_focus::InputFocusPlugin,
+        picking::{
+            backend::{HitData, PointerHits},
+            pointer::{
+                Location, PointerAction, PointerButton, PointerId, PointerInput, PointerLocation,
+            },
+            InteractionPlugin, PickingPlugin,
+        },
+        state::app::StatesPlugin,
+        ui_widgets::ButtonPlugin,
+        window::{PrimaryWindow, WindowRef},
+    };
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn dropdown_pointer_press_sets_item_focus_before_keyboard_routing() {
+        for escape in [false, true] {
+            let mut app = App::new();
+            app.add_plugins((
+                MinimalPlugins,
+                InputPlugin,
+                PickingPlugin,
+                InteractionPlugin,
+                ButtonPlugin,
+                focus_plugin,
+                dropdown_plugin,
+                keyboard_navigation_plugin,
+            ))
+            .insert_resource(State::new(ScreenState::NewPuzzle));
+            let world = app.world_mut();
+            let window = world.spawn((Window::default(), PrimaryWindow)).id();
+            let location = Location {
+                target: NormalizedRenderTarget::Window(
+                    WindowRef::Entity(window).normalize(None).unwrap(),
+                ),
+                position: Vec2::ZERO,
+            };
+            world.spawn((PointerId::Mouse, PointerLocation::new(location.clone())));
+            let dropdown = world
+                .spawn(dropdown_bundle(DropdownBundleOptions {
+                    options: vec!["Classic".into()],
+                    ..default()
+                }))
+                .id();
+            let children = world.get::<Children>(dropdown).unwrap();
+            let (button, list) = (children[0], children[1]);
+            let item = world.get::<Children>(list).unwrap()[0];
+            app.update();
+
+            // Supply the hit and legacy UI interaction without laying out a window.
+            let world = app.world_mut();
+            *world.get_mut::<Interaction>(button).unwrap() = Interaction::Pressed;
+            world.write_message(PointerHits::new(
+                PointerId::Mouse,
+                vec![(button, HitData::new(window, 0.0, None, None))],
+                0.0,
+            ));
+            world.write_message(PointerInput::new(
+                PointerId::Mouse,
+                location,
+                PointerAction::Press(PointerButton::Primary),
+            ));
+            if escape {
+                world.write_message(KeyboardInput {
+                    key_code: KeyCode::Escape,
+                    logical_key: Key::Escape,
+                    state: ButtonState::Pressed,
+                    text: None,
+                    repeat: false,
+                    window,
+                });
+            }
+            app.update();
+
+            let world = app.world();
+            let (expected_focus, expected_visibility) = if escape {
+                (button, Visibility::Hidden)
+            } else {
+                (item, Visibility::Visible)
+            };
+            assert_eq!(world.resource::<InputFocus>().get(), Some(expected_focus));
+            assert_eq!(world.get::<Visibility>(list), Some(&expected_visibility));
+        }
+    }
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn pressing_seed_and_typing_in_one_update_dismisses_dropdown() {
+        let mut app = App::new();
+        app.add_plugins((
+            InputPlugin,
+            focus_plugin,
+            dropdown_plugin,
+            keyboard_navigation_plugin,
+        ))
+        .init_resource::<ClipboardResource>()
+        .insert_resource(State::new(ScreenState::NewPuzzle));
+        let world = app.world_mut();
+        let dropdown = world
+            .spawn(dropdown_bundle(DropdownBundleOptions {
+                options: vec!["Classic".into()],
+                ..default()
+            }))
+            .id();
+        let children = world.get::<Children>(dropdown).unwrap();
+        let (button, list) = (children[0], children[1]);
+        let seed = world
+            .spawn(TextInputContainer {
+                placeholder_text: "Random".into(),
+                value: String::new(),
+            })
+            .id();
+        world.trigger(Activate { entity: button });
+        app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(list),
+            Some(&Visibility::Visible)
+        );
+
+        let world = app.world_mut();
+        *world.get_mut::<Interaction>(seed).unwrap() = Interaction::Pressed;
+        world.write_message(KeyboardInput {
+            key_code: KeyCode::KeyA,
+            logical_key: Key::Character("a".into()),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        app.update();
+
+        let world = app.world();
+        assert_eq!(world.resource::<InputFocus>().get(), Some(seed));
+        assert_eq!(world.get::<TextInputContainer>(seed).unwrap().value, "a");
+        assert_eq!(world.get::<Visibility>(list), Some(&Visibility::Hidden));
+    }
 
     #[cfg_attr(not(target_family = "wasm"), test)]
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
     fn checkmark_moves_to_the_selected_option() {
         let mut app = App::new();
-        app.add_plugins(dropdown_plugin);
+        app.add_plugins((
+            InputPlugin,
+            InputFocusPlugin,
+            ButtonPlugin,
+            StatesPlugin,
+            dropdown_plugin,
+            nav_plugin,
+        ))
+        .insert_state(ScreenState::NewPuzzle);
         let world = app.world_mut();
+        let window = world.spawn((Window::default(), PrimaryWindow)).id();
         let dropdown = world
             .spawn(dropdown_bundle(DropdownBundleOptions {
                 options: vec!["First".into(), "Second".into()],
@@ -400,11 +655,40 @@ mod tests {
             Some(&Visibility::Hidden)
         );
 
-        app.update();
-        *app.world_mut().get_mut::<Interaction>(second_item).unwrap() = Interaction::Pressed;
+        let button = world.get::<Children>(dropdown).unwrap()[0];
+        app.world_mut()
+            .resource_mut::<InputFocus>()
+            .set(button, FocusCause::Navigated);
         app.update();
 
+        for (key_code, logical_key) in [
+            (KeyCode::Enter, Key::Enter),
+            (KeyCode::Escape, Key::Escape),
+            (KeyCode::Enter, Key::Enter),
+            (KeyCode::ArrowDown, Key::ArrowDown),
+            (KeyCode::Space, Key::Space),
+        ] {
+            app.world_mut().write_message(KeyboardInput {
+                key_code,
+                logical_key,
+                state: ButtonState::Pressed,
+                text: None,
+                repeat: false,
+                window,
+            });
+            app.update();
+            if key_code == KeyCode::Escape {
+                assert_eq!(
+                    app.world().get::<Visibility>(list),
+                    Some(&Visibility::Hidden)
+                );
+                assert_eq!(app.world().resource::<InputFocus>().get(), Some(button));
+            }
+        }
+
         let world = app.world();
+        assert_eq!(world.get::<Visibility>(list), Some(&Visibility::Hidden));
+        assert_eq!(world.resource::<InputFocus>().get(), Some(button));
         assert_eq!(
             world.get::<DropdownContainer>(dropdown).unwrap().selected,
             1

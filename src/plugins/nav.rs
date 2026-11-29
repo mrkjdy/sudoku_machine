@@ -1,21 +1,32 @@
 use crate::plugins::screens::ScreenState;
 use bevy::{
-    input::{keyboard::Key, keyboard::KeyboardInput, ButtonState},
+    ecs::message::Messages,
     input_focus::InputFocus,
+    picking::{
+        events::{Pointer, Press},
+        Pickable,
+    },
     prelude::*,
+    ui_widgets::{Activate, ActivateOnPress, Button as WidgetButton},
 };
 
+use super::keyboard_navigation::{keyboard_navigation_plugin, MenuTarget};
+
 use super::common::{
-    bundles::puzzle_cell::{puzzle_cell_input_system, PuzzleCellFocusCleared},
     svg::{icon_label, SvgIcon},
-    theme::node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
+    theme::{
+        button::is_non_primary_activation,
+        focus::EscapeNavigation,
+        node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
+    },
 };
 
 pub fn nav_plugin(app: &mut App) {
-    app.add_message::<PuzzleCellFocusCleared>()
+    keyboard_navigation_plugin(app);
+    app.init_resource::<InputFocus>()
         .add_systems(Startup, nav_setup)
-        .add_systems(Update, (nav_visibility_system, nav_button_action).chain())
-        .add_systems(Update, nav_escape_system.after(puzzle_cell_input_system));
+        .add_systems(Update, nav_visibility_system)
+        .add_systems(Update, nav_escape_system);
 }
 
 #[derive(Component)]
@@ -30,25 +41,37 @@ pub fn nav_plugin(app: &mut App) {
 pub struct NavButton;
 
 #[derive(Component)]
-struct MenuNavButton;
+#[require(WidgetButton, ActivateOnPress, MenuTarget::Back)]
+pub(super) struct BackButton;
+
+#[derive(Component)]
+#[require(WidgetButton, ActivateOnPress)]
+pub(super) struct PauseButton;
+
+#[derive(Component)]
+#[require(WidgetButton, ActivateOnPress)]
+pub(super) struct SeedButton;
 
 fn nav_setup(mut commands: Commands) {
-    commands.spawn((
-        MenuNavButton,
-        Visibility::Hidden,
-        nav_button_bundle(
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(20.0),
-                top: Val::Px(20.0),
-                width: Val::Px(80.0),
-                height: Val::Px(60.0),
-                ..default()
-            },
-            "icons/back.svg",
-            "Back",
-        ),
-    ));
+    commands
+        .spawn((
+            BackButton,
+            GlobalZIndex(1),
+            Visibility::Hidden,
+            nav_button_bundle(
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(20.0),
+                    top: Val::Px(20.0),
+                    width: Val::Px(80.0),
+                    height: Val::Px(60.0),
+                    ..default()
+                },
+                "icons/back.svg",
+                "Back",
+            ),
+        ))
+        .observe(go_back);
 }
 
 pub(super) fn nav_button_bundle(
@@ -64,6 +87,7 @@ pub(super) fn nav_button_bundle(
         children![
             (
                 SvgIcon::new(icon),
+                Pickable::IGNORE,
                 Node {
                     width: Val::Px(40.0),
                     height: Val::Px(40.0),
@@ -75,61 +99,47 @@ pub(super) fn nav_button_bundle(
     )
 }
 
-type NavButtonInteractionQuery<'w, 's> = Query<
-    'w,
-    's,
-    (&'static Interaction, &'static Visibility),
-    (Changed<Interaction>, With<NavButton>),
->;
-
-fn nav_button_action(
-    interaction_query: NavButtonInteractionQuery,
-    mut next_screen: ResMut<NextState<ScreenState>>,
-) {
-    if interaction_query.iter().any(|(interaction, visibility)| {
-        *interaction == Interaction::Pressed && *visibility != Visibility::Hidden
-    }) {
-        NextState::set_if_neq(&mut next_screen, ScreenState::Home);
-    }
-}
-
 fn nav_visibility_system(
-    mut nav_button_query: Query<&mut Visibility, With<MenuNavButton>>,
+    mut button: Single<(Entity, &mut Visibility), With<BackButton>>,
+    mut input_focus: ResMut<InputFocus>,
     screen_state: Res<State<ScreenState>>,
 ) {
     let visibility = match screen_state.get() {
         ScreenState::NewPuzzle | ScreenState::History => Visibility::Visible,
         ScreenState::Game | ScreenState::Home => Visibility::Hidden,
     };
-    nav_button_query
-        .single_mut()
-        .unwrap()
-        .set_if_neq(visibility);
+    button.1.set_if_neq(visibility);
+    if visibility == Visibility::Hidden && input_focus.get() == Some(button.0) {
+        input_focus.clear();
+    }
+}
+
+pub(super) fn go_back(
+    activation: On<Activate>,
+    presses: Option<Res<Messages<Pointer<Press>>>>,
+    screen: Res<State<ScreenState>>,
+    pause_button: Query<(), With<PauseButton>>,
+    mut next_screen: ResMut<NextState<ScreenState>>,
+) {
+    let available = match screen.get() {
+        ScreenState::Game => pause_button.contains(activation.entity),
+        ScreenState::NewPuzzle | ScreenState::History => !pause_button.contains(activation.entity),
+        ScreenState::Home => false,
+    };
+    if available && !is_non_primary_activation(activation.entity, presses.as_deref()) {
+        NextState::set_if_neq(&mut next_screen, ScreenState::Home);
+    }
 }
 
 fn nav_escape_system(
-    mut keyboard_input_events: MessageReader<KeyboardInput>,
-    input_focus: Option<Res<InputFocus>>,
-    mut focus_cleared_events: MessageReader<PuzzleCellFocusCleared>,
+    mut escape: MessageReader<EscapeNavigation>,
     current_screen: Option<Res<State<ScreenState>>>,
     mut next_screen: Option<ResMut<NextState<ScreenState>>>,
     #[cfg(not(target_family = "wasm"))] mut commands: Commands,
 ) {
-    let focus_cleared = !focus_cleared_events.is_empty();
-    focus_cleared_events.clear();
-
-    let mut escape_pressed = false;
-    for event in keyboard_input_events.read() {
-        escape_pressed |= event.state == ButtonState::Pressed
-            && !event.repeat
-            && matches!(event.logical_key, Key::Escape);
-    }
-
-    if !escape_pressed || focus_cleared {
-        return;
-    }
-
-    if input_focus.as_deref().and_then(InputFocus::get).is_some() {
+    let navigate = !escape.is_empty();
+    escape.clear();
+    if !navigate {
         return;
     }
 
@@ -152,7 +162,119 @@ fn nav_escape_system(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::state::app::StatesPlugin;
+    use bevy::{
+        input::{
+            keyboard::{Key, KeyboardInput},
+            ButtonState, InputPlugin,
+        },
+        input_focus::{FocusCause, InputFocusPlugin},
+        state::app::StatesPlugin,
+        ui_widgets::ButtonPlugin,
+        window::PrimaryWindow,
+    };
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn keyboard_focuses_copy_seed_and_pause_returns_home() {
+        let mut app = App::new();
+        app.add_plugins((
+            StatesPlugin,
+            InputPlugin,
+            InputFocusPlugin,
+            ButtonPlugin,
+            nav_plugin,
+        ))
+        .insert_state(ScreenState::Game);
+
+        let world = app.world_mut();
+        let window = world.spawn((Window::default(), PrimaryWindow)).id();
+        let pause = world.spawn((PauseButton, NavButton)).observe(go_back).id();
+        app.update();
+
+        // The unfinished puzzle types have Pause but no grid or Copy Seed button.
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::ArrowLeft,
+            logical_key: Key::ArrowLeft,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window,
+        });
+        app.update();
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(pause));
+
+        let seed = app.world_mut().spawn(SeedButton).id();
+
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::KeyC,
+            logical_key: Key::Character("c".into()),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window,
+        });
+        app.update();
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(seed));
+
+        for (key_code, logical_key) in [
+            (KeyCode::KeyP, Key::Character("p".into())),
+            (KeyCode::Enter, Key::Enter),
+        ] {
+            app.world_mut().write_message(KeyboardInput {
+                key_code,
+                logical_key,
+                state: ButtonState::Pressed,
+                text: None,
+                repeat: false,
+                window,
+            });
+        }
+        app.update();
+
+        assert_eq!(
+            app.world().resource::<State<ScreenState>>().get(),
+            &ScreenState::Home
+        );
+    }
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn escape_clears_copy_seed_focus_before_returning_home() {
+        let mut app = App::new();
+        app.add_plugins(StatesPlugin)
+            .insert_state(ScreenState::Game)
+            .add_message::<KeyboardInput>()
+            .add_plugins(nav_plugin);
+
+        let seed = app.world_mut().spawn(SeedButton).id();
+        app.world_mut()
+            .resource_mut::<InputFocus>()
+            .set(seed, FocusCause::Navigated);
+        app.update();
+
+        for repeat in [false, true, false] {
+            app.world_mut().write_message(KeyboardInput {
+                key_code: KeyCode::Escape,
+                logical_key: Key::Escape,
+                state: ButtonState::Pressed,
+                text: None,
+                repeat,
+                window: Entity::PLACEHOLDER,
+            });
+            app.update();
+            assert_eq!(app.world().resource::<InputFocus>().get(), None);
+            assert_eq!(
+                app.world().resource::<State<ScreenState>>().get(),
+                &ScreenState::Game
+            );
+        }
+
+        app.update();
+        assert_eq!(
+            app.world().resource::<State<ScreenState>>().get(),
+            &ScreenState::Home
+        );
+    }
 
     #[cfg_attr(not(target_family = "wasm"), test)]
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
@@ -192,7 +314,7 @@ mod tests {
 
         let world = app.world_mut();
         let menu_button = world
-            .query_filtered::<Entity, With<MenuNavButton>>()
+            .query_filtered::<Entity, With<BackButton>>()
             .single(world)
             .unwrap();
         for (screen, expected_visibility) in [
@@ -210,15 +332,25 @@ mod tests {
                 world.get::<Visibility>(menu_button),
                 Some(&expected_visibility)
             );
-            *world.get_mut::<Interaction>(menu_button).unwrap() = Interaction::Pressed;
-            app.update();
-            let world = app.world_mut();
+            world.trigger(Activate {
+                entity: menu_button,
+            });
             let returns_home = matches!(
                 world.resource::<NextState<ScreenState>>(),
                 NextState::PendingIfNeq(ScreenState::Home)
             );
             assert_eq!(returns_home, expected_visibility == Visibility::Visible);
-            *world.get_mut::<Interaction>(menu_button).unwrap() = Interaction::None;
         }
+
+        // Back is reused across screens, so leaving the menu must clear its focus.
+        app.world_mut()
+            .resource_mut::<InputFocus>()
+            .set(menu_button, FocusCause::Navigated);
+        app.update();
+        assert_eq!(
+            app.world().resource::<State<ScreenState>>().get(),
+            &ScreenState::Home
+        );
+        assert_eq!(app.world().resource::<InputFocus>().get(), None);
     }
 }

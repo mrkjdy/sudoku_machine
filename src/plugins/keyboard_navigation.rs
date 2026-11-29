@@ -1,0 +1,369 @@
+use bevy::{
+    ecs::{message::MessageCursor, system::SystemParam},
+    input::{keyboard::KeyboardInput, ButtonState, InputSystems},
+    input_focus::{FocusCause, InputFocus, InputFocusSystems},
+    picking::PickingSystems,
+    prelude::*,
+    ui::InteractionDisabled,
+    ui_widgets::{Activate, Button as WidgetButton},
+};
+
+use super::{
+    common::{
+        bundles::{
+            dropdown::DropdownNavigation,
+            puzzle_cell::{
+                PuzzleCell, PuzzleCellBoard, PuzzleCellEdited, PuzzleCellKeyboard,
+                PuzzleCellPosition,
+            },
+            text_input::TextInputKeyboard,
+        },
+        theme::focus::{pointer_focus_system, EscapeNavigation},
+    },
+    nav::{PauseButton, SeedButton},
+    screens::ScreenState,
+};
+
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MenuTarget {
+    Home(usize),
+    Back,
+    PuzzleType,
+    Seed,
+    Start,
+}
+
+impl MenuTarget {
+    fn order_on(self, screen: &ScreenState) -> Option<usize> {
+        match (screen, self) {
+            (ScreenState::Home, Self::Home(order)) => Some(order),
+            (ScreenState::History | ScreenState::NewPuzzle, Self::Back) => Some(0),
+            (ScreenState::NewPuzzle, Self::PuzzleType) => Some(1),
+            (ScreenState::NewPuzzle, Self::Seed) => Some(2),
+            (ScreenState::NewPuzzle, Self::Start) => Some(3),
+            _ => None,
+        }
+    }
+}
+
+pub(super) fn keyboard_navigation_plugin(app: &mut App) {
+    if !app.is_plugin_added::<KeyboardNavigationPlugin>() {
+        app.add_plugins(KeyboardNavigationPlugin);
+    }
+}
+
+struct KeyboardNavigationPlugin;
+
+impl Plugin for KeyboardNavigationPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<InputFocus>()
+            .add_message::<KeyboardInput>()
+            .add_message::<EscapeNavigation>()
+            .add_message::<PuzzleCellEdited>()
+            .add_systems(
+                PreUpdate,
+                route_keyboard
+                    .after(InputSystems)
+                    .after(pointer_focus_system)
+                    .after(PickingSystems::Last)
+                    .before(InputFocusSystems::Dispatch),
+            );
+    }
+}
+
+const COPY_MODIFIERS: [KeyCode; 4] = [
+    KeyCode::ControlLeft,
+    KeyCode::ControlRight,
+    KeyCode::SuperLeft,
+    KeyCode::SuperRight,
+];
+const ALT_MODIFIERS: [KeyCode; 2] = [KeyCode::AltLeft, KeyCode::AltRight];
+const SHIFT_MODIFIERS: [KeyCode; 2] = [KeyCode::ShiftLeft, KeyCode::ShiftRight];
+
+fn route_keyboard(world: &mut World, mut cursor: Local<MessageCursor<KeyboardInput>>) {
+    let events: Vec<_> = cursor
+        .read(world.resource::<Messages<KeyboardInput>>())
+        .cloned()
+        .collect();
+    if events.is_empty() {
+        return;
+    }
+
+    // InputPlugin has already applied the full batch. Rewind modifier changes so
+    // each event sees the modifiers held at that point in the batch.
+    let mut keys = world
+        .get_resource::<ButtonInput<KeyCode>>()
+        .cloned()
+        .unwrap_or_default();
+    for event in events.iter().rev().filter(|event| !event.repeat) {
+        if COPY_MODIFIERS.contains(&event.key_code)
+            || ALT_MODIFIERS.contains(&event.key_code)
+            || SHIFT_MODIFIERS.contains(&event.key_code)
+        {
+            match event.state {
+                ButtonState::Pressed => keys.release(event.key_code),
+                ButtonState::Released => keys.press(event.key_code),
+            }
+        }
+    }
+
+    for event in events {
+        match event.state {
+            ButtonState::Pressed => keys.press(event.key_code),
+            ButtonState::Released => {
+                keys.release(event.key_code);
+                continue;
+            }
+        }
+        // Running the handler separately applies its queued activation before
+        // the next key can change focus or a control's state.
+        let key = OrderedKey {
+            event,
+            copy_modifier: keys.any_pressed(COPY_MODIFIERS),
+            alt: keys.any_pressed(ALT_MODIFIERS),
+            shift: keys.any_pressed(SHIFT_MODIFIERS),
+        };
+        let navigating_back = world
+            .run_system_cached_with(route_key, key)
+            .expect("keyboard controls have valid system parameters");
+        if navigating_back
+            || world
+                .get_resource::<NextState<ScreenState>>()
+                .is_some_and(|state| !matches!(state, NextState::Unchanged))
+        {
+            break;
+        }
+    }
+}
+
+#[derive(SystemParam)]
+struct KeyboardControls<'w, 's> {
+    menu: Query<'w, 's, (Entity, &'static MenuTarget)>,
+    dropdown: DropdownNavigation<'w, 's>,
+    game: GameNavigation<'w, 's>,
+    text: TextInputKeyboard<'w, 's>,
+    cells: PuzzleCellKeyboard<'w, 's>,
+    widgets: Query<'w, 's, (), (With<WidgetButton>, Without<InteractionDisabled>)>,
+    windows: Query<'w, 's, (), With<Window>>,
+}
+
+struct OrderedKey {
+    event: KeyboardInput,
+    copy_modifier: bool,
+    alt: bool,
+    shift: bool,
+}
+
+fn route_key(
+    In(key): In<OrderedKey>,
+    screen: Option<Res<State<ScreenState>>>,
+    mut focus: ResMut<InputFocus>,
+    mut controls: KeyboardControls,
+    mut commands: Commands,
+    mut escape: MessageWriter<EscapeNavigation>,
+) -> bool {
+    let screen = screen.as_deref().map(State::get);
+    let event = &key.event;
+    let current = focus.get();
+    if let (Some(cell), Some(board)) = (
+        current.filter(|entity| controls.game.cells.contains(*entity)),
+        controls.game.board.as_deref_mut(),
+    ) {
+        board.last_focused_cell = Some(cell);
+    }
+
+    // Match Bevy's headless button keyboard behavior, using focus for this key.
+    if !event.repeat && matches!(event.key_code, KeyCode::Enter | KeyCode::Space) {
+        if let Some(entity) = current.filter(|entity| controls.widgets.contains(*entity)) {
+            commands.trigger(Activate { entity });
+            return false;
+        }
+    }
+    if (screen.is_none() || screen == Some(&ScreenState::NewPuzzle))
+        && controls.dropdown.handle(event, &mut focus)
+    {
+        return false;
+    }
+
+    if event.key_code == KeyCode::Escape {
+        if event.repeat {
+            return false;
+        }
+        if focus
+            .get()
+            .is_some_and(|entity| !controls.windows.contains(entity))
+        {
+            focus.clear();
+        } else {
+            escape.write_default();
+            return true;
+        }
+        return false;
+    }
+
+    let current = focus.get();
+    let control_pressed = key.copy_modifier;
+    let next = match screen {
+        Some(ScreenState::Game) => {
+            controls
+                .game
+                .target(event, current, control_pressed || key.alt, key.shift)
+        }
+        Some(screen) if !event.repeat => {
+            menu_target(&controls.menu, screen, event.key_code, current, key.shift)
+        }
+        _ => None,
+    };
+    if let Some(next) = next {
+        if Some(next) != current {
+            focus.set(next, FocusCause::Navigated);
+        }
+        return false;
+    }
+
+    if screen == Some(&ScreenState::Game) && !control_pressed {
+        let last = controls
+            .game
+            .board
+            .as_deref()
+            .and_then(|board| board.last_focused_cell);
+        if let Some(cell) = current.or(last) {
+            if controls.cells.edit(cell, &event.logical_key) && current.is_none() {
+                focus.set(cell, FocusCause::Navigated);
+            }
+        }
+    }
+    if let Some(entity) = current {
+        controls.text.handle(entity, event, control_pressed);
+    }
+    false
+}
+
+fn menu_target(
+    menu: &Query<(Entity, &MenuTarget)>,
+    screen: &ScreenState,
+    key: KeyCode,
+    current: Option<Entity>,
+    backward: bool,
+) -> Option<Entity> {
+    let (previous, tab) = match key {
+        KeyCode::ArrowUp => (true, false),
+        KeyCode::ArrowDown => (false, false),
+        // The browser owns Tab so the canvas can release DOM focus.
+        KeyCode::Tab if cfg!(not(target_family = "wasm")) => (backward, true),
+        _ => return None,
+    };
+    let mut targets: Vec<_> = menu
+        .iter()
+        .filter_map(|(entity, target)| Some((target.order_on(screen)?, entity, *target)))
+        .collect();
+    targets.sort_unstable_by_key(|(order, _, _)| *order);
+    let last = targets.len().checked_sub(1)?;
+    let index = match targets
+        .iter()
+        .position(|(_, entity, _)| Some(*entity) == current)
+    {
+        Some(index) if tab || *screen == ScreenState::Home => {
+            if previous {
+                (index + last) % targets.len()
+            } else {
+                (index + 1) % targets.len()
+            }
+        }
+        Some(index) if previous => index.saturating_sub(1),
+        Some(index) => (index + 1).min(last),
+        None if *screen == ScreenState::Home && tab && previous => last,
+        None if *screen == ScreenState::Home && !tab && !previous => 1.min(last),
+        None if *screen == ScreenState::NewPuzzle
+            && (key == KeyCode::ArrowUp || (tab && !previous)) =>
+        {
+            targets
+                .iter()
+                .position(|(_, _, target)| *target == MenuTarget::Seed)
+                .unwrap_or(0)
+        }
+        None if *screen == ScreenState::NewPuzzle => last,
+        None => 0,
+    };
+    Some(targets[index].1)
+}
+
+#[derive(SystemParam)]
+struct GameNavigation<'w, 's> {
+    pause: Option<Single<'w, 's, Entity, With<PauseButton>>>,
+    seed: Option<Single<'w, 's, Entity, With<SeedButton>>>,
+    cells: Query<'w, 's, (Entity, &'static PuzzleCellPosition), With<PuzzleCell>>,
+    board: Option<ResMut<'w, PuzzleCellBoard>>,
+}
+
+impl GameNavigation<'_, '_> {
+    fn target(
+        &self,
+        event: &KeyboardInput,
+        current: Option<Entity>,
+        modified: bool,
+        backward: bool,
+    ) -> Option<Entity> {
+        let pause = self.pause.as_deref().copied();
+        let seed = self.seed.as_deref().copied();
+        if !modified && !event.repeat {
+            match event.key_code {
+                KeyCode::KeyP => return pause,
+                KeyCode::KeyC => return seed,
+                KeyCode::Tab if cfg!(not(target_family = "wasm")) => {
+                    return if current == pause || (backward && current != seed) {
+                        seed.or(pause)
+                    } else {
+                        pause
+                    };
+                }
+                _ => {}
+            }
+        }
+
+        let (row_delta, col_delta) = match event.key_code {
+            KeyCode::ArrowUp => (-1, 0),
+            KeyCode::ArrowDown => (1, 0),
+            KeyCode::ArrowLeft => (0, -1),
+            KeyCode::ArrowRight => (0, 1),
+            _ => return None,
+        };
+        let Some(board) = self.board.as_deref() else {
+            return if event.repeat { None } else { pause.or(seed) };
+        };
+        if let Some((_, position)) = current
+            .or(board.last_focused_cell)
+            .and_then(|entity| self.cells.get(entity).ok())
+        {
+            if current.is_some() && position.row == 0 && row_delta == -1 {
+                return seed.or(pause);
+            }
+            let row = position.row.checked_add_signed(row_delta)?;
+            let col = position.col.checked_add_signed(col_delta)?;
+            if row >= board.rows || col >= board.cols {
+                return None;
+            }
+            return self.cells.iter().find_map(|(entity, candidate)| {
+                (candidate.row == row && candidate.col == col).then_some(entity)
+            });
+        }
+        if event.repeat {
+            return None;
+        }
+
+        match event.key_code {
+            KeyCode::ArrowLeft => pause,
+            KeyCode::ArrowRight => seed,
+            KeyCode::ArrowUp if current != pause && current != seed => seed.or(pause),
+            KeyCode::ArrowDown => board
+                .last_focused_cell
+                .filter(|cell| self.cells.contains(*cell))
+                .or_else(|| {
+                    self.cells.iter().find_map(|(cell, position)| {
+                        (position.row == 0 && position.col == 0).then_some(cell)
+                    })
+                }),
+            _ => None,
+        }
+    }
+}

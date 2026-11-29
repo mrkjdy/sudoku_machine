@@ -1,4 +1,12 @@
-use bevy::prelude::*;
+use bevy::{
+    ecs::message::Messages,
+    picking::{
+        events::{Pointer, Press},
+        Pickable,
+    },
+    prelude::*,
+    ui_widgets::{Activate, ActivateOnPress, Button as WidgetButton},
+};
 use strum::IntoEnumIterator;
 
 use crate::{
@@ -6,17 +14,18 @@ use crate::{
         bundles::{
             dropdown::{self, dropdown_bundle, DropdownBundleOptions, DropdownContainer},
             text_input::{
-                text_input_bundle, text_input_plugin, typing_system, TextInputBundleOptions,
-                TextInputContainer,
+                text_input_bundle, text_input_plugin, TextInputBundleOptions, TextInputContainer,
             },
         },
         theme::{
+            button::is_non_primary_activation,
             node::{
                 ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect,
             },
             text::{ThemedFontWeight, ThemedTextColor},
         },
     },
+    plugins::keyboard_navigation::MenuTarget,
     puzzles::PuzzleType,
     utility::seed::SeedRng,
 };
@@ -28,8 +37,7 @@ pub fn new_puzzle_menu_plugin(app: &mut App) {
         .add_plugins((dropdown::dropdown_plugin, text_input_plugin))
         .add_systems(
             Update,
-            (description_system, start_button_system.after(typing_system))
-                .run_if(in_state(ScreenState::NewPuzzle)),
+            description_system.run_if(in_state(ScreenState::NewPuzzle)),
         );
 }
 
@@ -41,11 +49,15 @@ struct PuzzleTypeDropdown;
 struct PuzzleTypeDescriptionText;
 
 #[derive(Component)]
+#[require(MenuTarget::Seed)]
 struct SeedTextInput;
 
 #[derive(Component)]
 #[require(
     Button,
+    WidgetButton,
+    ActivateOnPress,
+    MenuTarget::Start,
     ThemedBackgroundColor,
     ThemedBorderColor,
     ThemedBorderRadius,
@@ -151,34 +163,38 @@ fn new_puzzle_menu_setup(mut commands: Commands) {
         },
         children![(
             Text::new("Start"),
+            Pickable::IGNORE,
             TextFont::from_font_size(30.0),
             ThemedFontWeight::Bold,
             ThemedTextColor
         )],
     );
 
-    commands.spawn((
-        DespawnOnExit(ScreenState::NewPuzzle),
-        Node {
-            width: Val::Percent(100.0),
-            height: Val::Percent(100.0),
-            align_items: AlignItems::Center,
-            justify_content: JustifyContent::Start,
-            flex_direction: FlexDirection::Column,
-            padding: UiRect::top(Val::Px(80.0)),
-            ..default()
-        },
-        children![
-            title_bundle,
-            type_input_heading_bundle,
-            type_dropdown_bundle,
-            description_heading_bundle,
-            description_bundle,
-            seed_input_heading_bundle,
-            seed_text_input_bundle,
-            start_button_bundle
-        ],
-    ));
+    commands
+        .spawn((
+            DespawnOnExit(ScreenState::NewPuzzle),
+            Node {
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Start,
+                flex_direction: FlexDirection::Column,
+                padding: UiRect::top(Val::Px(80.0)),
+                ..default()
+            },
+            children![
+                title_bundle,
+                type_input_heading_bundle,
+                type_dropdown_bundle,
+                description_heading_bundle,
+                description_bundle,
+                seed_input_heading_bundle,
+                seed_text_input_bundle
+            ],
+        ))
+        .with_children(|parent| {
+            parent.spawn(start_button_bundle).observe(start_puzzle);
+        });
 }
 
 fn description_system(
@@ -197,48 +213,59 @@ fn description_system(
     }
 }
 
-fn start_button_system(
-    interaction_query: Query<&Interaction, (Changed<Interaction>, With<StartButton>)>,
-    dropdown_query: Query<&DropdownContainer, With<PuzzleTypeDropdown>>,
-    seed_container_query: Query<&TextInputContainer, With<SeedTextInput>>,
+fn start_puzzle(
+    activation: On<Activate>,
+    presses: Option<Res<Messages<Pointer<Press>>>>,
+    dropdown: Single<&DropdownContainer, With<PuzzleTypeDropdown>>,
+    seed_input: Single<&TextInputContainer, With<SeedTextInput>>,
     mut puzzle_settings: ResMut<PuzzleSettings>,
     mut next_screen_state: ResMut<NextState<ScreenState>>,
 ) {
-    for _ in interaction_query
-        .iter()
-        .filter(|interaction| **interaction == Interaction::Pressed)
-    {
-        // Read the puzzle settings from the dropdown and the seed input
-        let dropdown_data = dropdown_query.single().unwrap();
-        let seed_value = &seed_container_query.single().unwrap().value;
-        // Set the PuzzleSettings resource
-        puzzle_settings.puzzle_type = PuzzleType::try_from(dropdown_data.selected).unwrap();
-        puzzle_settings.seed = if seed_value.is_empty() {
-            // Generate a random seed string if one was not provided
-            rand::rng().gen_seed()
-        } else {
-            // Otherwise use the provided value
-            seed_value.clone()
-        };
-        // Change states
-        next_screen_state.set(ScreenState::Game);
+    if is_non_primary_activation(activation.entity, presses.as_deref()) {
+        return;
     }
+
+    puzzle_settings.puzzle_type = PuzzleType::try_from(dropdown.selected).unwrap();
+    puzzle_settings.seed = if seed_input.value.is_empty() {
+        rand::rng().gen_seed()
+    } else {
+        seed_input.value.clone()
+    };
+    next_screen_state.set(ScreenState::Game);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::keyboard_navigation::keyboard_navigation_plugin;
     use crate::puzzles::classic::puzzle::ClassicPuzzle;
+    use bevy::{
+        input::{
+            keyboard::{Key, KeyboardInput},
+            ButtonState, InputPlugin,
+        },
+        input_focus::{InputFocus, InputFocusPlugin},
+        ui_widgets::ButtonPlugin,
+        window::PrimaryWindow,
+    };
 
     #[cfg_attr(not(target_family = "wasm"), test)]
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
     fn start_uses_seed_value_or_generates_a_playable_puzzle() {
         let mut app = App::new();
-        app.init_resource::<PuzzleSettings>()
-            .init_resource::<NextState<ScreenState>>()
-            .add_systems(Update, start_button_system);
+        app.add_plugins((
+            InputPlugin,
+            InputFocusPlugin,
+            ButtonPlugin,
+            keyboard_navigation_plugin,
+        ))
+        .init_resource::<PuzzleSettings>()
+        .init_resource::<crate::plugins::common::clipboard::ClipboardResource>()
+        .init_resource::<NextState<ScreenState>>()
+        .insert_resource(State::new(ScreenState::NewPuzzle));
         let world = app.world_mut();
-        let start = world.spawn((StartButton, Interaction::Pressed)).id();
+        let window = world.spawn((Window::default(), PrimaryWindow)).id();
+        let start = world.spawn(StartButton).observe(start_puzzle).id();
         world.spawn((
             PuzzleTypeDropdown,
             DropdownContainer {
@@ -255,7 +282,7 @@ mod tests {
                 },
             ))
             .id();
-        app.update();
+        world.trigger(Activate { entity: start });
 
         let seed = &app.world().resource::<PuzzleSettings>().seed;
         assert_eq!(seed.len(), 16);
@@ -275,8 +302,85 @@ mod tests {
             .get_mut::<TextInputContainer>(seed_input)
             .unwrap()
             .value = "Random".into();
-        *world.get_mut::<Interaction>(start).unwrap() = Interaction::Pressed;
+        world.resource_mut::<NextState<ScreenState>>().reset();
+
+        for (key_code, logical_key) in [
+            (KeyCode::ArrowUp, Key::ArrowUp),
+            (KeyCode::Enter, Key::Enter),
+            (KeyCode::ArrowDown, Key::ArrowDown),
+        ] {
+            app.world_mut().write_message(KeyboardInput {
+                key_code,
+                logical_key,
+                state: ButtonState::Pressed,
+                text: None,
+                repeat: false,
+                window,
+            });
+            app.update();
+        }
+
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(start));
+        assert!(matches!(
+            app.world().resource::<NextState<ScreenState>>(),
+            NextState::Unchanged
+        ));
+
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::Enter,
+            logical_key: Key::Enter,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window,
+        });
         app.update();
         assert_eq!(app.world().resource::<PuzzleSettings>().seed, "Random");
+
+        for (focus, keys) in [
+            (
+                start,
+                [
+                    (KeyCode::Enter, Key::Enter),
+                    (KeyCode::ArrowUp, Key::ArrowUp),
+                ],
+            ),
+            (
+                seed_input,
+                [
+                    (KeyCode::ArrowDown, Key::ArrowDown),
+                    (KeyCode::Space, Key::Space),
+                ],
+            ),
+        ] {
+            let world = app.world_mut();
+            world.resource_mut::<NextState<ScreenState>>().reset();
+            world
+                .resource_mut::<InputFocus>()
+                .set(focus, bevy::input_focus::FocusCause::Navigated);
+            world.resource_mut::<PuzzleSettings>().seed.clear();
+
+            for (key_code, logical_key) in keys {
+                world.write_message(KeyboardInput {
+                    key_code,
+                    logical_key,
+                    state: ButtonState::Pressed,
+                    text: None,
+                    repeat: false,
+                    window,
+                });
+            }
+            app.update();
+            let world = app.world();
+            assert_eq!(world.resource::<PuzzleSettings>().seed, "Random");
+            assert_eq!(
+                world.get::<TextInputContainer>(seed_input).unwrap().value,
+                "Random"
+            );
+            assert!(matches!(
+                world.resource::<NextState<ScreenState>>(),
+                NextState::Pending(ScreenState::Game)
+            ));
+        }
     }
 }
