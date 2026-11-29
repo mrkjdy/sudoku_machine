@@ -244,7 +244,7 @@ mod tests {
             keyboard::{Key, KeyboardInput},
             ButtonState, InputPlugin,
         },
-        input_focus::{InputDispatchPlugin, InputFocus, InputFocusPlugin},
+        input_focus::{InputFocus, InputFocusPlugin},
         ui_widgets::ButtonPlugin,
         window::PrimaryWindow,
     };
@@ -256,11 +256,11 @@ mod tests {
         app.add_plugins((
             InputPlugin,
             InputFocusPlugin,
-            InputDispatchPlugin,
             ButtonPlugin,
             keyboard_navigation_plugin,
         ))
         .init_resource::<PuzzleSettings>()
+        .init_resource::<crate::plugins::common::clipboard::ClipboardResource>()
         .init_resource::<NextState<ScreenState>>()
         .insert_resource(State::new(ScreenState::NewPuzzle));
         let world = app.world_mut();
@@ -336,5 +336,51 @@ mod tests {
         });
         app.update();
         assert_eq!(app.world().resource::<PuzzleSettings>().seed, "Random");
+
+        for (focus, keys) in [
+            (
+                start,
+                [
+                    (KeyCode::Enter, Key::Enter),
+                    (KeyCode::ArrowUp, Key::ArrowUp),
+                ],
+            ),
+            (
+                seed_input,
+                [
+                    (KeyCode::ArrowDown, Key::ArrowDown),
+                    (KeyCode::Space, Key::Space),
+                ],
+            ),
+        ] {
+            let world = app.world_mut();
+            world.resource_mut::<NextState<ScreenState>>().reset();
+            world
+                .resource_mut::<InputFocus>()
+                .set(focus, bevy::input_focus::FocusCause::Navigated);
+            world.resource_mut::<PuzzleSettings>().seed.clear();
+
+            for (key_code, logical_key) in keys {
+                world.write_message(KeyboardInput {
+                    key_code,
+                    logical_key,
+                    state: ButtonState::Pressed,
+                    text: None,
+                    repeat: false,
+                    window,
+                });
+            }
+            app.update();
+            let world = app.world();
+            assert_eq!(world.resource::<PuzzleSettings>().seed, "Random");
+            assert_eq!(
+                world.get::<TextInputContainer>(seed_input).unwrap().value,
+                "Random"
+            );
+            assert!(matches!(
+                world.resource::<NextState<ScreenState>>(),
+                NextState::Pending(ScreenState::Game)
+            ));
+        }
     }
 }

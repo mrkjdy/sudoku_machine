@@ -1,7 +1,6 @@
 use crate::plugins::screens::ScreenState;
 use bevy::{
     ecs::message::Messages,
-    input::{keyboard::Key, keyboard::KeyboardInput, ButtonState},
     input_focus::InputFocus,
     picking::{
         events::{Pointer, Press},
@@ -14,21 +13,20 @@ use bevy::{
 use super::keyboard_navigation::{keyboard_navigation_plugin, MenuTarget};
 
 use super::common::{
-    bundles::puzzle_cell::puzzle_cell_input_system,
     svg::{icon_label, SvgIcon},
     theme::{
         button::is_non_primary_activation,
-        focus::EscapeHandled,
+        focus::EscapeNavigation,
         node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
     },
 };
 
 pub fn nav_plugin(app: &mut App) {
+    keyboard_navigation_plugin(app);
     app.init_resource::<InputFocus>()
         .add_systems(Startup, nav_setup)
         .add_systems(Update, nav_visibility_system)
-        .add_plugins(keyboard_navigation_plugin)
-        .add_systems(Update, nav_escape_system.after(puzzle_cell_input_system));
+        .add_systems(Update, nav_escape_system);
 }
 
 #[derive(Component)]
@@ -134,34 +132,14 @@ pub(super) fn go_back(
 }
 
 fn nav_escape_system(
-    mut keyboard_input_events: MessageReader<KeyboardInput>,
-    mut input_focus: ResMut<InputFocus>,
-    windows: Query<(), With<Window>>,
-    mut handled_events: MessageReader<EscapeHandled>,
+    mut escape: MessageReader<EscapeNavigation>,
     current_screen: Option<Res<State<ScreenState>>>,
     mut next_screen: Option<ResMut<NextState<ScreenState>>>,
     #[cfg(not(target_family = "wasm"))] mut commands: Commands,
 ) {
-    let handled = !handled_events.is_empty();
-    handled_events.clear();
-
-    let mut escape_pressed = false;
-    for event in keyboard_input_events.read() {
-        escape_pressed |= event.state == ButtonState::Pressed
-            && !event.repeat
-            && matches!(event.logical_key, Key::Escape);
-    }
-
-    if !escape_pressed || handled {
-        return;
-    }
-
-    // Bevy may point focus at the window itself when no control is selected.
-    if input_focus
-        .get()
-        .is_some_and(|entity| !windows.contains(entity))
-    {
-        input_focus.clear();
+    let navigate = !escape.is_empty();
+    escape.clear();
+    if !navigate {
         return;
     }
 
@@ -185,8 +163,11 @@ fn nav_escape_system(
 mod tests {
     use super::*;
     use bevy::{
-        input::InputPlugin,
-        input_focus::{FocusCause, InputDispatchPlugin, InputFocusPlugin},
+        input::{
+            keyboard::{Key, KeyboardInput},
+            ButtonState, InputPlugin,
+        },
+        input_focus::{FocusCause, InputFocusPlugin},
         state::app::StatesPlugin,
         ui_widgets::ButtonPlugin,
         window::PrimaryWindow,
@@ -200,7 +181,6 @@ mod tests {
             StatesPlugin,
             InputPlugin,
             InputFocusPlugin,
-            InputDispatchPlugin,
             ButtonPlugin,
             nav_plugin,
         ))
@@ -208,9 +188,22 @@ mod tests {
 
         let world = app.world_mut();
         let window = world.spawn((Window::default(), PrimaryWindow)).id();
-        world.spawn((PauseButton, NavButton)).observe(go_back);
-        let seed = world.spawn(SeedButton).id();
+        let pause = world.spawn((PauseButton, NavButton)).observe(go_back).id();
         app.update();
+
+        // The unfinished puzzle types have Pause but no grid or Copy Seed button.
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::ArrowLeft,
+            logical_key: Key::ArrowLeft,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window,
+        });
+        app.update();
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(pause));
+
+        let seed = app.world_mut().spawn(SeedButton).id();
 
         app.world_mut().write_message(KeyboardInput {
             key_code: KeyCode::KeyC,

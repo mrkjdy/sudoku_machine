@@ -1,18 +1,23 @@
 use bevy::{
-    ecs::system::SystemParam,
+    ecs::{message::MessageCursor, system::SystemParam},
     input::{keyboard::KeyboardInput, ButtonState, InputSystems},
     input_focus::{FocusCause, InputFocus, InputFocusSystems},
     prelude::*,
+    ui::InteractionDisabled,
+    ui_widgets::{Activate, Button as WidgetButton},
 };
 
 use super::{
     common::{
         bundles::{
             dropdown::DropdownNavigation,
-            puzzle_cell::{PuzzleCell, PuzzleCellBoard, PuzzleCellPosition},
-            text_input::typing_system,
+            puzzle_cell::{
+                PuzzleCell, PuzzleCellBoard, PuzzleCellEdited, PuzzleCellKeyboard,
+                PuzzleCellPosition,
+            },
+            text_input::TextInputKeyboard,
         },
-        theme::focus::{pointer_focus_system, EscapeHandled},
+        theme::focus::{pointer_focus_system, EscapeNavigation},
     },
     nav::{PauseButton, SeedButton},
     screens::ScreenState,
@@ -41,58 +46,188 @@ impl MenuTarget {
 }
 
 pub(super) fn keyboard_navigation_plugin(app: &mut App) {
-    app.add_message::<EscapeHandled>().add_systems(
-        PreUpdate,
-        navigate
-            .after(InputSystems)
-            .after(pointer_focus_system)
-            .after(typing_system)
-            .before(InputFocusSystems::Dispatch),
-    );
+    if !app.is_plugin_added::<KeyboardNavigationPlugin>() {
+        app.add_plugins(KeyboardNavigationPlugin);
+    }
 }
 
-fn navigate(
-    mut keyboard: MessageReader<KeyboardInput>,
-    keys: Option<Res<ButtonInput<KeyCode>>>,
-    screen: Res<State<ScreenState>>,
-    mut focus: ResMut<InputFocus>,
-    menu: Query<(Entity, &MenuTarget)>,
-    mut dropdown: DropdownNavigation,
-    mut game: GameNavigation,
-) {
-    let modified = keys.as_ref().is_some_and(|keys| {
-        keys.any_pressed([
-            KeyCode::ControlLeft,
-            KeyCode::ControlRight,
-            KeyCode::SuperLeft,
-            KeyCode::SuperRight,
-            KeyCode::AltLeft,
-            KeyCode::AltRight,
-        ])
-    });
-    let backward = keys
-        .as_ref()
-        .is_some_and(|keys| keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]));
-    let screen = screen.get();
+struct KeyboardNavigationPlugin;
 
-    for event in keyboard
-        .read()
-        .filter(|event| event.state == ButtonState::Pressed)
-    {
-        if *screen == ScreenState::NewPuzzle && dropdown.handle(event, &mut focus) {
-            continue;
-        }
+impl Plugin for KeyboardNavigationPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<InputFocus>()
+            .add_message::<KeyboardInput>()
+            .add_message::<EscapeNavigation>()
+            .add_message::<PuzzleCellEdited>()
+            .add_systems(
+                PreUpdate,
+                route_keyboard
+                    .after(InputSystems)
+                    .after(pointer_focus_system)
+                    .before(InputFocusSystems::Dispatch),
+            );
+    }
+}
 
-        let current = focus.get();
-        let next = match screen {
-            ScreenState::Game => game.target(event, current, modified, backward),
-            _ if !event.repeat => menu_target(&menu, screen, event.key_code, current, backward),
-            _ => None,
-        };
-        if let Some(next) = next.filter(|next| Some(*next) != current) {
-            focus.set(next, FocusCause::Navigated);
+const COPY_MODIFIERS: [KeyCode; 4] = [
+    KeyCode::ControlLeft,
+    KeyCode::ControlRight,
+    KeyCode::SuperLeft,
+    KeyCode::SuperRight,
+];
+const ALT_MODIFIERS: [KeyCode; 2] = [KeyCode::AltLeft, KeyCode::AltRight];
+const SHIFT_MODIFIERS: [KeyCode; 2] = [KeyCode::ShiftLeft, KeyCode::ShiftRight];
+
+fn route_keyboard(world: &mut World, mut cursor: Local<MessageCursor<KeyboardInput>>) {
+    let events: Vec<_> = cursor
+        .read(world.resource::<Messages<KeyboardInput>>())
+        .cloned()
+        .collect();
+    if events.is_empty() {
+        return;
+    }
+
+    // InputPlugin has already applied the full batch. Rewind modifier changes so
+    // each event sees the modifiers held at that point in the batch.
+    let mut keys = world
+        .get_resource::<ButtonInput<KeyCode>>()
+        .cloned()
+        .unwrap_or_default();
+    for event in events.iter().rev().filter(|event| !event.repeat) {
+        if COPY_MODIFIERS.contains(&event.key_code)
+            || ALT_MODIFIERS.contains(&event.key_code)
+            || SHIFT_MODIFIERS.contains(&event.key_code)
+        {
+            match event.state {
+                ButtonState::Pressed => keys.release(event.key_code),
+                ButtonState::Released => keys.press(event.key_code),
+            }
         }
     }
+
+    for event in events {
+        match event.state {
+            ButtonState::Pressed => keys.press(event.key_code),
+            ButtonState::Released => {
+                keys.release(event.key_code);
+                continue;
+            }
+        }
+        // Running the handler separately applies its queued activation before
+        // the next key can change focus or a control's state.
+        let key = OrderedKey {
+            event,
+            copy_modifier: keys.any_pressed(COPY_MODIFIERS),
+            alt: keys.any_pressed(ALT_MODIFIERS),
+            shift: keys.any_pressed(SHIFT_MODIFIERS),
+        };
+        let navigating_back = world
+            .run_system_cached_with(route_key, key)
+            .expect("keyboard controls have valid system parameters");
+        if navigating_back
+            || world
+                .get_resource::<NextState<ScreenState>>()
+                .is_some_and(|state| !matches!(state, NextState::Unchanged))
+        {
+            break;
+        }
+    }
+}
+
+#[derive(SystemParam)]
+struct KeyboardControls<'w, 's> {
+    menu: Query<'w, 's, (Entity, &'static MenuTarget)>,
+    dropdown: DropdownNavigation<'w, 's>,
+    game: GameNavigation<'w, 's>,
+    text: TextInputKeyboard<'w, 's>,
+    cells: PuzzleCellKeyboard<'w, 's>,
+    widgets: Query<'w, 's, (), (With<WidgetButton>, Without<InteractionDisabled>)>,
+    windows: Query<'w, 's, (), With<Window>>,
+}
+
+struct OrderedKey {
+    event: KeyboardInput,
+    copy_modifier: bool,
+    alt: bool,
+    shift: bool,
+}
+
+fn route_key(
+    In(key): In<OrderedKey>,
+    screen: Option<Res<State<ScreenState>>>,
+    mut focus: ResMut<InputFocus>,
+    mut controls: KeyboardControls,
+    mut commands: Commands,
+    mut escape: MessageWriter<EscapeNavigation>,
+) -> bool {
+    let screen = screen.as_deref().map(State::get);
+    let event = &key.event;
+    let current = focus.get();
+    // Match Bevy's headless button keyboard behavior, using focus for this key.
+    if !event.repeat && matches!(event.key_code, KeyCode::Enter | KeyCode::Space) {
+        if let Some(entity) = current.filter(|entity| controls.widgets.contains(*entity)) {
+            commands.trigger(Activate { entity });
+            return false;
+        }
+    }
+    if (screen.is_none() || screen == Some(&ScreenState::NewPuzzle))
+        && controls.dropdown.handle(event, &mut focus)
+    {
+        return false;
+    }
+
+    if event.key_code == KeyCode::Escape {
+        if event.repeat {
+            return false;
+        }
+        if focus
+            .get()
+            .is_some_and(|entity| !controls.windows.contains(entity))
+        {
+            focus.clear();
+        } else {
+            escape.write_default();
+            return true;
+        }
+        return false;
+    }
+
+    let current = focus.get();
+    let control_pressed = key.copy_modifier;
+    let next = match screen {
+        Some(ScreenState::Game) => {
+            controls
+                .game
+                .target(event, current, control_pressed || key.alt, key.shift)
+        }
+        Some(screen) if !event.repeat => {
+            menu_target(&controls.menu, screen, event.key_code, current, key.shift)
+        }
+        _ => None,
+    };
+    if let Some(next) = next {
+        if Some(next) != current {
+            focus.set(next, FocusCause::Navigated);
+        }
+        return false;
+    }
+
+    if screen == Some(&ScreenState::Game) && !control_pressed {
+        let last = controls
+            .game
+            .board
+            .as_deref()
+            .and_then(|board| board.last_focused_cell);
+        if let Some(cell) = current.or(last) {
+            if controls.cells.edit(cell, &event.logical_key) && current.is_none() {
+                focus.set(cell, FocusCause::Navigated);
+            }
+        }
+    }
+    if let Some(entity) = current {
+        controls.text.handle(entity, event, control_pressed);
+    }
+    false
 }
 
 fn menu_target(
@@ -184,7 +319,9 @@ impl GameNavigation<'_, '_> {
             KeyCode::ArrowRight => (0, 1),
             _ => return None,
         };
-        let board = self.board.as_deref_mut()?;
+        let Some(board) = self.board.as_deref_mut() else {
+            return if event.repeat { None } else { pause.or(seed) };
+        };
         if let Some((cell, position)) = current
             .or(board.last_focused_cell)
             .and_then(|entity| self.cells.get(entity).ok())

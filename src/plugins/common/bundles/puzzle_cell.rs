@@ -1,11 +1,7 @@
-use bevy::{
-    input::{keyboard::Key, keyboard::KeyboardInput, ButtonState},
-    input_focus::{FocusCause, InputFocus},
-    prelude::*,
-};
+use bevy::{input::keyboard::Key, input_focus::InputFocus, prelude::*};
 
 use crate::plugins::common::theme::{
-    focus::{EscapeHandled, FocusOutline},
+    focus::FocusOutline,
     node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
     text::{ThemedFontWeight, ThemedTextColor},
 };
@@ -165,101 +161,60 @@ fn key_to_cell_edit(key: &Key) -> Option<PuzzleCellEdit> {
     }
 }
 
-pub(in crate::plugins) fn puzzle_cell_input_system(
-    mut input_focus: ResMut<InputFocus>,
-    mut keyboard_input_events: MessageReader<KeyboardInput>,
-    cell_query: Query<(Entity, &PuzzleCellPosition, &PuzzleCellKind, &Children)>,
-    mut value_query: Query<&mut Text, With<PuzzleCellValue>>,
-    board: Option<ResMut<PuzzleCellBoard>>,
-    (mut edit_events, mut escape_handled): (
-        MessageWriter<PuzzleCellEdited>,
-        MessageWriter<EscapeHandled>,
-    ),
-) {
-    let Some(mut board) = board else {
-        keyboard_input_events.clear();
-        return;
-    };
-    let current_focus = input_focus.get();
-    let target_cell = current_focus.or(board.last_focused_cell);
-    let Some((target_entity, position_ref, kind_ref, children_ref)) =
-        target_cell.and_then(|entity| cell_query.get(entity).ok())
-    else {
-        keyboard_input_events.clear();
-        return;
-    };
-    board.last_focused_cell = Some(target_entity);
-    let position = *position_ref;
-    let kind = *kind_ref;
-    let children: Vec<Entity> = children_ref.iter().collect::<Vec<Entity>>();
+#[derive(bevy::ecs::system::SystemParam)]
+pub(in crate::plugins) struct PuzzleCellKeyboard<'w, 's> {
+    cells: Query<
+        'w,
+        's,
+        (
+            &'static PuzzleCellPosition,
+            &'static PuzzleCellKind,
+            &'static Children,
+        ),
+    >,
+    values: Query<'w, 's, &'static mut Text, With<PuzzleCellValue>>,
+    edits: MessageWriter<'w, PuzzleCellEdited>,
+}
 
-    let mut pending_edit: Option<PuzzleCellEdit> = None;
-    let mut clear_focus = false;
-    let has_current_focus = current_focus.is_some();
+impl PuzzleCellKeyboard<'_, '_> {
+    pub(in crate::plugins) fn edit(&mut self, cell: Entity, key: &Key) -> bool {
+        let Some(edit) = key_to_cell_edit(key) else {
+            return false;
+        };
+        let Ok((&position, &PuzzleCellKind::Editable, children)) = self.cells.get(cell) else {
+            return false;
+        };
+        let Some(value_entity) = children.iter().find(|child| self.values.contains(*child)) else {
+            return false;
+        };
 
-    for keyboard_input_event in keyboard_input_events.read() {
-        if keyboard_input_event.state != ButtonState::Pressed {
-            continue;
-        }
-        match &keyboard_input_event.logical_key {
-            Key::Escape => {
-                if has_current_focus && !keyboard_input_event.repeat {
-                    clear_focus = true;
-                }
-            }
-            _ => {
-                if kind == PuzzleCellKind::Editable {
-                    if let Some(edit) = key_to_cell_edit(&keyboard_input_event.logical_key) {
-                        pending_edit = Some(edit);
-                    }
-                }
-            }
-        }
-    }
-
-    if clear_focus {
-        escape_handled.write_default();
-        input_focus.clear();
-        return;
-    }
-
-    let Some(edit) = pending_edit else {
-        return;
-    };
-
-    let mut value_entity = None;
-    for child in &children {
-        if value_query.get(*child).is_ok() {
-            value_entity = Some(*child);
-            break;
-        }
-    }
-    let Some(value_entity) = value_entity else {
-        return;
-    };
-
-    if let Ok(mut text) = value_query.get_mut(value_entity) {
-        match edit {
+        let mut text = self.values.get_mut(value_entity).unwrap();
+        let value = match edit {
             PuzzleCellEdit::Set(value) => {
                 text.0 = value.to_string();
-                edit_events.write(PuzzleCellEdited {
-                    entity: target_entity,
-                    position,
-                    value: Some(value),
-                });
+                Some(value)
             }
             PuzzleCellEdit::Clear => {
                 text.0.clear();
-                edit_events.write(PuzzleCellEdited {
-                    entity: target_entity,
-                    position,
-                    value: None,
-                });
+                None
             }
-        }
+        };
+        self.edits.write(PuzzleCellEdited {
+            entity: cell,
+            position,
+            value,
+        });
+        true
     }
+}
 
-    if !has_current_focus {
-        input_focus.set(target_entity, FocusCause::Navigated);
+pub(in crate::plugins) fn remember_focused_cell(
+    focus: Res<InputFocus>,
+    cells: Query<(), With<PuzzleCell>>,
+    board: Option<ResMut<PuzzleCellBoard>>,
+) {
+    if let (Some(cell), Some(mut board)) = (focus.get().filter(|cell| cells.contains(*cell)), board)
+    {
+        board.last_focused_cell = Some(cell);
     }
 }

@@ -127,7 +127,7 @@ mod tests {
             keyboard::{Key, KeyboardInput},
             ButtonState, InputPlugin,
         },
-        input_focus::{InputDispatchPlugin, InputFocusPlugin},
+        input_focus::InputFocusPlugin,
         state::app::StatesPlugin,
         ui_widgets::ButtonPlugin,
         window::PrimaryWindow,
@@ -162,15 +162,9 @@ mod tests {
 
     fn assert_keyboard_navigation(directions: &[(KeyCode, Key)], expected: ScreenState) {
         let mut app = App::new();
-        app.add_plugins((
-            StatesPlugin,
-            InputPlugin,
-            InputFocusPlugin,
-            InputDispatchPlugin,
-            ButtonPlugin,
-        ))
-        .init_state::<ScreenState>()
-        .add_plugins((keyboard_navigation_plugin, home_menu_plugin));
+        app.add_plugins((StatesPlugin, InputPlugin, InputFocusPlugin, ButtonPlugin))
+            .init_state::<ScreenState>()
+            .add_plugins((keyboard_navigation_plugin, home_menu_plugin));
 
         let window = app
             .world_mut()

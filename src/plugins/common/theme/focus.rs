@@ -4,9 +4,9 @@ use bevy::{
     ui::UiSystems,
 };
 
-/// A focused control handled Escape before screen navigation ran.
+/// Escape was pressed with no focused control.
 #[derive(Message, Default)]
-pub struct EscapeHandled;
+pub struct EscapeNavigation;
 
 #[derive(Component, Clone, Copy)]
 pub struct FocusOutline {

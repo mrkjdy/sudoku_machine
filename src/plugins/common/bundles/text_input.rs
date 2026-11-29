@@ -1,7 +1,5 @@
 use bevy::input::keyboard::Key;
 use bevy::input::keyboard::KeyboardInput;
-use bevy::input::ButtonState;
-use bevy::input::InputSystems;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy::ui::UiSystems;
@@ -10,7 +8,6 @@ use bevy_defer::AsyncCommandsExtension;
 
 use crate::plugins::common::clipboard::clipboard_plugin;
 use crate::plugins::common::clipboard::ClipboardResource;
-use crate::plugins::common::theme::focus::pointer_focus_system;
 use crate::plugins::common::theme::node::ThemedBackgroundColor;
 use crate::plugins::common::theme::node::ThemedBorderColor;
 use crate::plugins::common::theme::node::ThemedBorderRadius;
@@ -19,19 +16,16 @@ use crate::plugins::common::theme::text::ThemedFontWeight;
 use crate::plugins::common::theme::text::ThemedTextColor;
 
 pub fn text_input_plugin(app: &mut App) {
-    app.add_plugins(clipboard_plugin)
-        .insert_resource(BlinkTimer(Timer::from_seconds(0.5, TimerMode::Repeating)))
-        .add_systems(Update, text_input_cursor_blink_system)
-        .add_systems(
-            PreUpdate,
-            typing_system
-                .after(InputSystems)
-                .after(pointer_focus_system),
-        )
-        .add_systems(
-            PostUpdate,
-            update_text_input_display.before(UiSystems::Content),
-        );
+    app.add_plugins((
+        clipboard_plugin,
+        crate::plugins::keyboard_navigation::keyboard_navigation_plugin,
+    ))
+    .insert_resource(BlinkTimer(Timer::from_seconds(0.5, TimerMode::Repeating)))
+    .add_systems(Update, text_input_cursor_blink_system)
+    .add_systems(
+        PostUpdate,
+        update_text_input_display.before(UiSystems::Content),
+    );
 }
 
 #[derive(Component, Clone)]
@@ -169,40 +163,32 @@ fn text_input_cursor_blink_system(
     }
 }
 
-pub(crate) fn typing_system(
-    #[cfg(target_family = "wasm")] mut commands: Commands,
-    input_focus: Res<InputFocus>,
-    mut container_query: Query<&mut TextInputContainer>,
-    mut keyboard_input_events: MessageReader<KeyboardInput>,
-    mut clipboard_resource: ResMut<ClipboardResource>,
-    keys: Res<ButtonInput<KeyCode>>,
-) {
-    let Some(entity) = input_focus.get() else {
-        keyboard_input_events.clear();
-        return;
-    };
-    let Ok(mut text_input) = container_query.get_mut(entity) else {
-        keyboard_input_events.clear();
-        return;
-    };
+#[derive(bevy::ecs::system::SystemParam)]
+pub(in crate::plugins) struct TextInputKeyboard<'w, 's> {
+    #[cfg(target_family = "wasm")]
+    commands: Commands<'w, 's>,
+    containers: Query<'w, 's, &'static mut TextInputContainer>,
+    clipboard: Option<ResMut<'w, ClipboardResource>>,
+}
 
-    let control_pressed = keys.any_pressed([
-        KeyCode::SuperLeft,
-        KeyCode::SuperRight,
-        KeyCode::ControlLeft,
-        KeyCode::ControlRight,
-    ]);
-
-    for event in keyboard_input_events.read() {
-        if event.state == ButtonState::Released {
-            continue;
-        }
-
+impl TextInputKeyboard<'_, '_> {
+    pub(in crate::plugins) fn handle(
+        &mut self,
+        entity: Entity,
+        event: &KeyboardInput,
+        control_pressed: bool,
+    ) {
+        let (Ok(mut text_input), Some(clipboard_resource)) = (
+            self.containers.get_mut(entity),
+            self.clipboard.as_deref_mut(),
+        ) else {
+            return;
+        };
         let key = match &event.logical_key {
             Key::Character(input) if control_pressed => match input.as_str() {
                 "c" => &Key::Copy,
                 "v" => &Key::Paste,
-                _ => continue,
+                _ => return,
             },
             key => key,
         };
@@ -226,7 +212,7 @@ pub(crate) fn typing_system(
                 #[cfg(not(target_family = "wasm"))]
                 clipboard_resource.native_paste(&mut text_input.value);
                 #[cfg(target_family = "wasm")]
-                commands.spawn_task(move || async move {
+                self.commands.spawn_task(move || async move {
                     let clipboard_text = match ClipboardResource::wasm_read_text().await {
                         Ok(text) => text,
                         Err(error) => {

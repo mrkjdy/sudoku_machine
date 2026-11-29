@@ -15,7 +15,7 @@ use crate::{
     plugins::{
         common::{
             bundles::puzzle_cell::{
-                puzzle_cell_input_system, PuzzleCell, PuzzleCellBoard, PuzzleCellEdited,
+                remember_focused_cell, PuzzleCell, PuzzleCellBoard, PuzzleCellEdited,
                 PuzzleCellKind, PuzzleCellNeighborHighlight, PuzzleCellPosition,
                 PUZZLE_CELL_NEIGHBOR_HIGHLIGHT_COLOR,
             },
@@ -98,13 +98,11 @@ pub fn game_plugin(app: &mut App) {
         .add_systems(
             Update,
             (
-                puzzle_cell_input_system,
+                remember_focused_cell,
                 classic_puzzle_cell_apply_edit_system
-                    .after(puzzle_cell_input_system)
                     .run_if(in_state(ScreenState::Game))
                     .run_if(resource_exists::<ClassicGridState>),
                 classic_puzzle_neighbor_highlight_system
-                    .after(puzzle_cell_input_system)
                     .run_if(in_state(ScreenState::Game))
                     .run_if(resource_exists::<ClassicGridState>),
                 game_header_layout_system.run_if(in_state(ScreenState::Game)),
@@ -645,6 +643,52 @@ mod tests {
         assert_eq!(app.world().resource::<InputFocus>().get(), Some(seed));
         press_key(&mut app, KeyCode::ArrowDown, Key::ArrowDown, false);
         assert_eq!(app.world().resource::<InputFocus>().get(), last_cell);
+    }
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn digit_before_arrow_in_one_update_edits_the_original_cell() {
+        let mut app = game_app();
+        let world = app.world_mut();
+        let (cell, position) = world
+            .query::<(Entity, &PuzzleCellPosition, &PuzzleCellKind)>()
+            .iter(world)
+            .find(|(_, position, kind)| {
+                **kind == PuzzleCellKind::Editable && position.col + 1 < NUM_COLS
+            })
+            .map(|(cell, position, _)| (cell, *position))
+            .unwrap();
+        world
+            .resource_mut::<InputFocus>()
+            .set(cell, bevy::input_focus::FocusCause::Navigated);
+        let neighbor_before = world
+            .resource::<ClassicGridState>()
+            .get(position.row, position.col + 1);
+        for (key_code, logical_key) in [
+            (KeyCode::Digit4, Key::Character("4".into())),
+            (KeyCode::ArrowRight, Key::ArrowRight),
+        ] {
+            world.write_message(KeyboardInput {
+                key_code,
+                logical_key,
+                state: ButtonState::Pressed,
+                text: None,
+                repeat: false,
+                window: Entity::PLACEHOLDER,
+            });
+        }
+        app.update();
+
+        let world = app.world();
+        let grid = world.resource::<ClassicGridState>();
+        assert_eq!(grid.get(position.row, position.col), Some(4));
+        assert_eq!(grid.get(position.row, position.col + 1), neighbor_before);
+        let focused = world.resource::<InputFocus>().get().unwrap();
+        let focused_position = world.get::<PuzzleCellPosition>(focused).unwrap();
+        assert_eq!(
+            (focused_position.row, focused_position.col),
+            (position.row, position.col + 1)
+        );
     }
 
     fn game_app() -> App {

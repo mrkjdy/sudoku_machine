@@ -16,7 +16,7 @@ use crate::plugins::common::{
     svg::SvgIcon,
     theme::{
         button::is_non_primary_activation,
-        focus::{EscapeHandled, FocusOutline},
+        focus::FocusOutline,
         node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
         text::{ThemedFontWeight, ThemedTextColor},
     },
@@ -396,7 +396,6 @@ pub(in crate::plugins) struct DropdownNavigation<'w, 's> {
         With<DropdownList>,
     >,
     containers: Query<'w, 's, &'static Children, With<DropdownContainer>>,
-    escape_handled: MessageWriter<'w, EscapeHandled>,
 }
 
 impl DropdownNavigation<'_, '_> {
@@ -420,7 +419,6 @@ impl DropdownNavigation<'_, '_> {
                 return false;
             }
             KeyCode::Escape if !event.repeat => {
-                self.escape_handled.write_default();
                 *visibility = Visibility::Hidden;
                 focus.set(button, FocusCause::Navigated);
             }
@@ -472,7 +470,7 @@ mod tests {
     use crate::plugins::{nav::nav_plugin, screens::ScreenState};
     use bevy::{
         input::{keyboard::Key, ButtonState, InputPlugin},
-        input_focus::{InputDispatchPlugin, InputFocusPlugin},
+        input_focus::InputFocusPlugin,
         state::app::StatesPlugin,
         ui_widgets::ButtonPlugin,
         window::PrimaryWindow,
@@ -485,7 +483,6 @@ mod tests {
         app.add_plugins((
             InputPlugin,
             InputFocusPlugin,
-            InputDispatchPlugin,
             ButtonPlugin,
             StatesPlugin,
             dropdown_plugin,
