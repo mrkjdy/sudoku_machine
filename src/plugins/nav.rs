@@ -28,10 +28,7 @@ pub fn nav_plugin(app: &mut App) {
         .add_systems(Update, nav_visibility_system)
         .add_systems(
             PreUpdate,
-            (
-                focus_history_back.run_if(in_state(ScreenState::History)),
-                focus_game_buttons.run_if(in_state(ScreenState::Game)),
-            )
+            (focus_history_back, focus_game_buttons)
                 .after(InputSystems)
                 .before(InputFocusSystems::Dispatch),
         )
@@ -144,17 +141,23 @@ fn focus_history_back(
     mut keyboard: MessageReader<KeyboardInput>,
     button: Single<Entity, With<BackButton>>,
     mut focus: ResMut<InputFocus>,
+    screen: Res<State<ScreenState>>,
 ) {
-    let navigate = keyboard.read().any(|event| {
-        event.state == ButtonState::Pressed
+    if *screen.get() != ScreenState::History {
+        keyboard.clear();
+        return;
+    }
+    let mut navigate = false;
+    for event in keyboard.read() {
+        navigate |= event.state == ButtonState::Pressed
             && !event.repeat
             && match event.key_code {
                 KeyCode::ArrowUp | KeyCode::ArrowDown => true,
                 #[cfg(not(target_family = "wasm"))]
                 KeyCode::Tab => true,
                 _ => false,
-            }
-    });
+            };
+    }
     if navigate && focus.get() != Some(*button) {
         focus.set(*button, FocusCause::Navigated);
     }
@@ -163,10 +166,14 @@ fn focus_history_back(
 fn focus_game_buttons(
     mut keyboard: MessageReader<KeyboardInput>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
-    pause: Single<Entity, With<PauseButton>>,
+    pause: Option<Single<Entity, With<PauseButton>>>,
     seed: Option<Single<Entity, With<SeedButton>>>,
     mut focus: ResMut<InputFocus>,
 ) {
+    let Some(pause) = pause else {
+        keyboard.clear();
+        return;
+    };
     let modified = keys.as_ref().is_some_and(|keys| {
         keys.any_pressed([
             KeyCode::ControlLeft,

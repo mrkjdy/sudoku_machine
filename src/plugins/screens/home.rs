@@ -29,8 +29,7 @@ pub fn home_menu_plugin(app: &mut App) {
             PreUpdate,
             focus_home_buttons
                 .after(InputSystems)
-                .before(InputFocusSystems::Dispatch)
-                .run_if(in_state(ScreenState::Home)),
+                .before(InputFocusSystems::Dispatch),
         );
 }
 
@@ -110,7 +109,12 @@ fn focus_home_buttons(
     #[cfg(not(target_family = "wasm"))] keys: Res<ButtonInput<KeyCode>>,
     buttons: Query<(Entity, &HomeMenuButton)>,
     mut focus: ResMut<InputFocus>,
+    screen: Res<State<ScreenState>>,
 ) {
+    if *screen.get() != ScreenState::Home {
+        keyboard.clear();
+        return;
+    }
     for event in keyboard.read() {
         if event.state != ButtonState::Pressed || event.repeat {
             continue;

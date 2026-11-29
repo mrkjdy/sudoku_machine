@@ -43,8 +43,10 @@ pub fn new_puzzle_menu_plugin(app: &mut App) {
         .add_plugins((dropdown::dropdown_plugin, text_input_plugin))
         .add_systems(
             Update,
-            (description_system, navigate_new_puzzle.after(typing_system))
-                .run_if(in_state(ScreenState::NewPuzzle)),
+            (
+                description_system.run_if(in_state(ScreenState::NewPuzzle)),
+                navigate_new_puzzle.after(typing_system),
+            ),
         );
 }
 
@@ -222,13 +224,17 @@ fn description_system(
 fn navigate_new_puzzle(
     mut keyboard: MessageReader<KeyboardInput>,
     #[cfg(not(target_family = "wasm"))] keys: Res<ButtonInput<KeyCode>>,
-    seed: Single<Entity, With<SeedTextInput>>,
+    seed: Option<Single<Entity, With<SeedTextInput>>>,
     back: Option<Single<Entity, With<BackButton>>>,
-    start: Single<Entity, With<StartButton>>,
+    start: Option<Single<Entity, With<StartButton>>>,
     dropdown: Option<Single<Entity, With<DropdownButton>>>,
     lists: Query<&Visibility, With<DropdownList>>,
     mut focus: ResMut<InputFocus>,
 ) {
+    let (Some(seed), Some(start)) = (seed, start) else {
+        keyboard.clear();
+        return;
+    };
     if lists
         .iter()
         .any(|visibility| *visibility == Visibility::Visible)

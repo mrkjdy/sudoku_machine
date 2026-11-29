@@ -34,24 +34,37 @@ pub enum ScreenState {
 // Measured the width of the character "0" on my mac when it was 16px tall.
 pub const PIXELS_PER_CH: f32 = 10.5;
 
-#[cfg(all(test, target_family = "wasm"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::plugins::{
         common::{
-            bundles::{puzzle_cell::PuzzleCell, text_input::TextInputContainer},
-            theme::focus::focus_plugin,
+            bundles::{puzzle_cell::PuzzleCellPosition, text_input::TextInputContainer},
+            theme::{focus::focus_plugin, Theme},
         },
-        nav::{nav_plugin, NavButton},
-        puzzles::classic::ClassicGridState,
+        nav::nav_plugin,
     };
     use bevy::{
-        input_focus::{FocusCause, InputFocus},
+        input::{
+            keyboard::{Key, KeyboardInput},
+            ButtonState, InputPlugin,
+        },
+        input_focus::{InputDispatchPlugin, InputFocus, InputFocusPlugin},
         state::app::StatesPlugin,
+        ui_widgets::ButtonPlugin,
+        window::PrimaryWindow,
     };
-    use wasm_bindgen_test::wasm_bindgen_test;
 
-    #[wasm_bindgen_test]
+    #[cfg(target_family = "wasm")]
+    use crate::plugins::{
+        common::bundles::puzzle_cell::PuzzleCell, nav::NavButton,
+        puzzles::classic::ClassicGridState,
+    };
+    #[cfg(target_family = "wasm")]
+    use bevy::input_focus::FocusCause;
+
+    #[cfg(target_family = "wasm")]
+    #[wasm_bindgen_test::wasm_bindgen_test]
     fn screen_transitions_clean_up_ui_and_keep_navigation() {
         let mut app = App::new();
         app.add_plugins((StatesPlugin, focus_plugin, screen_plugin, nav_plugin));
@@ -114,5 +127,132 @@ mod tests {
             }
         }
         assert!(screen_roots.single(world).is_ok());
+    }
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn keyboard_navigation_connects_all_screens() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            StatesPlugin,
+            InputPlugin,
+            InputFocusPlugin,
+            InputDispatchPlugin,
+            ButtonPlugin,
+            focus_plugin,
+            screen_plugin,
+            nav_plugin,
+        ))
+        .init_resource::<Theme>();
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        app.update();
+
+        let up = (KeyCode::ArrowUp, Key::ArrowUp);
+        let down = (KeyCode::ArrowDown, Key::ArrowDown);
+        let left = (KeyCode::ArrowLeft, Key::ArrowLeft);
+        let right = (KeyCode::ArrowRight, Key::ArrowRight);
+        let enter = (KeyCode::Enter, Key::Enter);
+        let escape = (KeyCode::Escape, Key::Escape);
+
+        assert_focused_label(press(&mut app, window, &up), "Continue");
+        assert_focused_label(press(&mut app, window, &down), "New Puzzle");
+        assert_focused_label(press(&mut app, window, &down), "History");
+        assert_screen(press(&mut app, window, &enter), ScreenState::History);
+        assert_focused_label(press(&mut app, window, &down), "Back");
+        let world = press(&mut app, window, &enter);
+        assert_screen(world, ScreenState::Home);
+        assert_eq!(world.resource::<InputFocus>().get(), None);
+
+        assert_focused_label(press(&mut app, window, &down), "New Puzzle");
+        assert_screen(press(&mut app, window, &enter), ScreenState::NewPuzzle);
+        let world = press(&mut app, window, &up);
+        assert!(world
+            .get::<TextInputContainer>(focused_entity(world))
+            .is_some());
+        assert_focused_label(press(&mut app, window, &up), "Classic");
+        assert_focused_label(press(&mut app, window, &up), "Back");
+        assert_focused_label(press(&mut app, window, &down), "Classic");
+        let seed = focused_entity(press(&mut app, window, &down));
+        let world = press(&mut app, window, &up);
+        let trigger = focused_entity(world);
+        assert_ne!(trigger, seed);
+        assert_ne!(focused_entity(press(&mut app, window, &enter)), trigger);
+        assert_eq!(focused_entity(press(&mut app, window, &escape)), trigger);
+        let world = press(&mut app, window, &down);
+        assert_eq!(focused_entity(world), seed);
+        press(
+            &mut app,
+            window,
+            &(KeyCode::KeyQ, Key::Character("q".into())),
+        );
+        assert_focused_label(press(&mut app, window, &down), "Start");
+        let world = press(&mut app, window, &enter);
+        assert_screen(world, ScreenState::Game);
+        assert_eq!(world.resource::<InputFocus>().get(), None);
+        assert_eq!(world.resource::<PuzzleSettings>().seed, "q");
+
+        assert_focused_label(press(&mut app, window, &left), "Pause");
+        assert_focused_label(press(&mut app, window, &right), "Copy seed");
+        assert_cell(press(&mut app, window, &down), 0, 0);
+        assert_cell(press(&mut app, window, &right), 0, 1);
+        assert_focused_label(press(&mut app, window, &up), "Copy seed");
+        assert_cell(press(&mut app, window, &down), 0, 1);
+
+        let world = press(&mut app, window, &escape);
+        assert_screen(world, ScreenState::Game);
+        assert_eq!(world.resource::<InputFocus>().get(), None);
+        press(&mut app, window, &escape);
+        app.update();
+        assert_screen(app.world(), ScreenState::Home);
+    }
+
+    fn press<'a>(app: &'a mut App, window: Entity, key: &(KeyCode, Key)) -> &'a World {
+        app.world_mut().write_message(KeyboardInput {
+            key_code: key.0,
+            logical_key: key.1.clone(),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window,
+        });
+        app.update();
+        app.world()
+    }
+
+    fn focused_entity(world: &World) -> Entity {
+        world
+            .resource::<InputFocus>()
+            .get()
+            .expect("a focused control")
+    }
+
+    fn assert_focused_label(world: &World, label: &str) {
+        let focused = focused_entity(world);
+        let labels: Vec<_> = world
+            .get::<Children>(focused)
+            .into_iter()
+            .flatten()
+            .filter_map(|child| world.get::<Text>(*child))
+            .map(|text| text.0.as_str())
+            .collect();
+        assert!(
+            labels.contains(&label),
+            "expected {label:?}, focused labels: {labels:?}"
+        );
+    }
+
+    fn assert_screen(world: &World, screen: ScreenState) {
+        assert_eq!(world.resource::<State<ScreenState>>().get(), &screen);
+    }
+
+    fn assert_cell(world: &World, row: usize, col: usize) {
+        let position = world
+            .get::<PuzzleCellPosition>(focused_entity(world))
+            .expect("a focused cell");
+        assert_eq!((position.row, position.col), (row, col));
     }
 }

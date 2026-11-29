@@ -98,10 +98,7 @@ pub fn game_plugin(app: &mut App) {
         .add_systems(
             Update,
             (
-                puzzle_cell_input_system
-                    .run_if(in_state(ScreenState::Game))
-                    .run_if(resource_exists::<ClassicGridState>)
-                    .run_if(resource_exists::<PuzzleCellBoard>),
+                puzzle_cell_input_system,
                 classic_puzzle_cell_apply_edit_system
                     .after(puzzle_cell_input_system)
                     .run_if(in_state(ScreenState::Game))
@@ -536,16 +533,7 @@ mod tests {
     #[cfg_attr(not(target_family = "wasm"), test)]
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
     fn escape_clears_cell_focus_before_returning_home() {
-        let mut app = App::new();
-        app.add_plugins(StatesPlugin)
-            .insert_state(ScreenState::Game)
-            .init_resource::<PuzzleSettings>()
-            .init_resource::<Theme>()
-            .init_resource::<Time>()
-            .init_resource::<ButtonInput<MouseButton>>()
-            .add_message::<KeyboardInput>()
-            .add_plugins((focus_plugin, themed_node_plugin, nav_plugin, game_plugin));
-        app.update();
+        let mut app = game_app();
 
         let world = app.world_mut();
         let (cell, position) = world
@@ -616,6 +604,62 @@ mod tests {
             app.world().resource::<State<ScreenState>>().get(),
             &ScreenState::Home
         );
+    }
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn arrows_navigate_between_header_and_grid() {
+        let mut app = game_app();
+        let world = app.world_mut();
+        let pause = world
+            .query_filtered::<Entity, With<PauseButton>>()
+            .single(world)
+            .unwrap();
+        let seed = world
+            .query_filtered::<Entity, With<SeedButton>>()
+            .single(world)
+            .unwrap();
+
+        for (code, key, target) in [
+            (KeyCode::ArrowLeft, Key::ArrowLeft, pause),
+            (KeyCode::ArrowRight, Key::ArrowRight, seed),
+            (KeyCode::ArrowLeft, Key::ArrowLeft, pause),
+            (KeyCode::ArrowRight, Key::ArrowRight, seed),
+        ] {
+            press_key(&mut app, code, key, false);
+            assert_eq!(app.world().resource::<InputFocus>().get(), Some(target));
+        }
+
+        for (code, key, column) in [
+            (KeyCode::ArrowDown, Key::ArrowDown, 0),
+            (KeyCode::ArrowRight, Key::ArrowRight, 1),
+        ] {
+            press_key(&mut app, code, key, false);
+            let cell = app.world().resource::<InputFocus>().get().unwrap();
+            let position = app.world().get::<PuzzleCellPosition>(cell).unwrap();
+            assert_eq!((position.row, position.col), (0, column));
+        }
+
+        let last_cell = app.world().resource::<InputFocus>().get();
+        press_key(&mut app, KeyCode::ArrowUp, Key::ArrowUp, false);
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(seed));
+        press_key(&mut app, KeyCode::ArrowDown, Key::ArrowDown, false);
+        assert_eq!(app.world().resource::<InputFocus>().get(), last_cell);
+    }
+
+    fn game_app() -> App {
+        let mut app = App::new();
+        app.add_plugins(StatesPlugin)
+            .insert_state(ScreenState::Game)
+            .init_resource::<PuzzleSettings>()
+            .init_resource::<Theme>()
+            .init_resource::<Time>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .add_message::<KeyboardInput>()
+            .add_plugins((focus_plugin, themed_node_plugin, nav_plugin, game_plugin));
+        app.update();
+
+        app
     }
 
     fn press_key(app: &mut App, key_code: KeyCode, logical_key: Key, repeat: bool) {
