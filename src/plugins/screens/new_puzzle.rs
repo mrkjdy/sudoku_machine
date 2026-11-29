@@ -1,4 +1,15 @@
-use bevy::prelude::*;
+use bevy::{
+    ecs::message::Messages,
+    input::{keyboard::KeyboardInput, ButtonState},
+    input_focus::{FocusCause, InputFocus},
+    picking::{
+        events::{Pointer, Press},
+        pointer::PointerButton,
+        Pickable,
+    },
+    prelude::*,
+    ui_widgets::{Activate, ActivateOnPress, Button as WidgetButton},
+};
 use strum::IntoEnumIterator;
 
 use crate::{
@@ -28,7 +39,10 @@ pub fn new_puzzle_menu_plugin(app: &mut App) {
         .add_plugins((dropdown::dropdown_plugin, text_input_plugin))
         .add_systems(
             Update,
-            (description_system, start_button_system.after(typing_system))
+            (
+                description_system,
+                navigate_seed_and_start.after(typing_system),
+            )
                 .run_if(in_state(ScreenState::NewPuzzle)),
         );
 }
@@ -46,6 +60,8 @@ struct SeedTextInput;
 #[derive(Component)]
 #[require(
     Button,
+    WidgetButton,
+    ActivateOnPress,
     ThemedBackgroundColor,
     ThemedBorderColor,
     ThemedBorderRadius,
@@ -151,34 +167,38 @@ fn new_puzzle_menu_setup(mut commands: Commands) {
         },
         children![(
             Text::new("Start"),
+            Pickable::IGNORE,
             TextFont::from_font_size(30.0),
             ThemedFontWeight::Bold,
             ThemedTextColor
         )],
     );
 
-    commands.spawn((
-        DespawnOnExit(ScreenState::NewPuzzle),
-        Node {
-            width: Val::Percent(100.0),
-            height: Val::Percent(100.0),
-            align_items: AlignItems::Center,
-            justify_content: JustifyContent::Start,
-            flex_direction: FlexDirection::Column,
-            padding: UiRect::top(Val::Px(80.0)),
-            ..default()
-        },
-        children![
-            title_bundle,
-            type_input_heading_bundle,
-            type_dropdown_bundle,
-            description_heading_bundle,
-            description_bundle,
-            seed_input_heading_bundle,
-            seed_text_input_bundle,
-            start_button_bundle
-        ],
-    ));
+    commands
+        .spawn((
+            DespawnOnExit(ScreenState::NewPuzzle),
+            Node {
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Start,
+                flex_direction: FlexDirection::Column,
+                padding: UiRect::top(Val::Px(80.0)),
+                ..default()
+            },
+            children![
+                title_bundle,
+                type_input_heading_bundle,
+                type_dropdown_bundle,
+                description_heading_bundle,
+                description_bundle,
+                seed_input_heading_bundle,
+                seed_text_input_bundle
+            ],
+        ))
+        .with_children(|parent| {
+            parent.spawn(start_button_bundle).observe(start_puzzle);
+        });
 }
 
 fn description_system(
@@ -197,48 +217,89 @@ fn description_system(
     }
 }
 
-fn start_button_system(
-    interaction_query: Query<&Interaction, (Changed<Interaction>, With<StartButton>)>,
-    dropdown_query: Query<&DropdownContainer, With<PuzzleTypeDropdown>>,
-    seed_container_query: Query<&TextInputContainer, With<SeedTextInput>>,
+fn navigate_seed_and_start(
+    mut keyboard: MessageReader<KeyboardInput>,
+    #[cfg(not(target_family = "wasm"))] keys: Res<ButtonInput<KeyCode>>,
+    seed: Single<Entity, With<SeedTextInput>>,
+    start: Single<Entity, With<StartButton>>,
+    mut focus: ResMut<InputFocus>,
+) {
+    for event in keyboard.read() {
+        if event.state != ButtonState::Pressed || event.repeat {
+            continue;
+        }
+        let next = match event.key_code {
+            KeyCode::ArrowUp => *seed,
+            KeyCode::ArrowDown => *start,
+            // On Wasm, Tab remains available for leaving the browser canvas.
+            #[cfg(not(target_family = "wasm"))]
+            KeyCode::Tab => match focus.get() {
+                Some(entity) if entity == *seed => *start,
+                Some(entity) if entity == *start => *seed,
+                _ if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) => *start,
+                _ => *seed,
+            },
+            _ => continue,
+        };
+        if focus.get() != Some(next) {
+            focus.set(next, FocusCause::Navigated);
+        }
+    }
+}
+
+fn start_puzzle(
+    activation: On<Activate>,
+    presses: Option<Res<Messages<Pointer<Press>>>>,
+    dropdown: Single<&DropdownContainer, With<PuzzleTypeDropdown>>,
+    seed_input: Single<&TextInputContainer, With<SeedTextInput>>,
     mut puzzle_settings: ResMut<PuzzleSettings>,
     mut next_screen_state: ResMut<NextState<ScreenState>>,
 ) {
-    for _ in interaction_query
-        .iter()
-        .filter(|interaction| **interaction == Interaction::Pressed)
-    {
-        // Read the puzzle settings from the dropdown and the seed input
-        let dropdown_data = dropdown_query.single().unwrap();
-        let seed_value = &seed_container_query.single().unwrap().value;
-        // Set the PuzzleSettings resource
-        puzzle_settings.puzzle_type = PuzzleType::try_from(dropdown_data.selected).unwrap();
-        puzzle_settings.seed = if seed_value.is_empty() {
-            // Generate a random seed string if one was not provided
-            rand::rng().gen_seed()
-        } else {
-            // Otherwise use the provided value
-            seed_value.clone()
-        };
-        // Change states
-        next_screen_state.set(ScreenState::Game);
+    // The widget also activates for secondary presses. Preserve the menu's primary-only behavior.
+    if presses.is_some_and(|presses| {
+        presses.iter_current_update_messages().any(|press| {
+            press.entity == activation.entity && press.button != PointerButton::Primary
+        })
+    }) {
+        return;
     }
+
+    puzzle_settings.puzzle_type = PuzzleType::try_from(dropdown.selected).unwrap();
+    puzzle_settings.seed = if seed_input.value.is_empty() {
+        rand::rng().gen_seed()
+    } else {
+        seed_input.value.clone()
+    };
+    next_screen_state.set(ScreenState::Game);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::puzzles::classic::puzzle::ClassicPuzzle;
+    use bevy::{
+        input::{keyboard::Key, InputPlugin},
+        input_focus::{InputDispatchPlugin, InputFocusPlugin},
+        ui_widgets::ButtonPlugin,
+        window::PrimaryWindow,
+    };
 
     #[cfg_attr(not(target_family = "wasm"), test)]
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
     fn start_uses_seed_value_or_generates_a_playable_puzzle() {
         let mut app = App::new();
-        app.init_resource::<PuzzleSettings>()
-            .init_resource::<NextState<ScreenState>>()
-            .add_systems(Update, start_button_system);
+        app.add_plugins((
+            InputPlugin,
+            InputFocusPlugin,
+            InputDispatchPlugin,
+            ButtonPlugin,
+        ))
+        .init_resource::<PuzzleSettings>()
+        .init_resource::<NextState<ScreenState>>()
+        .add_systems(Update, navigate_seed_and_start);
         let world = app.world_mut();
-        let start = world.spawn((StartButton, Interaction::Pressed)).id();
+        let window = world.spawn((Window::default(), PrimaryWindow)).id();
+        let start = world.spawn(StartButton).observe(start_puzzle).id();
         world.spawn((
             PuzzleTypeDropdown,
             DropdownContainer {
@@ -255,7 +316,7 @@ mod tests {
                 },
             ))
             .id();
-        app.update();
+        world.trigger(Activate { entity: start });
 
         let seed = &app.world().resource::<PuzzleSettings>().seed;
         assert_eq!(seed.len(), 16);
@@ -275,7 +336,38 @@ mod tests {
             .get_mut::<TextInputContainer>(seed_input)
             .unwrap()
             .value = "Random".into();
-        *world.get_mut::<Interaction>(start).unwrap() = Interaction::Pressed;
+        world.resource_mut::<NextState<ScreenState>>().reset();
+
+        for (key_code, logical_key) in [
+            (KeyCode::ArrowUp, Key::ArrowUp),
+            (KeyCode::Enter, Key::Enter),
+            (KeyCode::ArrowDown, Key::ArrowDown),
+        ] {
+            app.world_mut().write_message(KeyboardInput {
+                key_code,
+                logical_key,
+                state: ButtonState::Pressed,
+                text: None,
+                repeat: false,
+                window,
+            });
+            app.update();
+        }
+
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(start));
+        assert!(matches!(
+            app.world().resource::<NextState<ScreenState>>(),
+            NextState::Unchanged
+        ));
+
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::Enter,
+            logical_key: Key::Enter,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window,
+        });
         app.update();
         assert_eq!(app.world().resource::<PuzzleSettings>().seed, "Random");
     }
