@@ -1,7 +1,14 @@
 use std::time::Duration;
 
 use bevy::{
-    ecs::schedule::common_conditions::resource_exists, input_focus::InputFocus, prelude::*,
+    ecs::{message::Messages, schedule::common_conditions::resource_exists},
+    input_focus::InputFocus,
+    picking::{
+        events::{Pointer, Press},
+        Pickable,
+    },
+    prelude::*,
+    ui_widgets::Activate,
 };
 
 use crate::{
@@ -15,6 +22,7 @@ use crate::{
             clipboard::ClipboardResource,
             svg::{icon_label, SvgIcon},
             theme::{
+                button::is_non_primary_activation,
                 node::{
                     ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect,
                 },
@@ -22,7 +30,7 @@ use crate::{
                 Theme,
             },
         },
-        nav::{go_back, nav_button_bundle, PauseButton},
+        nav::{go_back, nav_button_bundle, PauseButton, SeedButton},
         puzzles::classic::{classic_puzzle_bundle, ClassicGridState},
     },
     puzzles::{
@@ -41,9 +49,6 @@ struct GamePuzzlePanel;
 
 #[derive(Component)]
 struct GameTimerText;
-
-#[derive(Component)]
-struct SeedButton;
 
 #[derive(Component)]
 struct SeedCopyIcon;
@@ -65,13 +70,6 @@ struct GameTimer {
     elapsed: Duration,
     last_displayed_seconds: u64,
 }
-
-type SeedButtonInteractionQuery<'w, 's> = Query<
-    'w,
-    's,
-    (&'static Interaction, &'static Children),
-    (Changed<Interaction>, With<SeedButton>),
->;
 
 type PuzzleCellHighlightQuery<'w, 's> = Query<
     'w,
@@ -116,9 +114,6 @@ pub fn game_plugin(app: &mut App) {
                 game_timer_system
                     .run_if(in_state(ScreenState::Game))
                     .run_if(resource_exists::<GameTimer>),
-                seed_button_interaction_system
-                    .run_if(in_state(ScreenState::Game))
-                    .run_if(resource_exists::<ClipboardResource>),
                 seed_copy_feedback_system.run_if(in_state(ScreenState::Game)),
             ),
         );
@@ -229,11 +224,13 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
                                 ThemedTextColor,
                                 ThemedFontWeight::Regular,
                                 Text::from(puzzle_settings.seed.clone()),
+                                Pickable::IGNORE,
                                 TextFont::from_font_size(20.0),
                                 TextLayout::justify(Justify::Left),
                             ),
                             (
                                 SeedCopyIcon,
+                                Pickable::IGNORE,
                                 SvgIcon::new(COPY_ICON).with_preload(CHECK_ICON),
                                 Node {
                                     width: Val::Px(24.0),
@@ -244,7 +241,8 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
                             ),
                             icon_label("Copy seed"),
                         ],
-                    ));
+                    ))
+                    .observe(copy_seed);
                 });
         }
 
@@ -393,32 +391,34 @@ fn game_timer_system(
     timer_text.0 = format!("{minutes:01}:{seconds:02}");
 }
 
-fn seed_button_interaction_system(
-    mut interaction_query: SeedButtonInteractionQuery,
+fn copy_seed(
+    activation: On<Activate>,
+    presses: Option<Res<Messages<Pointer<Press>>>>,
+    buttons: Query<&Children, With<SeedButton>>,
     mut icon_query: Query<(Entity, &mut SvgIcon), With<SeedCopyIcon>>,
-    mut clipboard: ResMut<ClipboardResource>,
+    clipboard: Option<ResMut<ClipboardResource>>,
     puzzle_settings: Res<PuzzleSettings>,
     mut commands: Commands,
 ) {
-    for (&interaction, children) in &mut interaction_query {
-        if interaction != Interaction::Pressed {
-            continue;
-        }
+    if is_non_primary_activation(activation.entity, presses.as_deref()) {
+        return;
+    }
+    let (Ok(children), Some(mut clipboard)) = (buttons.get(activation.entity), clipboard) else {
+        return;
+    };
+    if !clipboard.copy(&puzzle_settings.seed) {
+        return;
+    }
 
-        if !clipboard.copy(&puzzle_settings.seed) {
-            continue;
-        }
-
-        for child in children.iter() {
-            if let Ok((icon_entity, mut icon)) = icon_query.get_mut(child) {
-                icon.source = CHECK_ICON;
-                commands
-                    .entity(icon_entity)
-                    .insert(SeedCopyFeedbackTimer(Timer::from_seconds(
-                        1.5,
-                        TimerMode::Once,
-                    )));
-            }
+    for child in children.iter() {
+        if let Ok((icon_entity, mut icon)) = icon_query.get_mut(child) {
+            icon.source = CHECK_ICON;
+            commands
+                .entity(icon_entity)
+                .insert(SeedCopyFeedbackTimer(Timer::from_seconds(
+                    1.5,
+                    TimerMode::Once,
+                )));
         }
     }
 }

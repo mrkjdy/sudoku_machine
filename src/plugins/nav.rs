@@ -29,7 +29,7 @@ pub fn nav_plugin(app: &mut App) {
             PreUpdate,
             (
                 focus_history_back.run_if(in_state(ScreenState::History)),
-                focus_pause.run_if(in_state(ScreenState::Game)),
+                focus_game_buttons.run_if(in_state(ScreenState::Game)),
             )
                 .after(InputSystems)
                 .before(InputFocusSystems::Dispatch),
@@ -55,6 +55,10 @@ pub(super) struct BackButton;
 #[derive(Component)]
 #[require(WidgetButton, ActivateOnPress)]
 pub(super) struct PauseButton;
+
+#[derive(Component)]
+#[require(WidgetButton, ActivateOnPress)]
+pub(super) struct SeedButton;
 
 fn nav_setup(mut commands: Commands) {
     commands
@@ -155,13 +159,14 @@ fn focus_history_back(
     }
 }
 
-fn focus_pause(
+fn focus_game_buttons(
     mut keyboard: MessageReader<KeyboardInput>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
-    button: Single<Entity, With<PauseButton>>,
+    pause: Single<Entity, With<PauseButton>>,
+    seed: Option<Single<Entity, With<SeedButton>>>,
     mut focus: ResMut<InputFocus>,
 ) {
-    let modified = keys.is_some_and(|keys| {
+    let modified = keys.as_ref().is_some_and(|keys| {
         keys.any_pressed([
             KeyCode::ControlLeft,
             KeyCode::ControlRight,
@@ -171,19 +176,35 @@ fn focus_pause(
             KeyCode::AltRight,
         ])
     });
-    let navigate = keyboard.read().any(|event| {
-        event.state == ButtonState::Pressed
-            && !event.repeat
-            && !modified
-            && match event.key_code {
-                KeyCode::KeyP => true,
-                #[cfg(not(target_family = "wasm"))]
-                KeyCode::Tab => true,
-                _ => false,
+    let seed = seed.map(|entity| *entity);
+    for event in keyboard.read() {
+        if event.state != ButtonState::Pressed || event.repeat || modified {
+            continue;
+        }
+        let target = match event.key_code {
+            KeyCode::KeyP => *pause,
+            KeyCode::KeyC => match seed {
+                Some(seed) => seed,
+                None => continue,
+            },
+            #[cfg(not(target_family = "wasm"))]
+            KeyCode::Tab if focus.get() == Some(*pause) => seed.unwrap_or(*pause),
+            #[cfg(not(target_family = "wasm"))]
+            KeyCode::Tab
+                if focus.get() != seed
+                    && keys.as_ref().is_some_and(|keys| {
+                        keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
+                    }) =>
+            {
+                seed.unwrap_or(*pause)
             }
-    });
-    if navigate && focus.get() != Some(*button) {
-        focus.set(*button, FocusCause::Navigated);
+            #[cfg(not(target_family = "wasm"))]
+            KeyCode::Tab => *pause,
+            _ => continue,
+        };
+        if focus.get() != Some(target) {
+            focus.set(target, FocusCause::Navigated);
+        }
     }
 }
 
@@ -247,7 +268,7 @@ mod tests {
 
     #[cfg_attr(not(target_family = "wasm"), test)]
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
-    fn keyboard_pause_returns_home() {
+    fn keyboard_focuses_copy_seed_and_pause_returns_home() {
         let mut app = App::new();
         app.add_plugins((
             StatesPlugin,
@@ -262,7 +283,19 @@ mod tests {
         let world = app.world_mut();
         let window = world.spawn((Window::default(), PrimaryWindow)).id();
         world.spawn((PauseButton, NavButton)).observe(go_back);
+        let seed = world.spawn(SeedButton).id();
         app.update();
+
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::KeyC,
+            logical_key: Key::Character("c".into()),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window,
+        });
+        app.update();
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(seed));
 
         for (key_code, logical_key) in [
             (KeyCode::KeyP, Key::Character("p".into())),
