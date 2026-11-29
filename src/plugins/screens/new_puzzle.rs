@@ -5,6 +5,7 @@ use bevy::{
         Pickable,
     },
     prelude::*,
+    text::EditableText,
     ui_widgets::{Activate, ActivateOnPress, Button as WidgetButton},
 };
 use strum::IntoEnumIterator;
@@ -13,9 +14,7 @@ use crate::{
     plugins::common::{
         bundles::{
             dropdown::{self, dropdown_bundle, DropdownBundleOptions, DropdownContainer},
-            text_input::{
-                text_input_bundle, text_input_plugin, TextInputBundleOptions, TextInputContainer,
-            },
+            text_input::{text_input_bundle, text_input_plugin, TextInputEdits},
         },
         theme::{
             button::is_non_primary_activation,
@@ -137,18 +136,19 @@ fn new_puzzle_menu_setup(mut commands: Commands) {
 
     let seed_text_input_bundle = (
         SeedTextInput,
-        text_input_bundle(TextInputBundleOptions {
-            placeholder_text: "Random...".into(),
-            font_size: body_font_size,
-            container_node: Node {
+        text_input_bundle(
+            "Random...",
+            body_font_size,
+            Node {
                 margin: UiRect::bottom(Val::Px(40.0)),
-                padding: UiRect::horizontal(Val::Px(5.0)),
+                padding: UiRect::axes(Val::Px(5.0), Val::Px(8.0)),
                 width,
                 max_width,
+                // The placeholder is overlaid and does not contribute to layout.
+                height: Val::Px(40.0),
                 ..default()
             },
-            ..Default::default()
-        }),
+        ),
     );
 
     let start_button_bundle = (
@@ -217,7 +217,8 @@ fn start_puzzle(
     activation: On<Activate>,
     presses: Option<Res<Messages<Pointer<Press>>>>,
     dropdown: Single<&DropdownContainer, With<PuzzleTypeDropdown>>,
-    seed_input: Single<&TextInputContainer, With<SeedTextInput>>,
+    mut seed_input: Single<&mut EditableText, With<SeedTextInput>>,
+    mut edits: TextInputEdits,
     mut puzzle_settings: ResMut<PuzzleSettings>,
     mut next_screen_state: ResMut<NextState<ScreenState>>,
 ) {
@@ -226,10 +227,12 @@ fn start_puzzle(
     }
 
     puzzle_settings.puzzle_type = PuzzleType::try_from(dropdown.selected).unwrap();
-    puzzle_settings.seed = if seed_input.value.is_empty() {
+    edits.apply(&mut seed_input);
+    let seed = seed_input.value().to_string();
+    puzzle_settings.seed = if seed.is_empty() {
         rand::rng().gen_seed()
     } else {
-        seed_input.value.clone()
+        seed
     };
     next_screen_state.set(ScreenState::Game);
 }
@@ -237,14 +240,17 @@ fn start_puzzle(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::common::bundles::text_input::TextInput;
     use crate::plugins::keyboard_navigation::keyboard_navigation_plugin;
     use crate::puzzles::classic::puzzle::ClassicPuzzle;
     use bevy::{
+        asset::AssetPlugin,
         input::{
             keyboard::{Key, KeyboardInput},
             ButtonState, InputPlugin,
         },
         input_focus::{InputFocus, InputFocusPlugin},
+        text::TextPlugin,
         ui_widgets::ButtonPlugin,
         window::PrimaryWindow,
     };
@@ -254,6 +260,9 @@ mod tests {
     fn start_uses_seed_value_or_generates_a_playable_puzzle() {
         let mut app = App::new();
         app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            TextPlugin,
             InputPlugin,
             InputFocusPlugin,
             ButtonPlugin,
@@ -273,15 +282,7 @@ mod tests {
                 options: vec![PuzzleType::Classic.title().into()],
             },
         ));
-        let seed_input = world
-            .spawn((
-                SeedTextInput,
-                TextInputContainer {
-                    placeholder_text: "Random".into(),
-                    value: String::new(),
-                },
-            ))
-            .id();
+        let seed_input = world.spawn((SeedTextInput, TextInput)).id();
         world.trigger(Activate { entity: start });
 
         let seed = &app.world().resource::<PuzzleSettings>().seed;
@@ -298,15 +299,12 @@ mod tests {
         );
 
         let world = app.world_mut();
-        world
-            .get_mut::<TextInputContainer>(seed_input)
-            .unwrap()
-            .value = "Random".into();
         world.resource_mut::<NextState<ScreenState>>().reset();
 
         for (key_code, logical_key) in [
             (KeyCode::ArrowUp, Key::ArrowUp),
             (KeyCode::Enter, Key::Enter),
+            (KeyCode::KeyR, Key::Character("Random...".into())),
             (KeyCode::ArrowDown, Key::ArrowDown),
         ] {
             app.world_mut().write_message(KeyboardInput {
@@ -335,7 +333,7 @@ mod tests {
             window,
         });
         app.update();
-        assert_eq!(app.world().resource::<PuzzleSettings>().seed, "Random");
+        assert_eq!(app.world().resource::<PuzzleSettings>().seed, "Random...");
 
         for (focus, keys) in [
             (
@@ -359,6 +357,17 @@ mod tests {
                 .resource_mut::<InputFocus>()
                 .set(focus, bevy::input_focus::FocusCause::Navigated);
             world.resource_mut::<PuzzleSettings>().seed.clear();
+            if focus == seed_input {
+                *world.get_mut::<EditableText>(seed_input).unwrap() = EditableText::default();
+                world.write_message(KeyboardInput {
+                    key_code: KeyCode::KeyR,
+                    logical_key: Key::Character("r".into()),
+                    state: ButtonState::Pressed,
+                    text: Some("Random...".into()),
+                    repeat: false,
+                    window,
+                });
+            }
 
             for (key_code, logical_key) in keys {
                 world.write_message(KeyboardInput {
@@ -372,10 +381,10 @@ mod tests {
             }
             app.update();
             let world = app.world();
-            assert_eq!(world.resource::<PuzzleSettings>().seed, "Random");
+            assert_eq!(world.resource::<PuzzleSettings>().seed, "Random...");
             assert_eq!(
-                world.get::<TextInputContainer>(seed_input).unwrap().value,
-                "Random"
+                world.get::<EditableText>(seed_input).unwrap().value(),
+                "Random..."
             );
             assert!(matches!(
                 world.resource::<NextState<ScreenState>>(),

@@ -472,15 +472,13 @@ fn reconcile_dropdown_focus(
 mod tests {
     use super::*;
     use crate::plugins::{
-        common::{
-            bundles::text_input::TextInputContainer, clipboard::ClipboardResource,
-            theme::focus::focus_plugin,
-        },
+        common::{bundles::text_input::TextInput, theme::focus::focus_plugin},
         keyboard_navigation::keyboard_navigation_plugin,
         nav::nav_plugin,
         screens::ScreenState,
     };
     use bevy::{
+        asset::AssetPlugin,
         camera::NormalizedRenderTarget,
         input::{keyboard::Key, ButtonState, InputPlugin},
         input_focus::InputFocusPlugin,
@@ -492,6 +490,7 @@ mod tests {
             InteractionPlugin, PickingPlugin,
         },
         state::app::StatesPlugin,
+        text::{EditableText, TextPlugin},
         ui_widgets::ButtonPlugin,
         window::{PrimaryWindow, WindowRef},
     };
@@ -573,12 +572,14 @@ mod tests {
     fn pressing_seed_and_typing_in_one_update_dismisses_dropdown() {
         let mut app = App::new();
         app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            TextPlugin,
             InputPlugin,
             focus_plugin,
             dropdown_plugin,
             keyboard_navigation_plugin,
         ))
-        .init_resource::<ClipboardResource>()
         .insert_resource(State::new(ScreenState::NewPuzzle));
         let world = app.world_mut();
         let dropdown = world
@@ -589,12 +590,7 @@ mod tests {
             .id();
         let children = world.get::<Children>(dropdown).unwrap();
         let (button, list) = (children[0], children[1]);
-        let seed = world
-            .spawn(TextInputContainer {
-                placeholder_text: "Random".into(),
-                value: String::new(),
-            })
-            .id();
+        let seed = world.spawn(TextInput).id();
         world.trigger(Activate { entity: button });
         app.update();
         assert_eq!(
@@ -616,7 +612,7 @@ mod tests {
 
         let world = app.world();
         assert_eq!(world.resource::<InputFocus>().get(), Some(seed));
-        assert_eq!(world.get::<TextInputContainer>(seed).unwrap().value, "a");
+        assert_eq!(world.get::<EditableText>(seed).unwrap().value(), "a");
         assert_eq!(world.get::<Visibility>(list), Some(&Visibility::Hidden));
     }
 

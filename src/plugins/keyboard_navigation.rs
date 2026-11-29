@@ -165,6 +165,9 @@ fn route_key(
     let screen = screen.as_deref().map(State::get);
     let event = &key.event;
     let current = focus.get();
+    if current.is_some_and(|entity| controls.text.is_composing(entity)) {
+        return false;
+    }
     if let (Some(cell), Some(board)) = (
         current.filter(|entity| controls.game.cells.contains(*entity)),
         controls.game.board.as_deref_mut(),
@@ -234,7 +237,9 @@ fn route_key(
         }
     }
     if let Some(entity) = current {
-        controls.text.handle(entity, event, control_pressed);
+        controls
+            .text
+            .handle(entity, event, control_pressed, key.alt, key.shift);
     }
     false
 }

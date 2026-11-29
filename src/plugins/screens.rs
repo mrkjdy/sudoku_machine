@@ -39,18 +39,20 @@ mod tests {
     use super::*;
     use crate::plugins::{
         common::{
-            bundles::{puzzle_cell::PuzzleCellPosition, text_input::TextInputContainer},
+            bundles::{puzzle_cell::PuzzleCellPosition, text_input::TextInput},
             theme::{focus::focus_plugin, Theme},
         },
         nav::nav_plugin,
     };
     use bevy::{
+        asset::AssetPlugin,
         input::{
             keyboard::{Key, KeyboardInput},
             ButtonState, InputPlugin,
         },
         input_focus::{InputFocus, InputFocusPlugin},
         state::app::StatesPlugin,
+        text::TextPlugin,
         ui_widgets::ButtonPlugin,
         window::PrimaryWindow,
     };
@@ -118,7 +120,7 @@ mod tests {
             }
             if screen == ScreenState::NewPuzzle {
                 let seed = world
-                    .query_filtered::<Entity, With<TextInputContainer>>()
+                    .query_filtered::<Entity, With<TextInput>>()
                     .single(world)
                     .unwrap();
                 world
@@ -135,6 +137,8 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
+            AssetPlugin::default(),
+            TextPlugin,
             StatesPlugin,
             InputPlugin,
             InputFocusPlugin,
@@ -169,9 +173,7 @@ mod tests {
         assert_focused_label(press(&mut app, window, &down), "New Puzzle");
         assert_screen(press(&mut app, window, &enter), ScreenState::NewPuzzle);
         let world = press(&mut app, window, &up);
-        assert!(world
-            .get::<TextInputContainer>(focused_entity(world))
-            .is_some());
+        assert!(world.get::<TextInput>(focused_entity(world)).is_some());
         assert_focused_label(press(&mut app, window, &up), "Classic");
         assert_focused_label(press(&mut app, window, &up), "Back");
         assert_focused_label(press(&mut app, window, &down), "Classic");

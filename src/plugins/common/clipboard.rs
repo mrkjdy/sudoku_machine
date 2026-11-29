@@ -183,16 +183,19 @@ impl ClipboardResource {
         }
     }
 
-    /// Pastes the text from the clipboard into the given text reference.
+    /// Reads text from the desktop clipboard.
     #[cfg(not(target_family = "wasm"))]
-    pub fn native_paste(&mut self, destination: &mut String) {
+    pub(crate) fn native_read_text(&mut self) -> Option<String> {
         match self
             .native_clipboard()
             .and_then(arboard::Clipboard::get_text)
         {
-            Ok(text) => destination.push_str(&text),
-            Err(arboard::Error::ContentNotAvailable) => {}
-            Err(error) => warn!("Failed to read the system clipboard: {error}"),
+            Ok(text) => Some(text),
+            Err(arboard::Error::ContentNotAvailable) => None,
+            Err(error) => {
+                warn!("Failed to read the system clipboard: {error}");
+                None
+            }
         }
     }
 }
@@ -209,18 +212,25 @@ pub fn clipboard_plugin(app: &mut App) {
 #[cfg(all(test, target_family = "wasm"))]
 mod tests {
     use super::*;
-    use crate::plugins::common::{
-        bundles::text_input::{
-            text_input_bundle, text_input_plugin, TextInputBundleOptions, TextInputContainer,
+    use crate::plugins::{
+        common::{
+            bundles::text_input::{text_input_bundle, text_input_plugin},
+            theme::focus::focus_plugin,
         },
-        theme::focus::focus_plugin,
+        nav::SeedButton,
+        screens::{screen_plugin, PuzzleSettings, ScreenState},
     };
     use bevy::{
+        asset::AssetPlugin,
         input::{
             keyboard::{Key, KeyboardInput},
             ButtonState, InputPlugin,
         },
         input_focus::InputFocus,
+        state::app::StatesPlugin,
+        text::{EditableText, EditableTextSystems, TextPlugin},
+        ui::widget::update_editable_text_styles,
+        ui_widgets::Activate,
     };
     use wasm_bindgen::prelude::wasm_bindgen;
     use wasm_bindgen_test::*;
@@ -282,11 +292,10 @@ mod tests {
     #[wasm_bindgen_test]
     async fn rejected_paste_preserves_seed_and_allows_typing() {
         let restore_clipboard = reject_clipboard_read();
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, InputPlugin, focus_plugin, text_input_plugin));
+        let mut app = clipboard_test_app();
         let input = app
             .world_mut()
-            .spawn(text_input_bundle(TextInputBundleOptions::default()))
+            .spawn(text_input_bundle("Random...", 20.0, Node::default()))
             .id();
         *app.world_mut().get_mut::<Interaction>(input).unwrap() = Interaction::Pressed;
         press_key(
@@ -302,37 +311,32 @@ mod tests {
 
         let reads = restore_clipboard.call0(&JsValue::UNDEFINED).unwrap();
         assert_eq!(reads.as_f64(), Some(1.0));
-        assert_eq!(
-            app.world().get::<TextInputContainer>(input).unwrap().value,
-            "example-seed"
-        );
+        assert_eq!(seed_value(&app, input), "example-seed");
 
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .release(KeyCode::ControlLeft);
         press_key(&mut app, KeyCode::KeyX, Key::Character("x".into()));
-        assert_eq!(
-            app.world().get::<TextInputContainer>(input).unwrap().value,
-            "example-seedx"
-        );
+        assert_eq!(seed_value(&app, input), "example-seedx");
     }
 
     #[wasm_bindgen_test]
     async fn rejected_copy_retries_on_pointer_up() {
         let restore_clipboard = reject_first_clipboard_write();
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, InputPlugin, focus_plugin, text_input_plugin));
+        let mut app = clipboard_test_app();
         let world = app.world_mut();
         let input = world
-            .spawn(text_input_bundle(TextInputBundleOptions {
-                placeholder_text: "Random".into(),
-                ..default()
-            }))
+            .spawn(text_input_bundle("Random...", 20.0, Node::default()))
             .id();
         let input_text = world.get::<Children>(input).unwrap()[0];
 
         press_key(&mut app, KeyCode::KeyX, Key::Character("x".into()));
-        assert_eq!(app.world().get::<Text>(input_text).unwrap().0, "Random");
+        assert_eq!(app.world().get::<Text>(input_text).unwrap().0, "Random...");
+        assert_eq!(
+            app.world().get::<Visibility>(input_text),
+            Some(&Visibility::Inherited)
+        );
+        assert_eq!(seed_value(&app, input), "");
 
         *app.world_mut().get_mut::<Interaction>(input).unwrap() = Interaction::Pressed;
         press_key(
@@ -342,9 +346,10 @@ mod tests {
         );
         assert_eq!(app.world().resource::<InputFocus>().get(), Some(input));
         assert_eq!(
-            app.world().get::<Text>(input_text).unwrap().0,
-            "example-seed"
+            app.world().get::<Visibility>(input_text),
+            Some(&Visibility::Hidden)
         );
+        assert_eq!(seed_value(&app, input), "example-seed");
         press_key(&mut app, KeyCode::ControlLeft, Key::Control);
         press_key(&mut app, KeyCode::KeyC, Key::Character("c".into()));
         JsFuture::from(next_browser_task()).await.unwrap();
@@ -364,24 +369,22 @@ mod tests {
         app.update();
         JsFuture::from(next_browser_task()).await.unwrap();
         app.update();
-        let pasted_text = app.world().get::<Text>(input_text).unwrap().0.clone();
-        assert_eq!(
-            app.world().get::<TextInputContainer>(input).unwrap().value,
-            "example-seed-pasted"
-        );
+        assert_eq!(seed_value(&app, input), "example-seed-pasted");
 
         press_key(&mut app, KeyCode::Backspace, Key::Backspace);
-        assert!(app.world().get::<Text>(input_text).unwrap().0.is_empty());
+        assert_eq!(seed_value(&app, input), "");
+        assert_eq!(
+            app.world().get::<Visibility>(input_text),
+            Some(&Visibility::Hidden)
+        );
         press_key(&mut app, KeyCode::Escape, Key::Escape);
         app.world_mut().resource_mut::<InputFocus>().clear();
         app.update();
-        assert_eq!(app.world().get::<Text>(input_text).unwrap().0, "Random");
-        assert!(app
-            .world()
-            .get::<TextInputContainer>(input)
-            .unwrap()
-            .value
-            .is_empty());
+        assert_eq!(
+            app.world().get::<Visibility>(input_text),
+            Some(&Visibility::Inherited)
+        );
+        assert_eq!(seed_value(&app, input), "");
 
         let writes = restore_clipboard.call0(&JsValue::UNDEFINED).unwrap();
         let writes = writes.dyn_into::<js_sys::Array>().unwrap();
@@ -390,7 +393,66 @@ mod tests {
         assert_eq!(writes.length(), 2);
         assert_eq!(writes.get(0).as_string().as_deref(), Some("example-seed"));
         assert_eq!(writes.get(1).as_string().as_deref(), Some("example-seed"));
-        assert_eq!(pasted_text, "example-seed-pasted");
+    }
+
+    #[wasm_bindgen_test]
+    async fn game_seed_copy_retries_on_pointer_up() {
+        let restore_clipboard = reject_first_clipboard_write();
+        let mut app = App::new();
+        app.add_plugins(StatesPlugin)
+            .insert_state(ScreenState::Game)
+            .add_plugins(screen_plugin)
+            .insert_resource(PuzzleSettings {
+                seed: "game-seed".into(),
+                ..default()
+            });
+        let world = app.world_mut();
+        world.run_schedule(StateTransition);
+        let copy = world
+            .query_filtered::<Entity, With<SeedButton>>()
+            .single(world)
+            .unwrap();
+        world.trigger(Activate { entity: copy });
+        JsFuture::from(next_browser_task()).await.unwrap();
+
+        web_sys::window()
+            .unwrap()
+            .dispatch_event(&Event::new("pointerup").unwrap())
+            .unwrap();
+        JsFuture::from(next_browser_task()).await.unwrap();
+        let writes = restore_clipboard
+            .call0(&JsValue::UNDEFINED)
+            .unwrap()
+            .dyn_into::<js_sys::Array>()
+            .unwrap();
+        assert_eq!(writes.length(), 2);
+        assert_eq!(writes.get(0).as_string().as_deref(), Some("game-seed"));
+        assert_eq!(writes.get(1).as_string().as_deref(), Some("game-seed"));
+    }
+
+    fn clipboard_test_app() -> App {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            TextPlugin,
+            InputPlugin,
+            focus_plugin,
+            text_input_plugin,
+        ))
+        .add_systems(
+            PostUpdate,
+            update_editable_text_styles.before(EditableTextSystems),
+        );
+        app
+    }
+
+    fn seed_value(app: &App, input: Entity) -> String {
+        app.world()
+            .get::<EditableText>(input)
+            .unwrap()
+            .value()
+            .to_string()
     }
 
     fn press_key(app: &mut App, key_code: KeyCode, logical_key: Key) {

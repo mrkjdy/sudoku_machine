@@ -1,35 +1,42 @@
-use bevy::input::keyboard::Key;
-use bevy::input::keyboard::KeyboardInput;
-use bevy::input_focus::InputFocus;
-use bevy::prelude::*;
-use bevy::ui::UiSystems;
+use bevy::{
+    ecs::system::SystemParam,
+    input::keyboard::{Key, KeyboardInput},
+    input_focus::InputFocus,
+    picking::Pickable,
+    prelude::*,
+    text::{
+        EditableText, EditableTextFilter, EditableTextSystems, FontCx, LayoutCx, LineHeight,
+        TextCursorStyle, TextEdit,
+    },
+    ui::UiSystems,
+};
 #[cfg(target_family = "wasm")]
 use bevy_defer::AsyncCommandsExtension;
 
-use crate::plugins::common::clipboard::clipboard_plugin;
-use crate::plugins::common::clipboard::ClipboardResource;
-use crate::plugins::common::theme::node::ThemedBackgroundColor;
-use crate::plugins::common::theme::node::ThemedBorderColor;
-use crate::plugins::common::theme::node::ThemedBorderRadius;
-use crate::plugins::common::theme::node::ThemedBorderRect;
-use crate::plugins::common::theme::text::ThemedFontWeight;
-use crate::plugins::common::theme::text::ThemedTextColor;
+use crate::plugins::common::{
+    clipboard::{clipboard_plugin, ClipboardResource},
+    theme::{
+        node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
+        text::{ThemedFontWeight, ThemedTextColor},
+    },
+};
 
 pub fn text_input_plugin(app: &mut App) {
     app.add_plugins((
         clipboard_plugin,
         crate::plugins::keyboard_navigation::keyboard_navigation_plugin,
     ))
-    .insert_resource(BlinkTimer(Timer::from_seconds(0.5, TimerMode::Repeating)))
-    .add_systems(Update, text_input_cursor_blink_system)
     .add_systems(
         PostUpdate,
-        update_text_input_display.before(UiSystems::Content),
+        update_placeholder
+            .after(EditableTextSystems)
+            .before(UiSystems::Layout),
     );
 }
 
-#[derive(Component, Clone)]
+#[derive(Component)]
 #[require(
+    EditableText,
     Node,
     Interaction,
     ThemedBackgroundColor,
@@ -37,195 +44,193 @@ pub fn text_input_plugin(app: &mut App) {
     ThemedBorderRadius,
     ThemedBorderRect
 )]
-pub struct TextInputContainer {
-    pub placeholder_text: String,
-    pub value: String,
-}
+pub struct TextInput;
 
 #[derive(Component)]
-#[require(Text, ThemedFontWeight::Regular, ThemedTextColor)]
-struct TextInputText;
+struct TextInputPlaceholder;
 
-#[derive(Component)]
-#[require(Node)]
-pub struct TextInputCursor;
-
-pub struct TextInputBundleOptions {
-    pub placeholder_text: String,
-    pub font_size: f32,
-    pub container_node: Node,
-    pub text_node: Node,
-}
-
-impl Default for TextInputBundleOptions {
-    fn default() -> Self {
-        Self {
-            placeholder_text: String::new(),
-            font_size: 20.0,
-            container_node: Node::default(),
-            text_node: Node::default(),
-        }
-    }
-}
-
-#[must_use]
-pub fn text_input_bundle(options: TextInputBundleOptions) -> impl Bundle {
-    let TextInputBundleOptions {
-        placeholder_text,
-        font_size,
-        container_node,
-        text_node,
-    } = options;
-
-    let text_input_text_bundle = (
-        TextInputText,
-        Text::new(placeholder_text.clone()),
-        Node {
-            height: Val::Px(font_size),
-            margin: UiRect::vertical(Val::Px(8.0)),
-            justify_content: JustifyContent::Center,
-            ..text_node
-        },
-        TextFont::from_font_size(font_size),
-    );
-
-    let text_input_cursor_bundle = (
-        TextInputCursor,
-        Node {
-            width: Val::Px(1.0),
-            height: Val::Px(font_size + 4.0),
+pub fn text_input_bundle(placeholder: &str, font_size: f32, node: Node) -> impl Bundle {
+    let placeholder_node = Node {
+        position_type: PositionType::Absolute,
+        left: node.padding.left,
+        top: node.padding.top,
+        ..default()
+    };
+    let font = TextFont::from_font_size(font_size);
+    (
+        TextInput,
+        EditableText {
+            cursor_width: 1.0 / font_size,
             ..default()
         },
-        Visibility::Hidden,
-    );
-
-    (
-        TextInputContainer {
-            placeholder_text,
-            value: String::new(),
+        EditableTextFilter::new(single_line_character),
+        TextCursorStyle {
+            unfocused_selection_color: Color::NONE,
+            ..default()
         },
         Node {
-            overflow: Overflow {
-                x: OverflowAxis::Hidden,
-                y: OverflowAxis::Hidden,
-            },
-            align_items: AlignItems::Center,
-            ..container_node
+            overflow: Overflow::clip(),
+            ..node
         },
-        children![text_input_text_bundle, text_input_cursor_bundle],
+        font.clone(),
+        LineHeight::Px(font_size),
+        TextLayout::no_wrap(),
+        ThemedFontWeight::Regular,
+        ThemedTextColor,
+        children![(
+            TextInputPlaceholder,
+            Text::new(placeholder),
+            placeholder_node,
+            font,
+            LineHeight::Px(font_size),
+            TextLayout::no_wrap(),
+            ThemedFontWeight::Regular,
+            ThemedTextColor,
+            Pickable::IGNORE,
+        )],
     )
 }
 
-fn update_text_input_display(
-    input_focus: Res<InputFocus>,
-    container_query: Query<(Entity, &TextInputContainer, &Children)>,
-    mut text_query: Query<&mut Text, With<TextInputText>>,
-    mut text_cursor_query: Query<&mut Visibility, With<TextInputCursor>>,
+fn update_placeholder(
+    focus: Res<InputFocus>,
+    inputs: Query<&EditableText, With<TextInput>>,
+    mut placeholders: Query<(&ChildOf, &mut Visibility), With<TextInputPlaceholder>>,
 ) {
-    for (entity, text_input_data, container_children) in &container_query {
-        let is_focused = input_focus.get() == Some(entity);
-        let display = if text_input_data.value.is_empty() && !is_focused {
-            &text_input_data.placeholder_text
-        } else {
-            &text_input_data.value
-        };
-        let mut text = text_query.get_mut(container_children[0]).unwrap();
-        if text.0 != *display {
-            text.0.clone_from(display);
-        }
-        let cursor_visibility = if is_focused {
-            Visibility::Visible
+    for (parent, mut visibility) in &mut placeholders {
+        let entity = parent.parent();
+        let input = inputs.get(entity).unwrap();
+        let show_placeholder = focus.get() != Some(entity) && input.value() == "";
+        visibility.set_if_neq(if show_placeholder {
+            Visibility::Inherited
         } else {
             Visibility::Hidden
-        };
-        text_cursor_query
-            .get_mut(container_children[1])
-            .unwrap()
-            .set_if_neq(cursor_visibility);
+        });
     }
 }
 
-#[derive(Resource)]
-struct BlinkTimer(Timer);
+fn single_line_character(character: char) -> bool {
+    !matches!(
+        character,
+        '\n' | '\r' | '\u{000b}' | '\u{000c}' | '\u{0085}' | '\u{2028}' | '\u{2029}'
+    )
+}
 
-fn text_input_cursor_blink_system(
-    mut blink_timer: ResMut<BlinkTimer>,
-    time: Res<Time>,
-    mut text_cursor_query: Query<&mut BackgroundColor, With<TextInputCursor>>,
-) {
-    if blink_timer.0.tick(time.delta()).just_finished() {
-        // Toggle the cursors color alpha
-        for mut text_cursor_background_color in &mut text_cursor_query {
-            let color = &mut text_cursor_background_color.0;
-            let new_alpha = if color.alpha() >= 1.0 { 0.0 } else { 1.0 };
-            color.set_alpha(new_alpha);
-        }
+#[derive(SystemParam)]
+pub(in crate::plugins) struct TextInputEdits<'w> {
+    fonts: ResMut<'w, FontCx>,
+    layout: ResMut<'w, LayoutCx>,
+    clipboard: ResMut<'w, Clipboard>,
+}
+
+impl TextInputEdits<'_> {
+    /// Bevy normally applies these edits in PostUpdate. Actions such as Start and
+    /// Copy need the value from all edits that preceded their key in this update.
+    pub(in crate::plugins) fn apply(&mut self, input: &mut EditableText) {
+        input.apply_pending_edits(
+            &mut self.fonts,
+            &mut self.layout,
+            &mut self.clipboard,
+            single_line_character,
+        );
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(SystemParam)]
 pub(in crate::plugins) struct TextInputKeyboard<'w, 's> {
     #[cfg(target_family = "wasm")]
     commands: Commands<'w, 's>,
-    containers: Query<'w, 's, &'static mut TextInputContainer>,
+    inputs: Query<'w, 's, &'static mut EditableText, With<TextInput>>,
     clipboard: Option<ResMut<'w, ClipboardResource>>,
+    edits: Option<TextInputEdits<'w>>,
 }
 
 impl TextInputKeyboard<'_, '_> {
+    pub(in crate::plugins) fn is_composing(&self, entity: Entity) -> bool {
+        self.inputs
+            .get(entity)
+            .is_ok_and(EditableText::is_composing)
+    }
+
     pub(in crate::plugins) fn handle(
         &mut self,
         entity: Entity,
         event: &KeyboardInput,
-        control_pressed: bool,
+        command: bool,
+        alt: bool,
+        shift: bool,
     ) {
-        let (Ok(mut text_input), Some(clipboard_resource)) = (
-            self.containers.get_mut(entity),
-            self.clipboard.as_deref_mut(),
-        ) else {
+        let Ok(mut input) = self.inputs.get_mut(entity) else {
             return;
         };
+
+        // Route to Bevy's editor in the same key order as menu navigation.
         let key = match &event.logical_key {
-            Key::Character(input) if control_pressed => match input.as_str() {
-                "c" => &Key::Copy,
-                "v" => &Key::Paste,
-                _ => return,
-            },
+            Key::Character(text) if command && text.eq_ignore_ascii_case("c") => &Key::Copy,
+            Key::Character(text) if command && text.eq_ignore_ascii_case("v") => &Key::Paste,
             key => key,
         };
-        match key {
-            Key::Backspace if control_pressed => {
-                text_input.value.clear();
-            }
-            Key::Backspace => {
-                text_input.value.pop();
-            }
-            Key::Character(input) => {
-                text_input.value.push_str(input);
-            }
-            Key::Space => {
-                text_input.value.push(' ');
-            }
+        let edit = match key {
             Key::Copy => {
-                clipboard_resource.copy(&text_input.value);
+                if let (Some(clipboard), Some(edits)) = (&mut self.clipboard, &mut self.edits) {
+                    edits.apply(&mut input);
+                    let text = input
+                        .editor()
+                        .selected_text()
+                        .map_or_else(|| input.value().to_string(), String::from);
+                    clipboard.copy(text);
+                }
+                return;
             }
             Key::Paste => {
                 #[cfg(not(target_family = "wasm"))]
-                clipboard_resource.native_paste(&mut text_input.value);
+                if let Some(text) = self
+                    .clipboard
+                    .as_deref_mut()
+                    .and_then(ClipboardResource::native_read_text)
+                {
+                    input.queue_edit(TextEdit::Insert(text.into()));
+                }
                 #[cfg(target_family = "wasm")]
                 self.commands.spawn_task(move || async move {
-                    let clipboard_text = match ClipboardResource::wasm_read_text().await {
-                        Ok(text) => text,
+                    match ClipboardResource::wasm_read_text().await {
+                        Ok(text) => bevy_defer::fetch!(entity, &mut EditableText)
+                            .get_mut(|mut input| input.queue_edit(TextEdit::Insert(text.into()))),
                         Err(error) => {
                             warn!("Failed to read the browser clipboard: {error:?}");
-                            return Ok(());
+                            Ok(())
                         }
-                    };
-                    bevy_defer::fetch!(entity, &mut TextInputContainer).get_mut(|mut text_input| {
-                        text_input.value.push_str(&clipboard_text);
-                    })
+                    }
                 });
+                return;
             }
-            _ => {}
-        }
+            Key::Character(text) if command && text.eq_ignore_ascii_case("a") => {
+                TextEdit::SelectAll
+            }
+            Key::Backspace if command => {
+                input.queue_edit(TextEdit::SelectAll);
+                TextEdit::Backspace
+            }
+            Key::Backspace => TextEdit::Backspace,
+            Key::Delete => TextEdit::Delete,
+            Key::ArrowLeft if command || alt => TextEdit::WordLeft(shift),
+            Key::ArrowRight if command || alt => TextEdit::WordRight(shift),
+            Key::ArrowLeft => TextEdit::Left(shift),
+            Key::ArrowRight => TextEdit::Right(shift),
+            Key::Home => TextEdit::TextStart(shift),
+            Key::End => TextEdit::TextEnd(shift),
+            Key::Character(_) | Key::Space | Key::Unidentified(_) if !command => {
+                let text = event.text.clone().or_else(|| match key {
+                    Key::Character(text) => Some(text.clone()),
+                    Key::Space => Some(" ".into()),
+                    _ => None,
+                });
+                let Some(text) = text else {
+                    return;
+                };
+                TextEdit::Insert(text)
+            }
+            _ => return,
+        };
+        input.queue_edit(edit);
     }
 }
