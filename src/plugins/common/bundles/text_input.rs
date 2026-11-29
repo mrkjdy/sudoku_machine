@@ -5,10 +5,11 @@ use bevy::{
     picking::Pickable,
     prelude::*,
     text::{
-        EditableText, EditableTextFilter, EditableTextSystems, FontCx, LayoutCx, LineHeight,
-        PreeditCursor, TextCursorStyle, TextEdit,
+        load_font_assets_into_font_collection, EditableText, EditableTextFilter,
+        EditableTextSystems, FontCx, LayoutCx, LineHeight, PreeditCursor, TextCursorStyle,
+        TextEdit,
     },
-    ui::UiSystems,
+    ui::{widget::update_editable_text_styles, UiSystems},
     window::Ime,
 };
 
@@ -27,15 +28,23 @@ pub fn text_input_plugin(app: &mut App) {
     ))
     .add_systems(
         PostUpdate,
-        update_placeholder
-            .after(EditableTextSystems)
-            .before(UiSystems::Layout),
+        (
+            apply_ordered_copies
+                .after(load_font_assets_into_font_collection)
+                .after(update_editable_text_styles)
+                .before(EditableTextSystems)
+                .in_set(UiSystems::Content),
+            (restore_blocked_edits, update_placeholder)
+                .after(EditableTextSystems)
+                .before(UiSystems::Layout),
+        ),
     );
 }
 
 #[derive(Component)]
 #[require(
     EditableText,
+    BlockedTextEdits,
     Node,
     Interaction,
     ThemedBackgroundColor,
@@ -44,6 +53,10 @@ pub fn text_input_plugin(app: &mut App) {
     ThemedBorderRect
 )]
 pub struct TextInput;
+
+/// Holds edits behind a pending paste while Bevy's own text-edit system runs.
+#[derive(Component, Default)]
+struct BlockedTextEdits(Vec<TextEdit>);
 
 #[derive(Component)]
 struct TextInputPlaceholder;
@@ -141,7 +154,8 @@ pub(in crate::plugins) fn route_ime(
 pub(in crate::plugins) struct TextInputEdits<'w> {
     fonts: ResMut<'w, FontCx>,
     layout: ResMut<'w, LayoutCx>,
-    clipboard: ResMut<'w, Clipboard>,
+    bevy_clipboard: ResMut<'w, Clipboard>,
+    clipboard: Option<ResMut<'w, ClipboardResource>>,
 }
 
 impl TextInputEdits<'_> {
@@ -149,20 +163,66 @@ impl TextInputEdits<'_> {
     /// Copy need the value from all edits that preceded their key in this update.
     /// Returns false while a browser clipboard read is blocking those edits.
     pub(in crate::plugins) fn apply(&mut self, input: &mut EditableText) -> bool {
+        while let Some(copy_index) = input
+            .pending_edits
+            .iter()
+            .position(|edit| matches!(edit, TextEdit::Copy))
+        {
+            let mut later_edits = input.pending_edits.split_off(copy_index + 1);
+            input.pending_edits.pop();
+            self.apply_bevy_edits(input);
+            if input.pending_paste.is_some() {
+                input.pending_edits.push(TextEdit::Copy);
+                input.pending_edits.append(&mut later_edits);
+                return false;
+            }
+            if let Some(clipboard) = self.clipboard.as_deref_mut() {
+                let text = input
+                    .editor()
+                    .selected_text()
+                    .map_or_else(|| input.value().to_string(), String::from);
+                clipboard.copy(text);
+            }
+            input.pending_edits = later_edits;
+        }
+        self.apply_bevy_edits(input);
+        input.pending_paste.is_none()
+    }
+
+    fn apply_bevy_edits(&mut self, input: &mut EditableText) {
         input.apply_pending_edits(
             &mut self.fonts,
             &mut self.layout,
-            &mut self.clipboard,
+            &mut self.bevy_clipboard,
             single_line_character,
         );
-        input.pending_paste.is_none()
+    }
+}
+
+fn apply_ordered_copies(
+    mut edits: TextInputEdits,
+    mut inputs: Query<(&mut EditableText, &mut BlockedTextEdits)>,
+) {
+    for (mut input, mut blocked) in &mut inputs {
+        // The app handles Copy so browser writes still participate in the pointer-up retry.
+        if input.pending_edits.contains(&TextEdit::Copy) && !edits.apply(&mut input) {
+            blocked.0 = std::mem::take(&mut input.pending_edits);
+        }
+    }
+}
+
+fn restore_blocked_edits(mut inputs: Query<(&mut EditableText, &mut BlockedTextEdits)>) {
+    for (mut input, mut blocked) in &mut inputs {
+        if !blocked.0.is_empty() {
+            blocked.0.append(&mut input.pending_edits);
+            input.pending_edits = std::mem::take(&mut blocked.0);
+        }
     }
 }
 
 #[derive(SystemParam)]
 pub(in crate::plugins) struct TextInputKeyboard<'w, 's> {
     inputs: Query<'w, 's, &'static mut EditableText, With<TextInput>>,
-    clipboard: Option<ResMut<'w, ClipboardResource>>,
     edits: Option<TextInputEdits<'w>>,
 }
 
@@ -204,23 +264,18 @@ impl TextInputKeyboard<'_, '_> {
         };
         let edit = match key {
             Key::Copy => {
-                if let (Some(clipboard), Some(edits)) = (&mut self.clipboard, &mut self.edits) {
-                    if !edits.apply(&mut input) {
-                        return;
-                    }
-                    let text = input
-                        .editor()
-                        .selected_text()
-                        .map_or_else(|| input.value().to_string(), String::from);
-                    clipboard.copy(text);
+                if let Some(edits) = &mut self.edits {
+                    input.queue_edit(TextEdit::Copy);
+                    edits.apply(&mut input);
                 }
                 return;
             }
             Key::Paste => {
                 #[cfg(not(target_family = "wasm"))]
                 if let Some(text) = self
-                    .clipboard
-                    .as_deref_mut()
+                    .edits
+                    .as_mut()
+                    .and_then(|edits| edits.clipboard.as_deref_mut())
                     .and_then(ClipboardResource::native_read_text)
                 {
                     input.queue_edit(TextEdit::Insert(text.into()));

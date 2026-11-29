@@ -268,6 +268,7 @@ mod tests {
 
         export function delay_clipboard_read() {
             const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+            const writes = [];
             let resolveRead, rejectRead;
             const read = new Promise((resolve, reject) => {
                 resolveRead = resolve;
@@ -281,11 +282,18 @@ mod tests {
                         reads++;
                         return read;
                     },
+                    writeText(text) {
+                        writes.push(text);
+                        return writes.length === 1
+                            ? Promise.reject(new DOMException('Test rejection', 'NotAllowedError'))
+                            : Promise.resolve();
+                    },
                 },
             });
             return {
                 resolve(text) { resolveRead(text); },
                 reject() { rejectRead(new DOMException('Test rejection', 'NotAllowedError')); },
+                writes() { return writes; },
                 restore() {
                     if (original) Object.defineProperty(navigator, 'clipboard', original);
                     else delete navigator.clipboard;
@@ -305,7 +313,80 @@ mod tests {
         #[wasm_bindgen(method)]
         fn reject(this: &DelayedClipboardRead);
         #[wasm_bindgen(method)]
+        fn writes(this: &DelayedClipboardRead) -> js_sys::Array;
+        #[wasm_bindgen(method)]
         fn restore(this: &DelayedClipboardRead) -> u32;
+    }
+
+    #[wasm_bindgen_test]
+    async fn copy_behind_paste_captures_text_before_later_edits() {
+        let read = delay_clipboard_read();
+        let mut app = clipboard_test_app();
+        app.add_plugins(text_input_plugin);
+        let world = app.world_mut();
+        let input = world
+            .spawn(text_input_bundle("Random...", 20.0, Node::default()))
+            .id();
+        world
+            .resource_mut::<InputFocus>()
+            .set(input, FocusCause::Navigated);
+        press_key(&mut app, KeyCode::KeyA, Key::Character("ab".into()));
+        press_key(&mut app, KeyCode::ArrowLeft, Key::ArrowLeft);
+        press_key(&mut app, KeyCode::ControlLeft, Key::Control);
+
+        let world = app.world_mut();
+        queue_key(
+            world,
+            KeyCode::KeyV,
+            Key::Character("v".into()),
+            ButtonState::Pressed,
+        );
+        queue_key(
+            world,
+            KeyCode::KeyA,
+            Key::Character("a".into()),
+            ButtonState::Pressed,
+        );
+        queue_key(
+            world,
+            KeyCode::KeyC,
+            Key::Character("c".into()),
+            ButtonState::Pressed,
+        );
+        queue_key(
+            world,
+            KeyCode::ControlLeft,
+            Key::Control,
+            ButtonState::Released,
+        );
+        queue_key(
+            world,
+            KeyCode::KeyX,
+            Key::Character("x".into()),
+            ButtonState::Pressed,
+        );
+        app.update();
+        JsFuture::from(next_browser_task()).await.unwrap();
+        assert_eq!(seed_value(&app, input), "ab");
+        assert_eq!(read.writes().length(), 0);
+
+        read.resolve("P");
+        JsFuture::from(next_browser_task()).await.unwrap();
+        app.update();
+        JsFuture::from(next_browser_task()).await.unwrap();
+        assert_eq!(seed_value(&app, input), "x");
+        let writes = read.writes();
+        assert_eq!(writes.length(), 1);
+        assert_eq!(writes.get(0).as_string().as_deref(), Some("aPb"));
+
+        web_sys::window()
+            .unwrap()
+            .dispatch_event(&Event::new("pointerup").unwrap())
+            .unwrap();
+        JsFuture::from(next_browser_task()).await.unwrap();
+        assert_eq!(read.restore(), 1);
+        assert_eq!(writes.length(), 2);
+        assert_eq!(writes.get(1).as_string().as_deref(), Some("aPb"));
     }
 
     #[wasm_bindgen_test]
@@ -525,14 +606,18 @@ mod tests {
     }
 
     fn press_key(app: &mut App, key_code: KeyCode, logical_key: Key) {
-        app.world_mut().write_message(KeyboardInput {
+        queue_key(app.world_mut(), key_code, logical_key, ButtonState::Pressed);
+        app.update();
+    }
+
+    fn queue_key(world: &mut World, key_code: KeyCode, logical_key: Key, state: ButtonState) {
+        world.write_message(KeyboardInput {
             key_code,
             logical_key,
-            state: ButtonState::Pressed,
+            state,
             text: None,
             repeat: false,
             window: Entity::PLACEHOLDER,
         });
-        app.update();
     }
 }
