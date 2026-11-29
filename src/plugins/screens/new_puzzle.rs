@@ -250,11 +250,98 @@ mod tests {
             keyboard::{Key, KeyboardInput},
             ButtonState, InputPlugin,
         },
-        input_focus::{InputFocus, InputFocusPlugin},
-        text::TextPlugin,
-        ui_widgets::ButtonPlugin,
-        window::PrimaryWindow,
+        input_focus::{FocusCause, InputFocus, InputFocusPlugin},
+        picking::events::Release,
+        state::app::StatesPlugin,
+        text::{EditableTextSystems, TextPlugin},
+        ui::{widget::update_editable_text_styles, UiScale},
+        ui_widgets::{ButtonPlugin, EditableTextInputPlugin},
+        window::{Ime, PrimaryWindow, WindowEvent},
     };
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn ime_commit_and_typing_share_input_order() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            TextPlugin,
+            InputPlugin,
+            InputFocusPlugin,
+            EditableTextInputPlugin,
+            StatesPlugin,
+            new_puzzle_menu_plugin,
+        ))
+        .insert_state(ScreenState::NewPuzzle)
+        .init_resource::<UiScale>()
+        .add_message::<Pointer<Release>>()
+        .add_systems(
+            PostUpdate,
+            update_editable_text_styles.before(EditableTextSystems),
+        );
+
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        app.update();
+        let world = app.world_mut();
+        let seed = world
+            .query_filtered::<Entity, With<SeedTextInput>>()
+            .single(world)
+            .unwrap();
+        world
+            .resource_mut::<InputFocus>()
+            .set(seed, FocusCause::Navigated);
+        let preedit = Ime::Preedit {
+            window,
+            value: "e".into(),
+            cursor: Some((1, 1)),
+        };
+        world.write_message(preedit.clone());
+        world.write_message(WindowEvent::Ime(preedit));
+        app.update();
+        assert!(app
+            .world()
+            .get::<EditableText>(seed)
+            .unwrap()
+            .is_composing());
+
+        let arrow_down = KeyboardInput {
+            key_code: KeyCode::ArrowDown,
+            logical_key: Key::ArrowDown,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window,
+        };
+        let commit = Ime::Commit {
+            window,
+            value: "é".into(),
+        };
+        let next_key = KeyboardInput {
+            key_code: KeyCode::KeyX,
+            logical_key: Key::Character("x".into()),
+            text: Some("x".into()),
+            ..arrow_down.clone()
+        };
+        let world = app.world_mut();
+        // Mirror Winit, which publishes each event in both message streams.
+        world.write_message(arrow_down.clone());
+        world.write_message(WindowEvent::KeyboardInput(arrow_down));
+        world.write_message(commit.clone());
+        world.write_message(WindowEvent::Ime(commit));
+        world.write_message(next_key.clone());
+        world.write_message(WindowEvent::KeyboardInput(next_key));
+        app.update();
+
+        let world = app.world();
+        let input = world.get::<EditableText>(seed).unwrap();
+        assert_eq!(world.resource::<InputFocus>().get(), Some(seed));
+        assert!(!input.is_composing());
+        assert_eq!(input.value(), "éx");
+    }
 
     #[cfg_attr(not(target_family = "wasm"), test)]
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]

@@ -6,9 +6,10 @@ use bevy::{
     prelude::*,
     text::{
         EditableText, EditableTextFilter, EditableTextSystems, FontCx, LayoutCx, LineHeight,
-        TextCursorStyle, TextEdit,
+        PreeditCursor, TextCursorStyle, TextEdit,
     },
     ui::UiSystems,
+    window::Ime,
 };
 
 use crate::plugins::common::{
@@ -113,6 +114,29 @@ fn single_line_character(character: char) -> bool {
     )
 }
 
+pub(in crate::plugins) fn route_ime(
+    In(event): In<Ime>,
+    focus: Res<InputFocus>,
+    mut inputs: Query<&mut EditableText, With<TextInput>>,
+) {
+    let Some(entity) = focus.get() else {
+        return;
+    };
+    let Ok(mut input) = inputs.get_mut(entity) else {
+        return;
+    };
+    input.queue_edit(match event {
+        Ime::Preedit { value, cursor, .. } => TextEdit::ImeSetCompose {
+            value: value.into(),
+            cursor: cursor.map(|(anchor, focus)| PreeditCursor { anchor, focus }),
+        },
+        Ime::Commit { value, .. } => TextEdit::ImeCommit {
+            value: value.into(),
+        },
+        Ime::Enabled { .. } | Ime::Disabled { .. } => TextEdit::clear_ime_compose(),
+    });
+}
+
 #[derive(SystemParam)]
 pub(in crate::plugins) struct TextInputEdits<'w> {
     fonts: ResMut<'w, FontCx>,
@@ -144,9 +168,20 @@ pub(in crate::plugins) struct TextInputKeyboard<'w, 's> {
 
 impl TextInputKeyboard<'_, '_> {
     pub(in crate::plugins) fn is_composing(&self, entity: Entity) -> bool {
-        self.inputs
-            .get(entity)
-            .is_ok_and(EditableText::is_composing)
+        let Ok(input) = self.inputs.get(entity) else {
+            return false;
+        };
+        // A commit or preedit earlier in this batch may still be waiting to be applied.
+        input
+            .pending_edits
+            .iter()
+            .rev()
+            .find_map(|edit| match edit {
+                TextEdit::ImeSetCompose { value, .. } => Some(!value.is_empty()),
+                TextEdit::ImeCommit { .. } => Some(false),
+                _ => None,
+            })
+            .unwrap_or_else(|| input.is_composing())
     }
 
     pub(in crate::plugins) fn handle(

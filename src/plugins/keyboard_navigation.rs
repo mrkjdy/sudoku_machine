@@ -5,7 +5,8 @@ use bevy::{
     picking::PickingSystems,
     prelude::*,
     ui::InteractionDisabled,
-    ui_widgets::{Activate, Button as WidgetButton},
+    ui_widgets::{Activate, Button as WidgetButton, ImeSystems},
+    window::{Ime, WindowEvent},
 };
 
 use super::{
@@ -16,7 +17,7 @@ use super::{
                 PuzzleCell, PuzzleCellBoard, PuzzleCellEdited, PuzzleCellKeyboard,
                 PuzzleCellPosition,
             },
-            text_input::TextInputKeyboard,
+            text_input::{route_ime, TextInputKeyboard},
         },
         theme::focus::{pointer_focus_system, EscapeNavigation},
     },
@@ -58,11 +59,15 @@ impl Plugin for KeyboardNavigationPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<InputFocus>()
             .add_message::<KeyboardInput>()
+            .add_message::<Ime>()
+            .add_message::<WindowEvent>()
             .add_message::<EscapeNavigation>()
             .add_message::<PuzzleCellEdited>()
+            // The ordered router handles IME alongside keys, so each event is applied once.
+            .configure_sets(PreUpdate, ImeSystems::HandleEvents.run_if(|| false))
             .add_systems(
                 PreUpdate,
-                route_keyboard
+                route_window_input
                     .after(InputSystems)
                     .after(pointer_focus_system)
                     .after(PickingSystems::Last)
@@ -80,11 +85,45 @@ const COPY_MODIFIERS: [KeyCode; 4] = [
 const ALT_MODIFIERS: [KeyCode; 2] = [KeyCode::AltLeft, KeyCode::AltRight];
 const SHIFT_MODIFIERS: [KeyCode; 2] = [KeyCode::ShiftLeft, KeyCode::ShiftRight];
 
-fn route_keyboard(world: &mut World, mut cursor: Local<MessageCursor<KeyboardInput>>) {
-    let events: Vec<_> = cursor
-        .read(world.resource::<Messages<KeyboardInput>>())
+fn route_window_input(
+    world: &mut World,
+    mut window_cursor: Local<MessageCursor<WindowEvent>>,
+    mut keyboard_cursor: Local<MessageCursor<KeyboardInput>>,
+    mut ime_cursor: Local<MessageCursor<Ime>>,
+) {
+    let mut events: Vec<_> = window_cursor
+        .read(world.resource::<Messages<WindowEvent>>())
+        .filter(|event| matches!(event, WindowEvent::KeyboardInput(_) | WindowEvent::Ime(_)))
         .cloned()
         .collect();
+    // Winit mirrors input into the typed channels. Read those channels only
+    // when a caller supplies input directly, as in the headless tests.
+    let keyboard_messages = world.resource::<Messages<KeyboardInput>>();
+    if events
+        .iter()
+        .any(|event| matches!(event, WindowEvent::KeyboardInput(_)))
+    {
+        keyboard_cursor.clear(keyboard_messages);
+    } else {
+        events.extend(
+            keyboard_cursor
+                .read(keyboard_messages)
+                .cloned()
+                .map(WindowEvent::KeyboardInput),
+        );
+    }
+    let ime_messages = world.resource::<Messages<Ime>>();
+    if events
+        .iter()
+        .any(|event| matches!(event, WindowEvent::Ime(_)))
+    {
+        ime_cursor.clear(ime_messages);
+    } else {
+        events.splice(
+            ..0,
+            ime_cursor.read(ime_messages).cloned().map(WindowEvent::Ime),
+        );
+    }
     if events.is_empty() {
         return;
     }
@@ -95,7 +134,10 @@ fn route_keyboard(world: &mut World, mut cursor: Local<MessageCursor<KeyboardInp
         .get_resource::<ButtonInput<KeyCode>>()
         .cloned()
         .unwrap_or_default();
-    for event in events.iter().rev().filter(|event| !event.repeat) {
+    for event in events.iter().rev().filter_map(|event| match event {
+        WindowEvent::KeyboardInput(key) if !key.repeat => Some(key),
+        _ => None,
+    }) {
         if COPY_MODIFIERS.contains(&event.key_code)
             || ALT_MODIFIERS.contains(&event.key_code)
             || SHIFT_MODIFIERS.contains(&event.key_code)
@@ -108,6 +150,16 @@ fn route_keyboard(world: &mut World, mut cursor: Local<MessageCursor<KeyboardInp
     }
 
     for event in events {
+        let event = match event {
+            WindowEvent::Ime(ime) => {
+                world
+                    .run_system_cached_with(route_ime, ime)
+                    .expect("IME controls have valid system parameters");
+                continue;
+            }
+            WindowEvent::KeyboardInput(key) => key,
+            _ => unreachable!("only keyboard and IME events are routed here"),
+        };
         match event.state {
             ButtonState::Pressed => keys.press(event.key_code),
             ButtonState::Released => {
