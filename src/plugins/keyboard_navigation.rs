@@ -163,6 +163,13 @@ fn route_key(
     let screen = screen.as_deref().map(State::get);
     let event = &key.event;
     let current = focus.get();
+    if let (Some(cell), Some(board)) = (
+        current.filter(|entity| controls.game.cells.contains(*entity)),
+        controls.game.board.as_deref_mut(),
+    ) {
+        board.last_focused_cell = Some(cell);
+    }
+
     // Match Bevy's headless button keyboard behavior, using focus for this key.
     if !event.repeat && matches!(event.key_code, KeyCode::Enter | KeyCode::Space) {
         if let Some(entity) = current.filter(|entity| controls.widgets.contains(*entity)) {
@@ -289,7 +296,7 @@ struct GameNavigation<'w, 's> {
 
 impl GameNavigation<'_, '_> {
     fn target(
-        &mut self,
+        &self,
         event: &KeyboardInput,
         current: Option<Entity>,
         modified: bool,
@@ -319,14 +326,13 @@ impl GameNavigation<'_, '_> {
             KeyCode::ArrowRight => (0, 1),
             _ => return None,
         };
-        let Some(board) = self.board.as_deref_mut() else {
+        let Some(board) = self.board.as_deref() else {
             return if event.repeat { None } else { pause.or(seed) };
         };
-        if let Some((cell, position)) = current
+        if let Some((_, position)) = current
             .or(board.last_focused_cell)
             .and_then(|entity| self.cells.get(entity).ok())
         {
-            board.last_focused_cell = Some(cell);
             if current.is_some() && position.row == 0 && row_delta == -1 {
                 return seed.or(pause);
             }
@@ -335,13 +341,9 @@ impl GameNavigation<'_, '_> {
             if row >= board.rows || col >= board.cols {
                 return None;
             }
-            let next = self.cells.iter().find_map(|(entity, candidate)| {
+            return self.cells.iter().find_map(|(entity, candidate)| {
                 (candidate.row == row && candidate.col == col).then_some(entity)
             });
-            if next.is_some() {
-                board.last_focused_cell = next;
-            }
-            return next;
         }
         if event.repeat {
             return None;

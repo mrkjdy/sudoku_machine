@@ -412,6 +412,13 @@ impl DropdownNavigation<'_, '_> {
             return false;
         };
         let button = self.containers.get(parent.parent()).unwrap()[0];
+        let current = focus.get();
+        let focused_item = current.and_then(|entity| items.iter().position(|item| item == entity));
+        if current != Some(button) && focused_item.is_none() {
+            *visibility = Visibility::Hidden;
+            return false;
+        }
+
         match event.key_code {
             KeyCode::Tab if cfg!(not(target_family = "wasm")) && !event.repeat => {
                 *visibility = Visibility::Hidden;
@@ -423,10 +430,7 @@ impl DropdownNavigation<'_, '_> {
                 focus.set(button, FocusCause::Navigated);
             }
             KeyCode::ArrowUp | KeyCode::ArrowDown => {
-                let current = focus
-                    .get()
-                    .and_then(|entity| items.iter().position(|item| item == entity));
-                let index = match (current, event.key_code) {
+                let index = match (focused_item, event.key_code) {
                     (Some(index), KeyCode::ArrowUp) => index.saturating_sub(1),
                     (Some(index), _) => (index + 1).min(items.len() - 1),
                     (None, _) => 0,
@@ -467,7 +471,15 @@ fn reconcile_dropdown_focus(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugins::{nav::nav_plugin, screens::ScreenState};
+    use crate::plugins::{
+        common::{
+            bundles::text_input::TextInputContainer, clipboard::ClipboardResource,
+            theme::focus::focus_plugin,
+        },
+        keyboard_navigation::keyboard_navigation_plugin,
+        nav::nav_plugin,
+        screens::ScreenState,
+    };
     use bevy::{
         input::{keyboard::Key, ButtonState, InputPlugin},
         input_focus::InputFocusPlugin,
@@ -475,6 +487,58 @@ mod tests {
         ui_widgets::ButtonPlugin,
         window::PrimaryWindow,
     };
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn pressing_seed_and_typing_in_one_update_dismisses_dropdown() {
+        let mut app = App::new();
+        app.add_plugins((
+            InputPlugin,
+            focus_plugin,
+            dropdown_plugin,
+            keyboard_navigation_plugin,
+        ))
+        .init_resource::<ClipboardResource>()
+        .insert_resource(State::new(ScreenState::NewPuzzle));
+        let world = app.world_mut();
+        let dropdown = world
+            .spawn(dropdown_bundle(DropdownBundleOptions {
+                options: vec!["Classic".into()],
+                ..default()
+            }))
+            .id();
+        let children = world.get::<Children>(dropdown).unwrap();
+        let (button, list) = (children[0], children[1]);
+        let seed = world
+            .spawn(TextInputContainer {
+                placeholder_text: "Random".into(),
+                value: String::new(),
+            })
+            .id();
+        world.trigger(Activate { entity: button });
+        app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(list),
+            Some(&Visibility::Visible)
+        );
+
+        let world = app.world_mut();
+        *world.get_mut::<Interaction>(seed).unwrap() = Interaction::Pressed;
+        world.write_message(KeyboardInput {
+            key_code: KeyCode::KeyA,
+            logical_key: Key::Character("a".into()),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        app.update();
+
+        let world = app.world();
+        assert_eq!(world.resource::<InputFocus>().get(), Some(seed));
+        assert_eq!(world.get::<TextInputContainer>(seed).unwrap().value, "a");
+        assert_eq!(world.get::<Visibility>(list), Some(&Visibility::Hidden));
+    }
 
     #[cfg_attr(not(target_family = "wasm"), test)]
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]

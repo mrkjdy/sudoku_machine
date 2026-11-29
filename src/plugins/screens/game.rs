@@ -691,6 +691,45 @@ mod tests {
         );
     }
 
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn cell_press_then_escape_and_digit_in_one_update_edits_the_pressed_cell() {
+        let mut app = game_app();
+        let world = app.world_mut();
+        let mut editable = world.query::<(Entity, &PuzzleCellPosition, &PuzzleCellKind)>();
+        let mut cells = editable
+            .iter(world)
+            .filter(|(_, _, kind)| **kind == PuzzleCellKind::Editable);
+        let (previous, previous_position, _) = cells.next().unwrap();
+        let (pressed, pressed_position, _) = cells.next().unwrap();
+        let (previous_position, pressed_position) = (*previous_position, *pressed_position);
+        world.resource_mut::<PuzzleCellBoard>().last_focused_cell = Some(previous);
+        *world.get_mut::<Interaction>(pressed).unwrap() = Interaction::Pressed;
+        for (key_code, logical_key) in [
+            (KeyCode::Escape, Key::Escape),
+            (KeyCode::Digit4, Key::Character("4".into())),
+        ] {
+            world.write_message(KeyboardInput {
+                key_code,
+                logical_key,
+                state: ButtonState::Pressed,
+                text: None,
+                repeat: false,
+                window: Entity::PLACEHOLDER,
+            });
+        }
+        app.update();
+
+        let world = app.world();
+        let grid = world.resource::<ClassicGridState>();
+        assert_eq!(grid.get(previous_position.row, previous_position.col), None);
+        assert_eq!(
+            grid.get(pressed_position.row, pressed_position.col),
+            Some(4)
+        );
+        assert_eq!(world.resource::<InputFocus>().get(), Some(pressed));
+    }
+
     fn game_app() -> App {
         let mut app = App::new();
         app.add_plugins(StatesPlugin)

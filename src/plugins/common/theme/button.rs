@@ -43,6 +43,8 @@ pub(crate) fn is_non_primary_activation(
     entity: Entity,
     presses: Option<&Messages<Pointer<Press>>>,
 ) -> bool {
+    // TODO: Filter the originating pointer press before emitting Activate so mixed-button
+    // presses in one update can't suppress a valid primary activation.
     presses.is_some_and(|presses| {
         presses
             .iter_current_update_messages()
