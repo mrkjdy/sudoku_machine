@@ -1,8 +1,8 @@
 use crate::plugins::screens::ScreenState;
 use bevy::{
     ecs::message::Messages,
-    input::{keyboard::Key, keyboard::KeyboardInput, ButtonState, InputSystems},
-    input_focus::{FocusCause, InputFocus, InputFocusSystems},
+    input::{keyboard::Key, keyboard::KeyboardInput, ButtonState},
+    input_focus::InputFocus,
     picking::{
         events::{Pointer, Press},
         Pickable,
@@ -10,6 +10,8 @@ use bevy::{
     prelude::*,
     ui_widgets::{Activate, ActivateOnPress, Button as WidgetButton},
 };
+
+use super::keyboard_navigation::{keyboard_navigation_plugin, MenuTarget};
 
 use super::common::{
     bundles::puzzle_cell::puzzle_cell_input_system,
@@ -23,15 +25,9 @@ use super::common::{
 
 pub fn nav_plugin(app: &mut App) {
     app.init_resource::<InputFocus>()
-        .add_message::<EscapeHandled>()
         .add_systems(Startup, nav_setup)
         .add_systems(Update, nav_visibility_system)
-        .add_systems(
-            PreUpdate,
-            (focus_history_back, focus_game_buttons)
-                .after(InputSystems)
-                .before(InputFocusSystems::Dispatch),
-        )
+        .add_plugins(keyboard_navigation_plugin)
         .add_systems(Update, nav_escape_system.after(puzzle_cell_input_system));
 }
 
@@ -47,7 +43,7 @@ pub fn nav_plugin(app: &mut App) {
 pub struct NavButton;
 
 #[derive(Component)]
-#[require(WidgetButton, ActivateOnPress)]
+#[require(WidgetButton, ActivateOnPress, MenuTarget::Back)]
 pub(super) struct BackButton;
 
 #[derive(Component)]
@@ -137,85 +133,6 @@ pub(super) fn go_back(
     }
 }
 
-fn focus_history_back(
-    mut keyboard: MessageReader<KeyboardInput>,
-    button: Single<Entity, With<BackButton>>,
-    mut focus: ResMut<InputFocus>,
-    screen: Res<State<ScreenState>>,
-) {
-    if *screen.get() != ScreenState::History {
-        keyboard.clear();
-        return;
-    }
-    let mut navigate = false;
-    for event in keyboard.read() {
-        navigate |= event.state == ButtonState::Pressed
-            && !event.repeat
-            && match event.key_code {
-                KeyCode::ArrowUp | KeyCode::ArrowDown => true,
-                #[cfg(not(target_family = "wasm"))]
-                KeyCode::Tab => true,
-                _ => false,
-            };
-    }
-    if navigate && focus.get() != Some(*button) {
-        focus.set(*button, FocusCause::Navigated);
-    }
-}
-
-fn focus_game_buttons(
-    mut keyboard: MessageReader<KeyboardInput>,
-    keys: Option<Res<ButtonInput<KeyCode>>>,
-    pause: Option<Single<Entity, With<PauseButton>>>,
-    seed: Option<Single<Entity, With<SeedButton>>>,
-    mut focus: ResMut<InputFocus>,
-) {
-    let Some(pause) = pause else {
-        keyboard.clear();
-        return;
-    };
-    let modified = keys.as_ref().is_some_and(|keys| {
-        keys.any_pressed([
-            KeyCode::ControlLeft,
-            KeyCode::ControlRight,
-            KeyCode::SuperLeft,
-            KeyCode::SuperRight,
-            KeyCode::AltLeft,
-            KeyCode::AltRight,
-        ])
-    });
-    let seed = seed.map(|entity| *entity);
-    for event in keyboard.read() {
-        if event.state != ButtonState::Pressed || event.repeat || modified {
-            continue;
-        }
-        let target = match event.key_code {
-            KeyCode::KeyP => *pause,
-            KeyCode::KeyC => match seed {
-                Some(seed) => seed,
-                None => continue,
-            },
-            #[cfg(not(target_family = "wasm"))]
-            KeyCode::Tab if focus.get() == Some(*pause) => seed.unwrap_or(*pause),
-            #[cfg(not(target_family = "wasm"))]
-            KeyCode::Tab
-                if focus.get() != seed
-                    && keys.as_ref().is_some_and(|keys| {
-                        keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
-                    }) =>
-            {
-                seed.unwrap_or(*pause)
-            }
-            #[cfg(not(target_family = "wasm"))]
-            KeyCode::Tab => *pause,
-            _ => continue,
-        };
-        if focus.get() != Some(target) {
-            focus.set(target, FocusCause::Navigated);
-        }
-    }
-}
-
 fn nav_escape_system(
     mut keyboard_input_events: MessageReader<KeyboardInput>,
     mut input_focus: ResMut<InputFocus>,
@@ -269,7 +186,7 @@ mod tests {
     use super::*;
     use bevy::{
         input::InputPlugin,
-        input_focus::{InputDispatchPlugin, InputFocusPlugin},
+        input_focus::{FocusCause, InputDispatchPlugin, InputFocusPlugin},
         state::app::StatesPlugin,
         ui_widgets::ButtonPlugin,
         window::PrimaryWindow,

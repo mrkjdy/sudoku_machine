@@ -4,8 +4,6 @@ use bevy::{
     prelude::*,
 };
 
-use crate::plugins::nav::{PauseButton, SeedButton};
-
 use crate::plugins::common::theme::{
     focus::{EscapeHandled, FocusOutline},
     node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
@@ -61,9 +59,9 @@ pub struct PuzzleCellPosition {
 
 #[derive(Resource)]
 pub struct PuzzleCellBoard {
-    rows: usize,
-    cols: usize,
-    last_focused_cell: Option<Entity>,
+    pub(in crate::plugins) rows: usize,
+    pub(in crate::plugins) cols: usize,
+    pub(in crate::plugins) last_focused_cell: Option<Entity>,
 }
 
 impl PuzzleCellBoard {
@@ -167,9 +165,6 @@ fn key_to_cell_edit(key: &Key) -> Option<PuzzleCellEdit> {
     }
 }
 
-type GameHeaderButtons<'w, 's> =
-    Query<'w, 's, (Entity, Has<SeedButton>), Or<(With<PauseButton>, With<SeedButton>)>>;
-
 pub(in crate::plugins) fn puzzle_cell_input_system(
     mut input_focus: ResMut<InputFocus>,
     mut keyboard_input_events: MessageReader<KeyboardInput>,
@@ -180,7 +175,6 @@ pub(in crate::plugins) fn puzzle_cell_input_system(
         MessageWriter<PuzzleCellEdited>,
         MessageWriter<EscapeHandled>,
     ),
-    header: GameHeaderButtons,
 ) {
     let Some(mut board) = board else {
         keyboard_input_events.clear();
@@ -191,37 +185,7 @@ pub(in crate::plugins) fn puzzle_cell_input_system(
     let Some((target_entity, position_ref, kind_ref, children_ref)) =
         target_cell.and_then(|entity| cell_query.get(entity).ok())
     else {
-        let direction = keyboard_input_events
-            .read()
-            .filter(|event| event.state == ButtonState::Pressed && !event.repeat)
-            .filter_map(|event| match event.logical_key {
-                Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight => {
-                    Some(&event.logical_key)
-                }
-                _ => None,
-            })
-            .last();
-        let pause = header
-            .iter()
-            .find_map(|(entity, seed)| (!seed).then_some(entity));
-        let seed = header
-            .iter()
-            .find_map(|(entity, seed)| seed.then_some(entity));
-        let next = match direction {
-            Some(Key::ArrowLeft) => pause,
-            Some(Key::ArrowRight) => seed,
-            Some(Key::ArrowUp) if current_focus.is_none_or(|entity| !header.contains(entity)) => {
-                seed.or(pause)
-            }
-            Some(Key::ArrowDown) => board
-                .last_focused_cell
-                .filter(|cell| cell_query.contains(*cell))
-                .or_else(|| find_cell_entity(&cell_query, 0, 0)),
-            _ => None,
-        };
-        if let Some(entity) = next.filter(|entity| Some(*entity) != current_focus) {
-            input_focus.set(entity, FocusCause::Navigated);
-        }
+        keyboard_input_events.clear();
         return;
     };
     board.last_focused_cell = Some(target_entity);
@@ -230,7 +194,6 @@ pub(in crate::plugins) fn puzzle_cell_input_system(
     let children: Vec<Entity> = children_ref.iter().collect::<Vec<Entity>>();
 
     let mut pending_edit: Option<PuzzleCellEdit> = None;
-    let mut pending_move: Option<(isize, isize)> = None;
     let mut clear_focus = false;
     let has_current_focus = current_focus.is_some();
 
@@ -244,10 +207,6 @@ pub(in crate::plugins) fn puzzle_cell_input_system(
                     clear_focus = true;
                 }
             }
-            Key::ArrowUp => pending_move = Some((-1, 0)),
-            Key::ArrowDown => pending_move = Some((1, 0)),
-            Key::ArrowLeft => pending_move = Some((0, -1)),
-            Key::ArrowRight => pending_move = Some((0, 1)),
             _ => {
                 if kind == PuzzleCellKind::Editable {
                     if let Some(edit) = key_to_cell_edit(&keyboard_input_event.logical_key) {
@@ -261,32 +220,6 @@ pub(in crate::plugins) fn puzzle_cell_input_system(
     if clear_focus {
         escape_handled.write_default();
         input_focus.clear();
-        return;
-    }
-
-    if let Some((row_delta, col_delta)) = pending_move {
-        let new_row = position.row as isize + row_delta;
-        let new_col = position.col as isize + col_delta;
-        if new_row < 0 && has_current_focus {
-            let above = header
-                .iter()
-                .find_map(|(entity, seed)| seed.then_some(entity))
-                .or_else(|| header.iter().next().map(|(entity, _)| entity));
-            if let Some(entity) = above {
-                input_focus.set(entity, FocusCause::Navigated);
-            }
-            return;
-        }
-        if (0..board.rows as isize).contains(&new_row)
-            && (0..board.cols as isize).contains(&new_col)
-        {
-            if let Some(new_focus) =
-                find_cell_entity(&cell_query, new_row as usize, new_col as usize)
-            {
-                input_focus.set(new_focus, FocusCause::Navigated);
-                board.last_focused_cell = Some(new_focus);
-            }
-        }
         return;
     }
 
@@ -329,14 +262,4 @@ pub(in crate::plugins) fn puzzle_cell_input_system(
     if !has_current_focus {
         input_focus.set(target_entity, FocusCause::Navigated);
     }
-}
-
-fn find_cell_entity(
-    cell_query: &Query<(Entity, &PuzzleCellPosition, &PuzzleCellKind, &Children)>,
-    target_row: usize,
-    target_col: usize,
-) -> Option<Entity> {
-    cell_query.iter().find_map(|(entity, position, _, _)| {
-        (position.row == target_row && position.col == target_col).then_some(entity)
-    })
 }

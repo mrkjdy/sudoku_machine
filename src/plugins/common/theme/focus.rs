@@ -41,7 +41,7 @@ pub fn focus_plugin(app: &mut App) {
         .add_systems(PreUpdate, pointer_focus_system.after(UiSystems::Focus));
 }
 
-fn pointer_focus_system(
+pub(in crate::plugins) fn pointer_focus_system(
     buttons: Res<ButtonInput<MouseButton>>,
     interaction_query: Query<(&Interaction, Entity), Changed<Interaction>>,
     mut input_focus: ResMut<InputFocus>,

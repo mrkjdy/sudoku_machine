@@ -1,6 +1,7 @@
 use bevy::input::keyboard::Key;
 use bevy::input::keyboard::KeyboardInput;
 use bevy::input::ButtonState;
+use bevy::input::InputSystems;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy::ui::UiSystems;
@@ -9,6 +10,7 @@ use bevy_defer::AsyncCommandsExtension;
 
 use crate::plugins::common::clipboard::clipboard_plugin;
 use crate::plugins::common::clipboard::ClipboardResource;
+use crate::plugins::common::theme::focus::pointer_focus_system;
 use crate::plugins::common::theme::node::ThemedBackgroundColor;
 use crate::plugins::common::theme::node::ThemedBorderColor;
 use crate::plugins::common::theme::node::ThemedBorderRadius;
@@ -19,7 +21,13 @@ use crate::plugins::common::theme::text::ThemedTextColor;
 pub fn text_input_plugin(app: &mut App) {
     app.add_plugins(clipboard_plugin)
         .insert_resource(BlinkTimer(Timer::from_seconds(0.5, TimerMode::Repeating)))
-        .add_systems(Update, (text_input_cursor_blink_system, typing_system))
+        .add_systems(Update, text_input_cursor_blink_system)
+        .add_systems(
+            PreUpdate,
+            typing_system
+                .after(InputSystems)
+                .after(pointer_focus_system),
+        )
         .add_systems(
             PostUpdate,
             update_text_input_display.before(UiSystems::Content),

@@ -1,7 +1,5 @@
 use bevy::{
     ecs::message::Messages,
-    input::{keyboard::KeyboardInput, ButtonState},
-    input_focus::{FocusCause, InputFocus},
     picking::{
         events::{Pointer, Press},
         Pickable,
@@ -14,13 +12,9 @@ use strum::IntoEnumIterator;
 use crate::{
     plugins::common::{
         bundles::{
-            dropdown::{
-                self, dropdown_bundle, DropdownBundleOptions, DropdownButton, DropdownContainer,
-                DropdownList,
-            },
+            dropdown::{self, dropdown_bundle, DropdownBundleOptions, DropdownContainer},
             text_input::{
-                text_input_bundle, text_input_plugin, typing_system, TextInputBundleOptions,
-                TextInputContainer,
+                text_input_bundle, text_input_plugin, TextInputBundleOptions, TextInputContainer,
             },
         },
         theme::{
@@ -31,7 +25,7 @@ use crate::{
             text::{ThemedFontWeight, ThemedTextColor},
         },
     },
-    plugins::nav::BackButton,
+    plugins::keyboard_navigation::MenuTarget,
     puzzles::PuzzleType,
     utility::seed::SeedRng,
 };
@@ -43,10 +37,7 @@ pub fn new_puzzle_menu_plugin(app: &mut App) {
         .add_plugins((dropdown::dropdown_plugin, text_input_plugin))
         .add_systems(
             Update,
-            (
-                description_system.run_if(in_state(ScreenState::NewPuzzle)),
-                navigate_new_puzzle.after(typing_system),
-            ),
+            description_system.run_if(in_state(ScreenState::NewPuzzle)),
         );
 }
 
@@ -58,6 +49,7 @@ struct PuzzleTypeDropdown;
 struct PuzzleTypeDescriptionText;
 
 #[derive(Component)]
+#[require(MenuTarget::Seed)]
 struct SeedTextInput;
 
 #[derive(Component)]
@@ -65,6 +57,7 @@ struct SeedTextInput;
     Button,
     WidgetButton,
     ActivateOnPress,
+    MenuTarget::Start,
     ThemedBackgroundColor,
     ThemedBorderColor,
     ThemedBorderRadius,
@@ -220,88 +213,6 @@ fn description_system(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn navigate_new_puzzle(
-    mut keyboard: MessageReader<KeyboardInput>,
-    #[cfg(not(target_family = "wasm"))] keys: Res<ButtonInput<KeyCode>>,
-    seed: Option<Single<Entity, With<SeedTextInput>>>,
-    back: Option<Single<Entity, With<BackButton>>>,
-    start: Option<Single<Entity, With<StartButton>>>,
-    dropdown: Option<Single<Entity, With<DropdownButton>>>,
-    lists: Query<&Visibility, With<DropdownList>>,
-    mut focus: ResMut<InputFocus>,
-) {
-    let (Some(seed), Some(start)) = (seed, start) else {
-        keyboard.clear();
-        return;
-    };
-    if lists
-        .iter()
-        .any(|visibility| *visibility == Visibility::Visible)
-    {
-        keyboard.clear();
-        return;
-    }
-    let dropdown = dropdown.map(|button| *button);
-    for event in keyboard.read() {
-        if event.state != ButtonState::Pressed || event.repeat {
-            continue;
-        }
-        let current = focus.get();
-        let back = back.as_ref().map(|button| **button);
-        let next = match event.key_code {
-            KeyCode::ArrowUp if current == Some(*seed) => dropdown.or(back).unwrap_or(*seed),
-            KeyCode::ArrowUp if current.is_some() && current == dropdown => back.unwrap_or(*seed),
-            KeyCode::ArrowUp if current.is_some() && current == back => continue,
-            KeyCode::ArrowUp => *seed,
-            KeyCode::ArrowDown if current.is_some() && current == back => dropdown.unwrap_or(*seed),
-            KeyCode::ArrowDown if current.is_some() && current == dropdown => *seed,
-            KeyCode::ArrowDown => *start,
-            // On Wasm, Tab remains available for leaving the browser canvas.
-            #[cfg(not(target_family = "wasm"))]
-            KeyCode::Tab => {
-                let backward = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-                match current {
-                    Some(entity) if Some(entity) == back => {
-                        if backward {
-                            *start
-                        } else {
-                            dropdown.unwrap_or(*seed)
-                        }
-                    }
-                    Some(entity) if Some(entity) == dropdown => {
-                        if backward {
-                            back.unwrap_or(*start)
-                        } else {
-                            *seed
-                        }
-                    }
-                    Some(entity) if entity == *seed => {
-                        if backward {
-                            dropdown.or(back).unwrap_or(*start)
-                        } else {
-                            *start
-                        }
-                    }
-                    Some(entity) if entity == *start => {
-                        if backward {
-                            *seed
-                        } else {
-                            back.or(dropdown).unwrap_or(*seed)
-                        }
-                    }
-                    _ if backward => *start,
-                    _ => *seed,
-                }
-            }
-            _ => continue,
-        };
-        if focus.get() != Some(next) {
-            focus.set(next, FocusCause::Navigated);
-        }
-    }
-}
-
 fn start_puzzle(
     activation: On<Activate>,
     presses: Option<Res<Messages<Pointer<Press>>>>,
@@ -326,10 +237,14 @@ fn start_puzzle(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::keyboard_navigation::keyboard_navigation_plugin;
     use crate::puzzles::classic::puzzle::ClassicPuzzle;
     use bevy::{
-        input::{keyboard::Key, InputPlugin},
-        input_focus::{InputDispatchPlugin, InputFocusPlugin},
+        input::{
+            keyboard::{Key, KeyboardInput},
+            ButtonState, InputPlugin,
+        },
+        input_focus::{InputDispatchPlugin, InputFocus, InputFocusPlugin},
         ui_widgets::ButtonPlugin,
         window::PrimaryWindow,
     };
@@ -343,10 +258,11 @@ mod tests {
             InputFocusPlugin,
             InputDispatchPlugin,
             ButtonPlugin,
+            keyboard_navigation_plugin,
         ))
         .init_resource::<PuzzleSettings>()
         .init_resource::<NextState<ScreenState>>()
-        .add_systems(Update, navigate_new_puzzle);
+        .insert_resource(State::new(ScreenState::NewPuzzle));
         let world = app.world_mut();
         let window = world.spawn((Window::default(), PrimaryWindow)).id();
         let start = world.spawn(StartButton).observe(start_puzzle).id();

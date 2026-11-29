@@ -1,7 +1,5 @@
 use bevy::{
     ecs::message::Messages,
-    input::{keyboard::KeyboardInput, ButtonState, InputSystems},
-    input_focus::{FocusCause, InputFocus, InputFocusSystems},
     picking::{
         events::{Pointer, Press},
         Pickable,
@@ -18,19 +16,14 @@ use crate::{
         node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
         text::{ThemedFontWeight, ThemedTextColor},
     },
+    plugins::keyboard_navigation::MenuTarget,
     APP_TITLE,
 };
 
 use super::{ScreenState, PIXELS_PER_CH};
 
 pub fn home_menu_plugin(app: &mut App) {
-    app.add_systems(OnEnter(ScreenState::Home), home_menu_setup)
-        .add_systems(
-            PreUpdate,
-            focus_home_buttons
-                .after(InputSystems)
-                .before(InputFocusSystems::Dispatch),
-        );
+    app.add_systems(OnEnter(ScreenState::Home), home_menu_setup);
 }
 
 #[derive(Component, EnumIter, Display, PartialEq, Eq)]
@@ -62,26 +55,29 @@ fn home_menu_setup(mut commands: Commands) {
         ThemedTextColor,
     );
 
-    let button_bundles = HomeMenuButton::iter().map(|home_menu_button| {
-        let button_text_bundle = (
-            ThemedFontWeight::Regular,
-            ThemedTextColor,
-            Text::new(home_menu_button.to_string()),
-            TextFont::from_font_size(40.0),
-        );
+    let button_bundles = HomeMenuButton::iter()
+        .enumerate()
+        .map(|(order, home_menu_button)| {
+            let button_text_bundle = (
+                ThemedFontWeight::Regular,
+                ThemedTextColor,
+                Text::new(home_menu_button.to_string()),
+                TextFont::from_font_size(40.0),
+            );
 
-        (
-            home_menu_button,
-            Node {
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                padding: UiRect::vertical(Val::Px(5.0)),
-                width: Val::Px(32.0 * PIXELS_PER_CH),
-                ..default()
-            },
-            children![(button_text_bundle, Pickable::IGNORE)],
-        )
-    });
+            (
+                home_menu_button,
+                MenuTarget::Home(order),
+                Node {
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    padding: UiRect::vertical(Val::Px(5.0)),
+                    width: Val::Px(32.0 * PIXELS_PER_CH),
+                    ..default()
+                },
+                children![(button_text_bundle, Pickable::IGNORE)],
+            )
+        });
 
     commands
         .spawn((
@@ -102,51 +98,6 @@ fn home_menu_setup(mut commands: Commands) {
                 parent.spawn(button).observe(activate_home_button);
             }
         });
-}
-
-fn focus_home_buttons(
-    mut keyboard: MessageReader<KeyboardInput>,
-    #[cfg(not(target_family = "wasm"))] keys: Res<ButtonInput<KeyCode>>,
-    buttons: Query<(Entity, &HomeMenuButton)>,
-    mut focus: ResMut<InputFocus>,
-    screen: Res<State<ScreenState>>,
-) {
-    if *screen.get() != ScreenState::Home {
-        keyboard.clear();
-        return;
-    }
-    for event in keyboard.read() {
-        if event.state != ButtonState::Pressed || event.repeat {
-            continue;
-        }
-
-        let current = focus.get().and_then(|entity| buttons.get(entity).ok());
-        let (backward, initial) = match event.key_code {
-            KeyCode::ArrowUp => (true, HomeMenuButton::Continue),
-            KeyCode::ArrowDown => (false, HomeMenuButton::NewPuzzle),
-            #[cfg(not(target_family = "wasm"))]
-            KeyCode::Tab if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) => {
-                (true, HomeMenuButton::History)
-            }
-            #[cfg(not(target_family = "wasm"))]
-            KeyCode::Tab => (false, HomeMenuButton::Continue),
-            _ => continue,
-        };
-        let target =
-            match (current.map(|(_, button)| button), backward) {
-                (Some(HomeMenuButton::Continue), false) | (Some(HomeMenuButton::History), true) => {
-                    HomeMenuButton::NewPuzzle
-                }
-                (Some(HomeMenuButton::NewPuzzle), false)
-                | (Some(HomeMenuButton::Continue), true) => HomeMenuButton::History,
-                (Some(HomeMenuButton::History), false)
-                | (Some(HomeMenuButton::NewPuzzle), true) => HomeMenuButton::Continue,
-                (None, _) => initial,
-            };
-        if let Some((entity, _)) = buttons.iter().find(|(_, button)| **button == target) {
-            focus.set(entity, FocusCause::Navigated);
-        }
-    }
 }
 
 fn activate_home_button(
@@ -170,8 +121,12 @@ fn activate_home_button(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::keyboard_navigation::keyboard_navigation_plugin;
     use bevy::{
-        input::{keyboard::Key, InputPlugin},
+        input::{
+            keyboard::{Key, KeyboardInput},
+            ButtonState, InputPlugin,
+        },
         input_focus::{InputDispatchPlugin, InputFocusPlugin},
         state::app::StatesPlugin,
         ui_widgets::ButtonPlugin,
@@ -215,7 +170,7 @@ mod tests {
             ButtonPlugin,
         ))
         .init_state::<ScreenState>()
-        .add_plugins(home_menu_plugin);
+        .add_plugins((keyboard_navigation_plugin, home_menu_plugin));
 
         let window = app
             .world_mut()

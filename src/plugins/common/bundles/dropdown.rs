@@ -1,7 +1,7 @@
 use bevy::{
-    ecs::{message::Messages, spawn::SpawnIter},
-    input::{keyboard::KeyboardInput, ButtonState, InputSystems},
-    input_focus::{FocusCause, InputFocus, InputFocusSystems},
+    ecs::{message::Messages, spawn::SpawnIter, system::SystemParam},
+    input::keyboard::KeyboardInput,
+    input_focus::{FocusCause, InputFocus},
     picking::{
         events::{Pointer, Press},
         Pickable,
@@ -9,6 +9,8 @@ use bevy::{
     prelude::*,
     ui_widgets::{Activate, ActivateOnPress, Button as WidgetButton},
 };
+
+use crate::plugins::keyboard_navigation::MenuTarget;
 
 use crate::plugins::common::{
     svg::SvgIcon,
@@ -22,15 +24,8 @@ use crate::plugins::common::{
 
 pub fn dropdown_plugin(app: &mut App) {
     app.init_resource::<InputFocus>()
-        .add_message::<EscapeHandled>()
         .add_observer(toggle_dropdown)
         .add_observer(select_dropdown_item)
-        .add_systems(
-            PreUpdate,
-            navigate_open_dropdown
-                .after(InputSystems)
-                .before(InputFocusSystems::Dispatch),
-        )
         .add_systems(
             Update,
             (
@@ -53,12 +48,13 @@ pub struct DropdownContainer {
     Button,
     WidgetButton,
     ActivateOnPress,
+    MenuTarget::PuzzleType,
     ThemedBackgroundColor,
     ThemedBorderColor,
     ThemedBorderRadius,
     ThemedBorderRect
 )]
-pub(crate) struct DropdownButton;
+struct DropdownButton;
 
 #[derive(Component)]
 #[require(Text, ThemedFontWeight::Regular, ThemedTextColor)]
@@ -75,7 +71,7 @@ struct DropdownButtonIcon;
     ThemedBorderRadius,
     ThemedBorderRect
 )]
-pub(crate) struct DropdownList;
+struct DropdownList;
 
 #[derive(Component)]
 #[require(
@@ -391,49 +387,59 @@ fn select_dropdown_item(
     focus.set(children[0], FocusCause::Navigated);
 }
 
-fn navigate_open_dropdown(
-    mut keyboard: MessageReader<KeyboardInput>,
-    mut lists: Query<(&ChildOf, &Children, &mut Visibility), With<DropdownList>>,
-    containers: Query<&Children, With<DropdownContainer>>,
-    mut focus: ResMut<InputFocus>,
-    mut escape_handled: MessageWriter<EscapeHandled>,
-) {
-    for event in keyboard
-        .read()
-        .filter(|event| event.state == ButtonState::Pressed)
-    {
-        for (parent, items, mut visibility) in &mut lists {
-            if *visibility != Visibility::Visible {
-                continue;
+#[derive(SystemParam)]
+pub(in crate::plugins) struct DropdownNavigation<'w, 's> {
+    lists: Query<
+        'w,
+        's,
+        (&'static ChildOf, &'static Children, &'static mut Visibility),
+        With<DropdownList>,
+    >,
+    containers: Query<'w, 's, &'static Children, With<DropdownContainer>>,
+    escape_handled: MessageWriter<'w, EscapeHandled>,
+}
+
+impl DropdownNavigation<'_, '_> {
+    pub(in crate::plugins) fn handle(
+        &mut self,
+        event: &KeyboardInput,
+        focus: &mut InputFocus,
+    ) -> bool {
+        let Some((parent, items, mut visibility)) = self
+            .lists
+            .iter_mut()
+            .find(|(_, _, visibility)| **visibility == Visibility::Visible)
+        else {
+            return false;
+        };
+        let button = self.containers.get(parent.parent()).unwrap()[0];
+        match event.key_code {
+            KeyCode::Tab if cfg!(not(target_family = "wasm")) && !event.repeat => {
+                *visibility = Visibility::Hidden;
+                focus.set(button, FocusCause::Navigated);
+                return false;
             }
-            let button = containers.get(parent.parent()).unwrap()[0];
-            match event.key_code {
-                #[cfg(not(target_family = "wasm"))]
-                KeyCode::Tab => {
-                    *visibility = Visibility::Hidden;
-                    focus.set(button, FocusCause::Navigated);
-                }
-                KeyCode::Escape if !event.repeat => {
-                    escape_handled.write_default();
-                    *visibility = Visibility::Hidden;
-                    focus.set(button, FocusCause::Navigated);
-                }
-                KeyCode::ArrowUp | KeyCode::ArrowDown => {
-                    let current = focus
-                        .get()
-                        .and_then(|entity| items.iter().position(|item| item == entity));
-                    let index = match (current, event.key_code) {
-                        (Some(index), KeyCode::ArrowUp) => index.saturating_sub(1),
-                        (Some(index), _) => (index + 1).min(items.len() - 1),
-                        (None, _) => 0,
-                    };
-                    if let Some(item) = items.get(index) {
-                        focus.set(*item, FocusCause::Navigated);
-                    }
-                }
-                _ => {}
+            KeyCode::Escape if !event.repeat => {
+                self.escape_handled.write_default();
+                *visibility = Visibility::Hidden;
+                focus.set(button, FocusCause::Navigated);
             }
+            KeyCode::ArrowUp | KeyCode::ArrowDown => {
+                let current = focus
+                    .get()
+                    .and_then(|entity| items.iter().position(|item| item == entity));
+                let index = match (current, event.key_code) {
+                    (Some(index), KeyCode::ArrowUp) => index.saturating_sub(1),
+                    (Some(index), _) => (index + 1).min(items.len() - 1),
+                    (None, _) => 0,
+                };
+                if let Some(item) = items.get(index) {
+                    focus.set(*item, FocusCause::Navigated);
+                }
+            }
+            _ => {}
         }
+        true
     }
 }
 
@@ -465,7 +471,7 @@ mod tests {
     use super::*;
     use crate::plugins::{nav::nav_plugin, screens::ScreenState};
     use bevy::{
-        input::{keyboard::Key, InputPlugin},
+        input::{keyboard::Key, ButtonState, InputPlugin},
         input_focus::{InputDispatchPlugin, InputFocusPlugin},
         state::app::StatesPlugin,
         ui_widgets::ButtonPlugin,
