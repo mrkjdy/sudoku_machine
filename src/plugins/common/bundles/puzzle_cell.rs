@@ -5,7 +5,7 @@ use bevy::{
 };
 
 use crate::plugins::common::theme::{
-    focus::FocusOutline,
+    focus::{EscapeHandled, FocusOutline},
     node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
     text::{ThemedFontWeight, ThemedTextColor},
 };
@@ -80,9 +80,6 @@ pub struct PuzzleCellEdited {
     pub position: PuzzleCellPosition,
     pub value: Option<u8>,
 }
-
-#[derive(Message, Default)]
-pub struct PuzzleCellFocusCleared;
 
 pub fn puzzle_cell_bundle(options: PuzzleCellBundleOptions) -> impl Bundle {
     let PuzzleCellBundleOptions {
@@ -175,7 +172,7 @@ pub fn puzzle_cell_input_system(
     mut value_query: Query<&mut Text, With<PuzzleCellValue>>,
     mut board: ResMut<PuzzleCellBoard>,
     mut edit_events: MessageWriter<PuzzleCellEdited>,
-    mut focus_clear_events: MessageWriter<PuzzleCellFocusCleared>,
+    mut escape_handled: MessageWriter<EscapeHandled>,
 ) {
     let current_focus = input_focus.get();
     let Some(target_entity) = current_focus.or(board.last_focused_cell) else {
@@ -223,7 +220,7 @@ pub fn puzzle_cell_input_system(
     }
 
     if clear_focus {
-        focus_clear_events.write_default();
+        escape_handled.write_default();
         input_focus.clear();
         return;
     }

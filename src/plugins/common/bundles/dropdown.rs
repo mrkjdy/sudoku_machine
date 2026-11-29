@@ -14,7 +14,7 @@ use crate::plugins::common::{
     svg::SvgIcon,
     theme::{
         button::is_non_primary_activation,
-        focus::FocusOutline,
+        focus::{EscapeHandled, FocusOutline},
         node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
         text::{ThemedFontWeight, ThemedTextColor},
     },
@@ -22,6 +22,7 @@ use crate::plugins::common::{
 
 pub fn dropdown_plugin(app: &mut App) {
     app.init_resource::<InputFocus>()
+        .add_message::<EscapeHandled>()
         .add_observer(toggle_dropdown)
         .add_observer(select_dropdown_item)
         .add_systems(
@@ -395,6 +396,7 @@ fn navigate_open_dropdown(
     mut lists: Query<(&ChildOf, &Children, &mut Visibility), With<DropdownList>>,
     containers: Query<&Children, With<DropdownContainer>>,
     mut focus: ResMut<InputFocus>,
+    mut escape_handled: MessageWriter<EscapeHandled>,
 ) {
     for event in keyboard
         .read()
@@ -411,7 +413,8 @@ fn navigate_open_dropdown(
                     *visibility = Visibility::Hidden;
                     focus.set(button, FocusCause::Navigated);
                 }
-                KeyCode::Escape => {
+                KeyCode::Escape if !event.repeat => {
+                    escape_handled.write_default();
                     *visibility = Visibility::Hidden;
                     focus.set(button, FocusCause::Navigated);
                 }
@@ -460,9 +463,11 @@ fn reconcile_dropdown_focus(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::{nav::nav_plugin, screens::ScreenState};
     use bevy::{
         input::{keyboard::Key, InputPlugin},
         input_focus::{InputDispatchPlugin, InputFocusPlugin},
+        state::app::StatesPlugin,
         ui_widgets::ButtonPlugin,
         window::PrimaryWindow,
     };
@@ -476,8 +481,11 @@ mod tests {
             InputFocusPlugin,
             InputDispatchPlugin,
             ButtonPlugin,
+            StatesPlugin,
             dropdown_plugin,
-        ));
+            nav_plugin,
+        ))
+        .insert_state(ScreenState::NewPuzzle);
         let world = app.world_mut();
         let window = world.spawn((Window::default(), PrimaryWindow)).id();
         let dropdown = world

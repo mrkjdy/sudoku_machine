@@ -12,17 +12,18 @@ use bevy::{
 };
 
 use super::common::{
-    bundles::puzzle_cell::{puzzle_cell_input_system, PuzzleCellFocusCleared},
+    bundles::puzzle_cell::puzzle_cell_input_system,
     svg::{icon_label, SvgIcon},
     theme::{
         button::is_non_primary_activation,
+        focus::EscapeHandled,
         node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
     },
 };
 
 pub fn nav_plugin(app: &mut App) {
     app.init_resource::<InputFocus>()
-        .add_message::<PuzzleCellFocusCleared>()
+        .add_message::<EscapeHandled>()
         .add_systems(Startup, nav_setup)
         .add_systems(Update, nav_visibility_system)
         .add_systems(
@@ -210,15 +211,15 @@ fn focus_game_buttons(
 
 fn nav_escape_system(
     mut keyboard_input_events: MessageReader<KeyboardInput>,
-    input_focus: Option<Res<InputFocus>>,
-    nav_widget: Query<(), With<NavButton>>,
-    mut focus_cleared_events: MessageReader<PuzzleCellFocusCleared>,
+    mut input_focus: ResMut<InputFocus>,
+    windows: Query<(), With<Window>>,
+    mut handled_events: MessageReader<EscapeHandled>,
     current_screen: Option<Res<State<ScreenState>>>,
     mut next_screen: Option<ResMut<NextState<ScreenState>>>,
     #[cfg(not(target_family = "wasm"))] mut commands: Commands,
 ) {
-    let focus_cleared = !focus_cleared_events.is_empty();
-    focus_cleared_events.clear();
+    let handled = !handled_events.is_empty();
+    handled_events.clear();
 
     let mut escape_pressed = false;
     for event in keyboard_input_events.read() {
@@ -227,15 +228,16 @@ fn nav_escape_system(
             && matches!(event.logical_key, Key::Escape);
     }
 
-    if !escape_pressed || focus_cleared {
+    if !escape_pressed || handled {
         return;
     }
 
+    // Bevy may point focus at the window itself when no control is selected.
     if input_focus
-        .as_deref()
-        .and_then(InputFocus::get)
-        .is_some_and(|entity| !nav_widget.contains(entity))
+        .get()
+        .is_some_and(|entity| !windows.contains(entity))
     {
+        input_focus.clear();
         return;
     }
 
@@ -312,6 +314,45 @@ mod tests {
         }
         app.update();
 
+        assert_eq!(
+            app.world().resource::<State<ScreenState>>().get(),
+            &ScreenState::Home
+        );
+    }
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn escape_clears_copy_seed_focus_before_returning_home() {
+        let mut app = App::new();
+        app.add_plugins(StatesPlugin)
+            .insert_state(ScreenState::Game)
+            .add_message::<KeyboardInput>()
+            .add_plugins(nav_plugin);
+
+        let seed = app.world_mut().spawn(SeedButton).id();
+        app.world_mut()
+            .resource_mut::<InputFocus>()
+            .set(seed, FocusCause::Navigated);
+        app.update();
+
+        for repeat in [false, true, false] {
+            app.world_mut().write_message(KeyboardInput {
+                key_code: KeyCode::Escape,
+                logical_key: Key::Escape,
+                state: ButtonState::Pressed,
+                text: None,
+                repeat,
+                window: Entity::PLACEHOLDER,
+            });
+            app.update();
+            assert_eq!(app.world().resource::<InputFocus>().get(), None);
+            assert_eq!(
+                app.world().resource::<State<ScreenState>>().get(),
+                &ScreenState::Game
+            );
+        }
+
+        app.update();
         assert_eq!(
             app.world().resource::<State<ScreenState>>().get(),
             &ScreenState::Home

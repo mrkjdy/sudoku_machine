@@ -4,6 +4,10 @@ use bevy::{
     ui::UiSystems,
 };
 
+/// A focused control handled Escape before screen navigation ran.
+#[derive(Message, Default)]
+pub struct EscapeHandled;
+
 #[derive(Component, Clone, Copy)]
 pub struct FocusOutline {
     pub normal: Color,
