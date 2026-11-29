@@ -58,7 +58,7 @@ rustup target add wasm32-unknown-unknown
 cargo install --locked --bin wasm-bindgen-test-runner --version 0.2.108 wasm-bindgen-cli
 CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
   WASM_BINDGEN_USE_BROWSER=1 \
-  cargo test --locked --lib --profile ci --target wasm32-unknown-unknown --features bevy/webgpu
+  cargo testww --locked --lib --profile ci
 ```
 
 The clipboard test runs in headless Chrome with a simulated clipboard. It checks
