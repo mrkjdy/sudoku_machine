@@ -38,6 +38,9 @@ jobs:
       - name: Run cargo clippy
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: cargo clippy -- -D warnings
+      - name: Run cargo clippy for Wasm
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo clippyww --locked --profile ci -- -D warnings
       - name: Run cargo test
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: cargo test
@@ -62,7 +65,7 @@ jobs:
           WASM_BINDGEN_USE_BROWSER: "1"
         run: |
           export CHROMEDRIVER="${CHROMEWEBDRIVER}/chromedriver"
-          cargo test --locked --lib --profile ci --target wasm32-unknown-unknown --features bevy/webgpu
+          cargo testww --locked --lib --profile ci
 
   github:
     name: GitHub

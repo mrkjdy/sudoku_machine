@@ -21,11 +21,14 @@ pub struct ClipboardResource {
 pub struct ClipboardResource;
 
 #[cfg(target_family = "wasm")]
+type ClipboardEventHandler = Closure<dyn FnMut(Event)>;
+
+#[cfg(target_family = "wasm")]
 thread_local! {
     static PENDING_COPY_TEXT: RefCell<Option<String>> = const { RefCell::new(None) };
     static POINTER_LISTENER_REGISTERED: Cell<bool> = const { Cell::new(false) };
-    static POINTER_UP_HANDLER: RefCell<Option<Closure<dyn FnMut(Event)>>> = RefCell::new(None);
-    static TOUCH_END_HANDLER: RefCell<Option<Closure<dyn FnMut(Event)>>> = RefCell::new(None);
+    static POINTER_UP_HANDLER: RefCell<Option<ClipboardEventHandler>> = const { RefCell::new(None) };
+    static TOUCH_END_HANDLER: RefCell<Option<ClipboardEventHandler>> = const { RefCell::new(None) };
 }
 
 impl ClipboardResource {
