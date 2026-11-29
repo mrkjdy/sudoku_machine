@@ -45,7 +45,10 @@ mod tests {
         nav::{nav_plugin, NavButton},
         puzzles::classic::ClassicGridState,
     };
-    use bevy::{input_focus::InputFocus, state::app::StatesPlugin};
+    use bevy::{
+        input_focus::{FocusCause, InputFocus},
+        state::app::StatesPlugin,
+    };
     use wasm_bindgen_test::wasm_bindgen_test;
 
     #[wasm_bindgen_test]
@@ -93,7 +96,9 @@ mod tests {
                     .iter(world)
                     .next()
                     .unwrap();
-                world.resource_mut::<InputFocus>().set(cell);
+                world
+                    .resource_mut::<InputFocus>()
+                    .set(cell, FocusCause::Navigated);
             } else {
                 assert!(game_nav.iter(world).next().is_none());
                 assert!(!world.contains_resource::<ClassicGridState>());
@@ -103,7 +108,9 @@ mod tests {
                     .query_filtered::<Entity, With<TextInputContainer>>()
                     .single(world)
                     .unwrap();
-                world.resource_mut::<InputFocus>().set(seed);
+                world
+                    .resource_mut::<InputFocus>()
+                    .set(seed, FocusCause::Navigated);
             }
         }
         assert!(screen_roots.single(world).is_ok());

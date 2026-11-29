@@ -116,7 +116,7 @@ fn new_puzzle_menu_setup(mut commands: Commands) {
         Node {
             width,
             max_width,
-            height: Val::Vh(20.0),
+            flex_basis: Val::Vh(20.0),
             ..default()
         },
     );
@@ -127,7 +127,7 @@ fn new_puzzle_menu_setup(mut commands: Commands) {
         SeedTextInput,
         text_input_bundle(TextInputBundleOptions {
             placeholder_text: "Random...".into(),
-            text_font: TextFont::from_font_size(body_font_size),
+            font_size: body_font_size,
             container_node: Node {
                 margin: UiRect::bottom(Val::Px(40.0)),
                 padding: UiRect::horizontal(Val::Px(5.0)),

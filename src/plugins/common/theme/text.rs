@@ -18,7 +18,7 @@ impl ThemedFontWeight {
             Self::Regular => (&theme.text_font_regular, FontWeight::NORMAL),
             Self::Bold => (&theme.text_font_bold, FontWeight::BOLD),
         };
-        text_font.font = font.clone();
+        text_font.font = font.clone().into();
         text_font.weight = weight;
     }
 }

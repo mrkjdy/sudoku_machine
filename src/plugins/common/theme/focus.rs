@@ -1,4 +1,8 @@
-use bevy::{input_focus::InputFocus, prelude::*, ui::UiSystems};
+use bevy::{
+    input_focus::{FocusCause, InputFocus},
+    prelude::*,
+    ui::UiSystems,
+};
 
 #[derive(Component, Clone, Copy)]
 pub struct FocusOutline {
@@ -44,7 +48,7 @@ fn pointer_focus_system(
         .last();
     if let Some((_, entity)) = pressed {
         if input_focus.get() != Some(entity) {
-            input_focus.set(entity);
+            input_focus.set(entity, FocusCause::Pressed);
         }
     } else if buttons.get_just_pressed().len() > 0 && input_focus.get().is_some() {
         input_focus.clear();

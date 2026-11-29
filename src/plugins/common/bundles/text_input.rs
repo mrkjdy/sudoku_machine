@@ -48,35 +48,43 @@ struct TextInputText;
 #[require(Node)]
 pub struct TextInputCursor;
 
-#[derive(Default)]
 pub struct TextInputBundleOptions {
     pub placeholder_text: String,
-    pub text_font: TextFont,
+    pub font_size: f32,
     pub container_node: Node,
     pub text_node: Node,
+}
+
+impl Default for TextInputBundleOptions {
+    fn default() -> Self {
+        Self {
+            placeholder_text: String::new(),
+            font_size: 20.0,
+            container_node: Node::default(),
+            text_node: Node::default(),
+        }
+    }
 }
 
 #[must_use]
 pub fn text_input_bundle(options: TextInputBundleOptions) -> impl Bundle {
     let TextInputBundleOptions {
         placeholder_text,
-        text_font,
+        font_size,
         container_node,
         text_node,
     } = options;
-
-    let font_size = text_font.font_size;
 
     let text_input_text_bundle = (
         TextInputText,
         Text::new(placeholder_text.clone()),
         Node {
-            height: Val::Px(text_font.font_size),
+            height: Val::Px(font_size),
             margin: UiRect::vertical(Val::Px(8.0)),
             justify_content: JustifyContent::Center,
             ..text_node
         },
-        text_font,
+        TextFont::from_font_size(font_size),
     );
 
     let text_input_cursor_bundle = (
