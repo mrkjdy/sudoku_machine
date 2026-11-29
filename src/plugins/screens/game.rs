@@ -22,7 +22,7 @@ use crate::{
                 Theme,
             },
         },
-        nav::nav_button_bundle,
+        nav::{go_back, nav_button_bundle, PauseButton},
         puzzles::classic::{classic_puzzle_bundle, ClassicGridState},
     },
     puzzles::{
@@ -50,9 +50,6 @@ struct SeedCopyIcon;
 
 #[derive(Component)]
 struct SeedCopyFeedbackTimer(Timer);
-
-#[derive(Component)]
-struct NavButtonGameLayout;
 
 #[derive(Component)]
 struct GameHeader;
@@ -176,19 +173,21 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
         .id();
 
     commands.entity(header_entity).with_children(|header| {
-        header.spawn((
-            NavButtonGameLayout,
-            nav_button_bundle(
-                Node {
-                    width: Val::Px(80.0),
-                    height: Val::Px(60.0),
-                    flex_shrink: 0.0,
-                    ..default()
-                },
-                "icons/pause.svg",
-                "Pause",
-            ),
-        ));
+        header
+            .spawn((
+                PauseButton,
+                nav_button_bundle(
+                    Node {
+                        width: Val::Px(80.0),
+                        height: Val::Px(60.0),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    "icons/pause.svg",
+                    "Pause",
+                ),
+            ))
+            .observe(go_back);
         if classic_grid.is_some() {
             header
                 .spawn((
@@ -315,7 +314,7 @@ fn clear_game_timer(mut commands: Commands) {
 fn game_header_layout_system(
     mut commands: Commands,
     header_query: Query<(Entity, &ComputedNode, &Children), With<GameHeader>>,
-    nav_query: Query<(Entity, &ComputedNode), With<NavButtonGameLayout>>,
+    nav_query: Query<(Entity, &ComputedNode), With<PauseButton>>,
     title_query: Query<(Entity, &ComputedNode), With<GameTitleSeedGroup>>,
     mut timer_query: Query<(Entity, &ComputedNode, &mut Node), With<GameTimerContainer>>,
 ) {
