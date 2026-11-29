@@ -4,7 +4,6 @@ use bevy::{
     input_focus::{FocusCause, InputFocus},
     picking::{
         events::{Pointer, Press},
-        pointer::PointerButton,
         Pickable,
     },
     prelude::*,
@@ -22,6 +21,7 @@ use crate::{
             },
         },
         theme::{
+            button::is_non_primary_activation,
             node::{
                 ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect,
             },
@@ -255,12 +255,7 @@ fn start_puzzle(
     mut puzzle_settings: ResMut<PuzzleSettings>,
     mut next_screen_state: ResMut<NextState<ScreenState>>,
 ) {
-    // The widget also activates for secondary presses. Preserve the menu's primary-only behavior.
-    if presses.is_some_and(|presses| {
-        presses.iter_current_update_messages().any(|press| {
-            press.entity == activation.entity && press.button != PointerButton::Primary
-        })
-    }) {
+    if is_non_primary_activation(activation.entity, presses.as_deref()) {
         return;
     }
 
