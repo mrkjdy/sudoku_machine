@@ -37,35 +37,39 @@ jobs:
         run: cargo fmt --all --check
       - name: Run cargo clippy
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
-        run: cargo clippy -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Run cargo clippy for Wasm
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo clippyww --locked --profile ci -- -D warnings
       - name: Run cargo test
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
-        run: cargo test
-      - name: Read Cargo metadata
-        id: cargo
+        run: cargo test --workspace --locked
+      - name: Smoke-test benchmarks
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: cargo test --locked --bench '*' -- --test
+      - name: Cache wasm-bindgen tools
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        uses: ./.github/actions/read-cargo-metadata
+        uses: actions/cache@v6
         with:
-          read-wasm-bindgen-version: 'true'
-      - name: Install matching wasm-bindgen test runner
-        id: wasm-runner
-        if: ${{ !cancelled() && steps.cargo.outcome == 'success' }}
-        shell: bash
-        env:
-          WASM_BINDGEN_VERSION: ${{ steps.cargo.outputs.wasm_bindgen_version }}
-        run: cargo install --locked --version "=$WASM_BINDGEN_VERSION" --bin wasm-bindgen-test-runner wasm-bindgen-cli
-      - name: Run browser tests in headless Chrome
-        if: ${{ !cancelled() && steps.wasm-runner.outcome == 'success' }}
-        shell: bash
-        env:
-          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
-          WASM_BINDGEN_USE_BROWSER: "1"
+          path: target/wasm-bindgen-cli
+          key: wasm-bindgen-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Resolve Chrome for Testing version
+        id: chrome
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: |
-          export CHROMEDRIVER="${CHROMEWEBDRIVER}/chromedriver"
-          cargo testww --locked --lib --profile ci
+          chrome_version="$(cargo xtask wasm info --json | jq -er '.chrome')"
+          printf 'version=%s\n' "$chrome_version" >> "$GITHUB_OUTPUT"
+      - name: Cache Chrome for Testing
+        if: ${{ !cancelled() && steps.chrome.outcome == 'success' }}
+        uses: actions/cache@v6
+        with:
+          path: target/chrome-for-testing
+          key: chrome-for-testing-rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.chrome.outputs.version }}
+      - name: Run browser tests in headless Chrome
+        if: ${{ !cancelled() && steps.chrome.outcome == 'success' }}
+        env:
+          CHROME_FOR_TESTING_VERSION: ${{ steps.chrome.outputs.version }}
+        run: cargo testww
 
   github:
     name: GitHub

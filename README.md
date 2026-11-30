@@ -15,6 +15,17 @@ See [Issues](https://github.com/mrkjdy/sudoku_machine/issues)
 
 ## Development
 
+### Rust toolchain
+
+Install [rustup](https://rustup.rs/) if needed. From the repository root, run
+
+```sh
+rustup install
+```
+
+Rustup reads [rust-toolchain.toml](rust-toolchain.toml) to install the pinned
+Rust version and configured targets, including `wasm32-unknown-unknown`.
+
 See [.cargo/config.toml](.cargo/config.toml) for a list of useful aliases!
 
 ### Running Sudoku Machine
@@ -48,18 +59,30 @@ Check the version of `wasm-bindgen` installed in [Cargo.lock](Cargo.lock) to det
 
 ### Browser tests for Wasm
 
-Install Chrome and a matching [ChromeDriver](https://developer.chrome.com/docs/chromedriver/downloads).
-Put ChromeDriver on your PATH or set `CHROMEDRIVER` to its executable.
-Install the `wasm-bindgen-test-runner` from the same version of
-`wasm-bindgen-cli` as the `wasm-bindgen` crate in `Cargo.lock`.
+Follow the [Rust toolchain setup](#rust-toolchain) to install the Wasm target,
+then run
 
 ```sh
-rustup target add wasm32-unknown-unknown
-cargo install --locked --bin wasm-bindgen-test-runner --version 0.2.108 wasm-bindgen-cli
-CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
-  WASM_BINDGEN_USE_BROWSER=1 \
-  cargo testww --locked --lib --profile ci
+cargo testww
 ```
+
+This is shorthand for `cargo xtask wasm test`, which runs the suite with
+WebGPU. Use `cargo xtask wasm test --webgl` to test with WebGL2.
+
+The test command installs the `wasm-bindgen-test-runner` that matches
+`wasm-bindgen` in `Cargo.lock` and caches it under `target/wasm-bindgen-cli/`.
+It uses the current
+[Chrome for Testing Stable](https://googlechromelabs.github.io/chrome-for-testing/)
+release and its matching ChromeDriver. It logs the exact version and caches
+the pair under `target/chrome-for-testing/`. Set `CHROME_FOR_TESTING_VERSION`
+to the version from the log to reproduce a run with that pair.
+
+Run `cargo xtask wasm info` to see the selected versions without installing
+tools. Add `--json` for machine-readable output.
+
+Run `cargo xtask wasm install` to preload `wasm-bindgen`, the test runner, and
+the Chrome pair. It prints their absolute paths as JSON. Use `--no-browser`
+to install just the two Wasm binaries.
 
 The clipboard test runs in headless Chrome with a simulated clipboard. It checks
 that a rejected write stays queued and is retried on the next pointer release.

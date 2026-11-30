@@ -5,7 +5,9 @@ package_name="$1"
 binary_name="$2"
 build_target="$3"
 
-cargo install --locked --version "=${WASM_BINDGEN_VERSION:?Expected the locked wasm-bindgen version}" wasm-bindgen-cli
+bindgen_package=$(cargo pkgid --locked wasm-bindgen)
+bindgen_version="${bindgen_package##*[@#]}"
+cargo install --locked --version "=$bindgen_version" --bin wasm-bindgen wasm-bindgen-cli
 # Keep the module name imported by wasm/index.html.
 wasm-bindgen \
   --out-name sudoku_machine \

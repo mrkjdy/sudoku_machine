@@ -169,12 +169,13 @@ mod tests {
                 let image = rasterize(&tree, size);
                 assert_eq!(image.size(), size);
                 let data = image.data.unwrap();
-                assert_eq!(&data[..4], &[0, 0, 0, 0]);
-                assert!(data
-                    .chunks_exact(4)
+                let (pixels, _) = data.as_chunks::<4>();
+                assert_eq!(pixels[0], [0, 0, 0, 0]);
+                assert!(pixels
+                    .iter()
                     .any(|pixel| pixel[..3] == [255; 3] && pixel[3] >= 192));
-                assert!(data
-                    .chunks_exact(4)
+                assert!(pixels
+                    .iter()
                     .any(|pixel| (1..255).contains(&pixel[3]) && pixel[..3] == [255; 3]));
             }
         }
