@@ -17,14 +17,18 @@ clippyd = "clippy --features bevy/dynamic_linking"
 checkw = "check --target wasm32-unknown-unknown"
 buildw = "build --target wasm32-unknown-unknown"
 runw = "run --target wasm32-unknown-unknown"
+testw = "xtask wasm test --webgl"
 clippyw = "clippy --target wasm32-unknown-unknown"
 
 # Aliases for wasm - WebGPU
 checkww = "check --target wasm32-unknown-unknown --features bevy/webgpu"
 buildww = "build --target wasm32-unknown-unknown --features bevy/webgpu"
 runww = "run --target wasm32-unknown-unknown --features bevy/webgpu"
-testww = "test --target wasm32-unknown-unknown --features bevy/webgpu"
+testww = "xtask wasm test"
 clippyww = "clippy --target wasm32-unknown-unknown --features bevy/webgpu"
+
+# Project development tasks
+xtask = "run --quiet --locked -p xtask --"
 
 [target.'cfg(target_family = "wasm")']
 runner = "wasm-server-runner"

@@ -7,6 +7,9 @@ license = "MIT"
 authors = ["Mark Judy"]
 repository = "https://github.com/mrkjdy/sudoku_machine"
 
+[workspace]
+members = ["xtask"]
+
 [dependencies]
 arrayvec = "0.7.6"
 bevy = { version = "0.19", default-features = false, features = ["ui"] }

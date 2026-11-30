@@ -1,0 +1,14 @@
+[package]
+name = "xtask"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+chrome-for-testing-manager = { version = "0.15", default-features = false, features = ["rustls-no-provider"] }
+rootcause = "0.13"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+semver = "1"
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt"] }
