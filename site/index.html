@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <style>
+            body {
+                margin: 0;
+                height: 100vh;
+                height: 100dvh;
+                overflow: hidden;
+                background: #fff;
+                color: #0d1117;
+            }
+
+            @media (prefers-color-scheme: dark) {
+                body {
+                    background: #0d1117;
+                    color: #fff;
+                }
+            }
+
+            #loading {
+                position: fixed;
+                inset: 0;
+                display: grid;
+                place-content: center;
+                justify-items: center;
+                gap: 0.75rem;
+                padding: 1rem;
+                background: inherit;
+                font: 1rem/1.5 system-ui, sans-serif;
+                text-align: center;
+            }
+
+            #loading::before {
+                content: "";
+                width: 1.5rem;
+                height: 1.5rem;
+                border: 0.2rem solid currentColor;
+                border-top-color: transparent;
+                border-radius: 50%;
+            }
+
+            #loading[data-error]::before {
+                display: none;
+            }
+
+            @media (prefers-reduced-motion: no-preference) {
+                #loading::before {
+                    animation: loading-spin 0.8s linear infinite;
+                }
+            }
+
+            @keyframes loading-spin {
+                to {
+                    transform: rotate(1turn);
+                }
+            }
+
+            canvas {
+                display: block;
+            }
+
+            canvas:focus {
+                outline: none;
+            }
+        </style>
+    </head>
+    <body>
+        <div id="loading" role="status">Loading Sudoku Machine…</div>
+        <script type="module">
+            const loading = document.getElementById("loading");
+
+            try {
+                const [, { default: init }] = await Promise.all([
+                    import("./restart-audio-context.js"),
+                    import("./sudoku_machine.js"),
+                ]);
+                await init();
+            } catch (error) {
+                const eventLoopStarted = error instanceof Error
+                    && error.message.startsWith(
+                        "Using exceptions for control flow, don't mind me. This isn't actually an error!",
+                    );
+                if (!eventLoopStarted) {
+                    loading.setAttribute("data-error", "");
+                    loading.textContent = "Could not load Sudoku Machine. Reload the page to try again.";
+                    throw error;
+                }
+            }
+
+            loading.remove();
+        </script>
+    </body>
+</html>

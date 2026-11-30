@@ -106,6 +106,7 @@ jobs:
           platform-build: 'true'
 
       - name: Build
+        if: inputs.mode != 'package' || env.artifact_name != 'wasm'
         shell: bash
         run: |
           args=(--locked --profile "$build_profile" --target "$build_target")

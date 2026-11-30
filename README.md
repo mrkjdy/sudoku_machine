@@ -40,8 +40,8 @@ There are several ways to run the game locally:
 | `cargo run`                                            | Run the game in debug mode.                                                                                                                                 |
 | `cargo run --release`                                  | Run the game in release mode.                                                                                                                               |
 | `cargo rund`                                           | Run the game with Bevy's dynamic linking enabled. See the [docs](https://bevy.org/learn/quick-start/getting-started/setup/#dynamic-linking).                |
-| `cargo runw`[<sup>\*</sup>](#note-about-running-wasm)  | Run the game for the wasm32-unknown-unknown target. Uses WebGL2.                                                                                            |
-| `cargo runww`[<sup>\*</sup>](#note-about-running-wasm) | Run the game for the wasm32-unknown-unknown target with Bevy's WebGPU feature enabled. See the [docs](https://docs.rs/bevy/latest/bevy/#optional-features). |
+| `cargo runw`                                           | Build and serve the WebGL2 site in development mode at http://127.0.0.1:8000.                                                                                 |
+| `cargo runww`                                          | Build and serve the WebGPU site in development mode at http://127.0.0.1:8000.                                                                                 |
 
 If `cargo rund` cannot resolve `bevy_dylib` after a Bevy upgrade, run
 `cargo info bevy_dylib@<locked Bevy version>` to refresh Cargo's registry
@@ -49,13 +49,43 @@ entry, then retry. Use the `bevy` version in [Cargo.lock](Cargo.lock).
 
 #### Note about running Wasm
 
-These commands use [`wasm-bindgen-cli`](https://github.com/wasm-bindgen/wasm-bindgen) and [`wasm-server-runner`](https://github.com/jakobhellermann/wasm-server-runner). You can install them with:
+`cargo runww` is shorthand for `cargo xtask wasm site serve` (WebGPU).
+`cargo runw` passes `--webgl` to select WebGL2. Both commands build with
+Cargo's development profile and serve the site on the loopback interface.
+Add `--release` to serve a release build. Open
+[http://127.0.0.1:8000](http://127.0.0.1:8000) in a browser that
+supports the selected backend after the server starts. Press Ctrl+C to stop it.
+The server logs each request's timestamp, client address, method, path,
+response status, and handler time in the terminal.
 
-```bash
-cargo install -f wasm-bindgen-cli@<wasm-bindgen version> wasm-server-runner
+For WebGL2 testing on a phone connected to the same network, run
+
+```sh
+cargo runw --host 0.0.0.0
 ```
 
-Check the version of `wasm-bindgen` installed in [Cargo.lock](Cargo.lock) to determine which version of `wasm-bindgen-cli` to install. It's important to reinstall `wasm-server-runner` when updating `wasm-bindgen-cli` because `wasm-server-runner` builds using your installed version of `wasm-bindgen`.
+Open `http://<computer-LAN-IP>:8000` on the phone. For WebGPU over the LAN,
+use HTTPS with a PEM certificate and private key for the IP or hostname
+you open. The phone must trust the certificate.
+
+```sh
+cargo runww --host 0.0.0.0 --tls cert.pem key.pem
+```
+
+Open `https://<computer-LAN-IP>:8000` or use the LAN hostname on the certificate.
+
+To prepare a local WebGPU site with the development profile, run
+
+```sh
+cargo xtask wasm site build
+```
+
+The `site build` and `site serve` commands install the `wasm-bindgen` CLI
+version from `Cargo.lock` as needed. `site build` prints the absolute path to
+a fresh WebGPU site under `target/wasm-site/`. Serve that directory as the
+web root. Use `cargo xtask wasm site build --release` to reproduce the release
+ZIP's build for integration tests or startup benchmarks. Both commands
+accept `--features <features>` to enable extra Cargo features.
 
 ### Browser tests for Wasm
 
