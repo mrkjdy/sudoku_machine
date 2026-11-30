@@ -13,7 +13,7 @@ members = ["xtask"]
 [dependencies]
 arrayvec = "0.7.6"
 bevy = { version = "0.19", default-features = false, features = ["ui"] }
-dark-light = "2.0"
+dark-light = "3.0"
 fastrand = "2.1.1"
 indoc = "2.0.7"
 num_enum = "0.7.5"
