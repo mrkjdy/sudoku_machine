@@ -1,4 +1,5 @@
 mod bindgen;
+mod site;
 
 use crate::Result;
 use chrome_for_testing_manager::{
@@ -12,23 +13,43 @@ use std::{
     ffi::{OsStr, OsString},
     fs::File,
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, ExitCode},
 };
 
 const USAGE: &str = "\
 Usage: cargo xtask wasm <command>
 
-  info [--json]                      Show the selected tool versions.
-  install [--no-browser]             Install the tools and print their paths as JSON.
-  test [--webgl] [CARGO_TEST_ARGS...] Run the browser tests. WebGPU is the default.
+  info [--json]                       Show the selected tool versions.
+  install [--no-browser]              Install the tools and print their paths as JSON.
+  site <build|serve>                  Build or serve the game site.
+  test [--webgl] [CARGO_TEST_ARGS...]  Run the browser tests. WebGPU is the default.
 
 CHROME_FOR_TESTING_VERSION selects an exact version. The default is Stable.";
+const SITE_USAGE: &str = "\
+Usage: cargo xtask wasm site <build|serve> [OPTIONS]
+
+  build [--release] [--features FEATURES]
+    Build the WebGPU site and print its path.
+  serve [--webgl] [--release] [--features FEATURES] [--host IP] [--tls CERT KEY]
+    Build and serve the site (defaults to WebGPU and 127.0.0.1:8000).
+
+Both commands use the development profile by default.";
 const CHROME_VERSION_ENV: &str = "CHROME_FOR_TESTING_VERSION";
+const TARGET: &str = "wasm32-unknown-unknown";
+const WEBGPU_FEATURE: &str = "bevy/webgpu";
 
 enum WasmCommand {
-    Info { json: bool },
-    Install { browser: bool },
+    Info {
+        json: bool,
+    },
+    Install {
+        browser: bool,
+    },
+    Site {
+        build: site::BuildOptions,
+        serve: Option<site::ServeOptions>,
+    },
     Test(Vec<OsString>),
 }
 
@@ -36,12 +57,13 @@ pub(super) async fn run(repo: &Path, mut args: impl Iterator<Item = OsString>) -
     let command = args.next();
     let args: Vec<_> = args.collect();
     let command = command.as_deref().and_then(OsStr::to_str);
+    let help = |arg: &OsStr| arg == "-h" || arg == "--help";
     if matches!(
         (command, args.as_slice()),
         (None | Some("-h" | "--help"), [])
     ) || matches!(
         (command, args.as_slice()),
-        (Some("info" | "install" | "test"), [arg]) if arg == "-h" || arg == "--help"
+        (Some("info" | "install" | "test"), [arg]) if help(arg)
     ) {
         println!("{USAGE}");
         return Ok(ExitCode::SUCCESS);
@@ -52,6 +74,66 @@ pub(super) async fn run(repo: &Path, mut args: impl Iterator<Item = OsString>) -
         (Some("install"), []) => WasmCommand::Install { browser: true },
         (Some("install"), [flag]) if flag == "--no-browser" => {
             WasmCommand::Install { browser: false }
+        }
+        (Some("site"), args) => {
+            if args.is_empty() || matches!(args, [flag] if help(flag)) {
+                println!("{SITE_USAGE}");
+                return Ok(ExitCode::SUCCESS);
+            }
+            let (serve, args) = match args {
+                [command, args @ ..] if command == "build" => (false, args),
+                [command, args @ ..] if command == "serve" => (true, args),
+                _ => return Err(SITE_USAGE.into()),
+            };
+            let mut build = site::BuildOptions {
+                features: None,
+                release: false,
+                webgl: false,
+            };
+            let mut server = site::ServeOptions::default();
+            let mut args = args.iter();
+            while let Some(arg) = args.next() {
+                match arg.to_str() {
+                    Some("-h" | "--help") => {
+                        println!("{SITE_USAGE}");
+                        return Ok(ExitCode::SUCCESS);
+                    }
+                    Some("--release") if !build.release => build.release = true,
+                    Some("--webgl") if serve && !build.webgl => build.webgl = true,
+                    Some("--host") if serve && server.host.is_none() => {
+                        let value = args
+                            .next()
+                            .and_then(|arg| arg.to_str())
+                            .ok_or("--host requires an IP address")?;
+                        server.host = Some(value.parse().map_err(|error| {
+                            format!("Invalid --host address {value:?}: {error}")
+                        })?);
+                    }
+                    Some("--tls") if serve && server.tls.is_none() => {
+                        let cert = args
+                            .next()
+                            .filter(|arg| !arg.is_empty())
+                            .ok_or("--tls requires CERT and KEY paths")?;
+                        let key = args
+                            .next()
+                            .filter(|arg| !arg.is_empty())
+                            .ok_or("--tls requires CERT and KEY paths")?;
+                        server.tls = Some((PathBuf::from(cert), PathBuf::from(key)));
+                    }
+                    Some("--features") if build.features.is_none() => {
+                        let features = args
+                            .next()
+                            .filter(|value| !value.is_empty())
+                            .ok_or(SITE_USAGE)?;
+                        build.features = Some(features.clone());
+                    }
+                    _ => return Err(SITE_USAGE.into()),
+                }
+            }
+            WasmCommand::Site {
+                build,
+                serve: serve.then_some(server),
+            }
         }
         (Some("test"), _) => WasmCommand::Test(args),
         _ => return Err(USAGE.into()),
@@ -99,6 +181,14 @@ pub(super) async fn run(repo: &Path, mut args: impl Iterator<Item = OsString>) -
             let mut output = io::stdout().lock();
             serde_json::to_writer(&mut output, &paths)?;
             writeln!(output)?;
+        }
+        WasmCommand::Site { build, serve } => {
+            let staged = site::build(repo, &cargo, &version, &build)?;
+            if let Some(serve) = serve {
+                site::serve(staged.path(), serve).await?;
+            } else {
+                println!("{}", staged.keep().display());
+            }
         }
         WasmCommand::Test(args) => {
             bindgen::ensure_installed(repo, &cargo, &version, &[bindgen::RUNNER])?;
@@ -186,7 +276,7 @@ fn run_tests(
     cargo.current_dir(repo).args([
         "test",
         "--target",
-        "wasm32-unknown-unknown",
+        TARGET,
         "--locked",
         "--lib",
         "--profile",
@@ -195,7 +285,7 @@ fn run_tests(
     if let Some(index) = webgl {
         args.remove(index);
     } else {
-        cargo.args(["--features", "bevy/webgpu"]);
+        cargo.args(["--features", WEBGPU_FEATURE]);
     }
     cargo
         .args(args)

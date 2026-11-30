@@ -1,5 +1,5 @@
 name: Package build
-description: Create the release archive or disk image for a compiled Sudoku Machine binary.
+description: Create a Sudoku Machine release archive or disk image.
 inputs:
   artifact-name:
     description: Platform artifact name used for the package
@@ -37,16 +37,23 @@ runs:
         printf 'Unsupported package artifact: %s\n' "$ARTIFACT_NAME" >&2
         exit 1
 
-    - name: Package Linux or Wasm
-      if: inputs.artifact-name == 'linux' || inputs.artifact-name == 'wasm'
+    - name: Build and package Wasm
+      if: inputs.artifact-name == 'wasm'
       shell: bash
       env:
-        ARTIFACT_NAME: ${{ inputs.artifact-name }}
+        PACKAGE_NAME: ${{ inputs.package-name }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: bash "$ACTION_PATH/package-wasm.sh" "$PACKAGE_NAME"
+
+    - name: Package Linux
+      if: inputs.artifact-name == 'linux'
+      shell: bash
+      env:
         PACKAGE_NAME: ${{ inputs.package-name }}
         BINARY_NAME: ${{ inputs.binary-name }}
         BUILD_TARGET: ${{ inputs.target }}
         ACTION_PATH: ${{ github.action_path }}
-      run: bash "$ACTION_PATH/package-$ARTIFACT_NAME.sh" "$PACKAGE_NAME" "$BINARY_NAME" "$BUILD_TARGET"
+      run: bash "$ACTION_PATH/package-linux.sh" "$PACKAGE_NAME" "$BINARY_NAME" "$BUILD_TARGET"
 
     - name: Package Windows
       if: inputs.artifact-name == 'windows'
