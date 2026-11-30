@@ -20,7 +20,7 @@ num_enum = "0.7.5"
 rand = "0.10"
 rand_seeder = "0.5"
 resvg = { version = "0.50", default-features = false }
-strum = "0.27.2"
+strum = "0.28.0"
 strum_macros = "0.27.2"
 
 [dev-dependencies]
