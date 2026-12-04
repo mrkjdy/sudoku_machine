@@ -1,4 +1,6 @@
 mod bindgen;
+#[cfg(feature = "browser-integration-tests")]
+pub mod browser_integration;
 mod site;
 
 use crate::Result;
@@ -53,7 +55,7 @@ enum WasmCommand {
     Test(Vec<OsString>),
 }
 
-pub(super) async fn run(repo: &Path, mut args: impl Iterator<Item = OsString>) -> Result<ExitCode> {
+pub async fn run(repo: &Path, mut args: impl Iterator<Item = OsString>) -> Result<ExitCode> {
     let command = args.next();
     let args: Vec<_> = args.collect();
     let command = command.as_deref().and_then(OsStr::to_str);
@@ -171,7 +173,7 @@ pub(super) async fn run(repo: &Path, mut args: impl Iterator<Item = OsString>) -
                 ),
             ]);
             if browser {
-                let browser = install_browser(repo).await?;
+                let (_, browser) = install_browser(repo).await?;
                 paths.insert("chrome", browser.browser_executable().to_path_buf());
                 paths.insert(
                     "chromedriver",
@@ -192,7 +194,7 @@ pub(super) async fn run(repo: &Path, mut args: impl Iterator<Item = OsString>) -
         }
         WasmCommand::Test(args) => {
             bindgen::ensure_installed(repo, &cargo, &version, &[bindgen::RUNNER])?;
-            let browser = install_browser(repo).await?;
+            let (_, browser) = install_browser(repo).await?;
             let runner = bindgen::path(&version, bindgen::RUNNER);
             return run_tests(repo, &cargo, &runner, &browser, args);
         }
@@ -235,16 +237,17 @@ async fn resolve_chrome(repo: &Path) -> Result<(ChromeForTestingManager, Selecte
     Ok((manager, selected))
 }
 
-async fn install_browser(repo: &Path) -> Result<LoadedBrowserPackage> {
+async fn install_browser(repo: &Path) -> Result<(ChromeForTestingManager, LoadedBrowserPackage)> {
     let (manager, selected) = resolve_chrome(repo).await?;
     eprintln!(
         "Chrome for Testing {} (Chrome and ChromeDriver)",
         selected.version()
     );
-    manager
+    let browser = manager
         .download_for(&selected, ChromeBinary::Chrome, CancellationToken::new())
         .await
-        .into_boxed_error()
+        .into_boxed_error()?;
+    Ok((manager, browser))
 }
 
 fn run_tests(

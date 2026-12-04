@@ -1,8 +1,6 @@
-mod wasm;
+use std::{env, ffi::OsStr, path::Path, process::ExitCode};
 
-use std::{env, error::Error, ffi::OsStr, path::Path, process::ExitCode};
-
-type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
+use xtask::{wasm, Result};
 const USAGE: &str =
     "Usage: cargo xtask wasm <command>\nRun cargo xtask wasm --help for available commands.";
 

@@ -117,6 +117,24 @@ to install just the two Wasm binaries.
 The clipboard test runs in headless Chrome with a simulated clipboard. It checks
 that a rejected write stays queued and is retried on the next pointer release.
 
+#### Packaged browser integration tests
+
+Run the Cucumber scenarios in headless Chrome with
+
+```sh
+cargo test --locked -p xtask --test browser_integration --features browser-integration-tests
+```
+
+Append `-- --headed` to watch the game in a visible Chrome window. The
+runner stages and serves the WebGPU release with `browser-test-ui` once per
+run. It uses the same Chrome for Testing setup and `CHROME_FOR_TESTING_VERSION`
+override as `cargo testww`, with a fresh browser session for each scenario.
+
+Screenshots are saved under `target/browser-integration/`. The runner prints
+each checkpoint screenshot path and captures `failure.png` before closing
+Chrome if a step fails. Cucumber reports the failed step with the expected
+and observed UI state for a failed assertion.
+
 #### Reading the live UI from WebDriver
 
 Run `cargo xtask wasm site serve --release --features browser-test-ui` and wait
