@@ -5,15 +5,22 @@ use std::{
 
 use serde_json::{json, Value};
 use thirtyfour::prelude::*;
-use tokio::time::{sleep, Instant};
+use tokio::time::{sleep, timeout, Instant};
 use xtask::{wasm::browser_integration::BrowserSessionConfig, Result};
 
 const SCREEN: &str =
     "bevy_state::state::resources::State<sudoku_machine::plugins::screens::ScreenState>";
 const CONTROL: &str = "sudoku_machine::plugins::browser_test_ui::UiControl";
 const BOUNDS: &str = "sudoku_machine::plugins::browser_test_ui::UiBounds";
-const SCREEN_TIMEOUT: Duration = Duration::from_secs(10);
+const UI_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+#[derive(PartialEq)]
+struct ControlLocation {
+    entity: u64,
+    bounds: Value,
+    viewport_center: (i64, i64),
+}
 
 #[derive(Debug)]
 pub(super) struct GameBrowser {
@@ -61,7 +68,7 @@ impl GameBrowser {
     }
 
     pub(super) async fn wait_for_screen(&self, expected: &str) -> Result<()> {
-        let deadline = Instant::now() + SCREEN_TIMEOUT;
+        let deadline = Instant::now() + UI_TIMEOUT;
         loop {
             let observed = self
                 .brp_request("world.get_resources", json!({ "resource": SCREEN }))
@@ -84,6 +91,40 @@ impl GameBrowser {
     }
 
     pub(super) async fn click_control(&self, control: &str) -> Result<()> {
+        let mut observed = "no BRP response".to_owned();
+        timeout(UI_TIMEOUT, async {
+            let mut hovered = None;
+            loop {
+                match self.control_location(control).await {
+                    Ok(target) if hovered.as_ref() == Some(&target) => {
+                        return Result::Ok(());
+                    }
+                    Ok(target) => {
+                        observed = format!("bounds {}", target.bounds);
+                        let (x, y) = target.viewport_center;
+                        self.driver.action_chain().move_to(x, y).perform().await?;
+                        hovered = Some(target);
+                    }
+                    Err(error) => {
+                        observed = error.to_string();
+                        hovered = None;
+                    }
+                }
+                // Let Bevy update its hover map, then confirm the pointer is still over
+                // the same target at the same location before pressing.
+                sleep(POLL_INTERVAL).await;
+            }
+        })
+        .await
+        .map_err(|_| {
+            format!("Timed out waiting for stable {control:?} bounds. Observed {observed}")
+        })??;
+
+        self.driver.action_chain().click().perform().await?;
+        Ok(())
+    }
+
+    async fn control_location(&self, control: &str) -> Result<ControlLocation> {
         let rows = self
             .brp_request(
                 "world.query",
@@ -102,8 +143,9 @@ impl GameBrowser {
             .filter(|_| controls.next().is_none())
             .ok_or_else(|| {
                 let observed: Vec<_> = rows.iter().map(|row| &row["components"][CONTROL]).collect();
-                format!("Expected one visible {control:?} control, observed {observed:?}")
+                format!("expected one visible {control:?} control with bounds, found {observed:?}")
             })?;
+        let bounds = &target["components"][BOUNDS];
         let position = self
             .driver
             .execute(
@@ -116,15 +158,15 @@ impl GameBrowser {
                         Math.round(rect.top + (bounds.top + bounds.bottom) / 2 * rect.height / canvas.height),
                     ];
                 "#,
-                vec![target["components"][BOUNDS].clone()],
+                vec![bounds.clone()],
             )
             .await?;
-        let (x, y) = position.convert()?;
-        self.driver.action_chain().move_to(x, y).perform().await?;
-        // Give Bevy a frame to update its hover map before dispatching the press.
-        sleep(POLL_INTERVAL).await;
-        self.driver.action_chain().click().perform().await?;
-        Ok(())
+
+        Ok(ControlLocation {
+            entity: target["entity"].as_u64().ok_or("Missing entity ID")?,
+            bounds: bounds.clone(),
+            viewport_center: position.convert()?,
+        })
     }
 
     async fn brp_request(&self, method: &str, params: Value) -> Result<Value> {

@@ -177,12 +177,14 @@ and read the response's `value` field.
   on `PuzzleCellValue` from the same module as `PuzzleCellPosition`. Match
   the `ChildOf` value to the cell row's `entity`.
 
-`UiBounds` is present on visible controls and cells with nonzero layout size.
+`UiBounds` is present on visible controls and cells with nonzero layout size
+after Bevy loads the UI fonts.
 Its `left`, `top`, `right`, and `bottom` edges are physical pixels measured
 from the canvas's top-left corner. Before a click, query the current bounds
 and read the canvas's `getBoundingClientRect()`. Convert the bounds' center
 to WebDriver viewport coordinates by multiplying x by `rect.width / canvas.width`
 and y by `rect.height / canvas.height`, then adding `rect.left` and `rect.top`.
+Recheck the bounds after moving the pointer and move again if the target shifted.
 
 ### License Information
 
