@@ -40,6 +40,8 @@ fn main() {
             svg::svg_plugin,
             screens::screen_plugin,
             nav::nav_plugin,
+            #[cfg(all(target_family = "wasm", feature = "browser-test-ui"))]
+            sudoku_machine::plugins::browser_test_ui::browser_test_ui_plugin,
             #[cfg(debug_assertions)]
             fps::fps_plugin,
         ))

@@ -41,6 +41,9 @@ jobs:
       - name: Run cargo clippy for Wasm
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo clippyww --locked --profile ci -- -D warnings
+      - name: Run cargo clippy for Wasm with browser-test-ui
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo clippyww --locked --profile ci --features browser-test-ui -- -D warnings
       - name: Run cargo test
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: cargo test --workspace --locked

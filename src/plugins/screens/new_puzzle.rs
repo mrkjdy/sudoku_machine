@@ -136,6 +136,11 @@ fn new_puzzle_menu_setup(mut commands: Commands) {
 
     let seed_text_input_bundle = (
         SeedTextInput,
+        #[cfg(all(target_family = "wasm", feature = "browser-test-ui"))]
+        (
+            super::super::browser_test_ui::UiControl::SeedInput,
+            super::super::browser_test_ui::SeedInputValue::default(),
+        ),
         text_input_bundle(
             "Random...",
             body_font_size,
@@ -153,6 +158,8 @@ fn new_puzzle_menu_setup(mut commands: Commands) {
 
     let start_button_bundle = (
         StartButton,
+        #[cfg(all(target_family = "wasm", feature = "browser-test-ui"))]
+        super::super::browser_test_ui::UiControl::Start,
         Node {
             width,
             max_width,

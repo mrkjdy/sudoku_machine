@@ -117,6 +117,55 @@ to install just the two Wasm binaries.
 The clipboard test runs in headless Chrome with a simulated clipboard. It checks
 that a rejected write stays queued and is retried on the next pointer release.
 
+#### Reading the live UI from WebDriver
+
+Run `cargo xtask wasm site serve --release --features browser-test-ui` and wait
+for the game to load. In a WebDriver async script, import `/sudoku_machine.js`
+and await `brpRequest(method, params)`. It resolves to the BRP result after the
+frame's input, screen, and layout updates. It supports `world.query` and
+`world.get_resources` and rejects other methods. The standard release omits
+this export. [Bevy Remote Protocol reference](https://docs.rs/bevy_remote/0.19.1/bevy_remote/)
+
+```js
+const { brpRequest } = await import("/sudoku_machine.js");
+const ui = "sudoku_machine::plugins::browser_test_ui::";
+const control = ui + "UiControl";
+const bounds = ui + "UiBounds";
+const rows = await brpRequest("world.query", {
+    data: { components: [control, bounds] },
+    strict: true,
+});
+const newPuzzle = rows.find(({ components }) => components[control] === "NewPuzzle");
+```
+
+Pass the full type path as `{ resource: typePath }` to `world.get_resources`
+and read the response's `value` field.
+
+| Resource type path | Value |
+| --- | --- |
+| `bevy_state::state::resources::State<sudoku_machine::plugins::screens::ScreenState>` | `Home`, `NewPuzzle`, `History`, or `Game` |
+| `bevy_input_focus::InputFocus` | Compare `current_focus` with the query row's `entity`. A null or unmatched entity means no control or cell has focus. |
+
+- `UiControl` identifies `Continue`, `NewPuzzle`, `History`, `Back`,
+  `PuzzleType`, `SeedInput`, `Start`, `Pause`, and `CopySeed`. An open
+  dropdown's options use `{ PuzzleTypeOption: index }`, where the index is
+  the zero-based puzzle type value.
+- Select `SeedInputValue` from the same module to read the editable seed
+  string. For the in-game seed, query `bevy_ui::widget::text::Text` with a
+  `filter.with` on `sudoku_machine::plugins::browser_test_ui::GameSeedLabel`.
+- Query `sudoku_machine::plugins::common::bundles::puzzle_cell::PuzzleCellPosition`
+  to find cells on the active board by zero-based `row` and `col`. For cell
+  text, query `Text` and `bevy_ecs::hierarchy::ChildOf` with a `filter.with`
+  on `PuzzleCellValue` from the same module as `PuzzleCellPosition`. Match
+  the `ChildOf` value to the cell row's `entity`.
+
+`UiBounds` is present on visible controls and cells with nonzero layout size.
+Its `left`, `top`, `right`, and `bottom` edges are physical pixels measured
+from the canvas's top-left corner. Before a click, query the current bounds
+and read the canvas's `getBoundingClientRect()`. Convert the bounds' center
+to WebDriver viewport coordinates by multiplying x by `rect.width / canvas.width`
+and y by `rect.height / canvas.height`, then adding `rect.left` and `rect.top`.
+
 ### License Information
 
 All source code in this repository is licensed under the **MIT License**. See

@@ -23,6 +23,10 @@ pub fn screen_plugin(app: &mut App) {
 }
 
 #[derive(Clone, Debug, Default, Eq, Hash, PartialEq, States)]
+#[cfg_attr(
+    all(target_family = "wasm", feature = "browser-test-ui"),
+    derive(Reflect)
+)]
 pub enum ScreenState {
     #[default]
     Home,

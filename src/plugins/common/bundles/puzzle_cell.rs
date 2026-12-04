@@ -45,10 +45,20 @@ pub enum PuzzleCellKind {
 }
 
 #[derive(Component)]
+#[cfg_attr(
+    all(target_family = "wasm", feature = "browser-test-ui"),
+    derive(Reflect),
+    reflect(Component)
+)]
 #[require(Text, ThemedTextColor)]
 pub struct PuzzleCellValue;
 
 #[derive(Component, Clone, Copy, Default)]
+#[cfg_attr(
+    all(target_family = "wasm", feature = "browser-test-ui"),
+    derive(Reflect),
+    reflect(Component)
+)]
 pub struct PuzzleCellPosition {
     pub row: usize,
     pub col: usize,

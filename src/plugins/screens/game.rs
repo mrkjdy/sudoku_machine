@@ -166,6 +166,8 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
         header
             .spawn((
                 PauseButton,
+                #[cfg(all(target_family = "wasm", feature = "browser-test-ui"))]
+                super::super::browser_test_ui::UiControl::Pause,
                 nav_button_bundle(
                     Node {
                         width: Val::Px(80.0),
@@ -200,6 +202,8 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
                     ));
                     info.spawn((
                         SeedButton,
+                        #[cfg(all(target_family = "wasm", feature = "browser-test-ui"))]
+                        super::super::browser_test_ui::UiControl::CopySeed,
                         Button,
                         ThemedBackgroundColor,
                         ThemedBorderColor,
@@ -216,6 +220,8 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
                         },
                         children![
                             (
+                                #[cfg(all(target_family = "wasm", feature = "browser-test-ui"))]
+                                super::super::browser_test_ui::GameSeedLabel,
                                 ThemedTextColor,
                                 ThemedFontWeight::Regular,
                                 Text::from(puzzle_settings.seed.clone()),
