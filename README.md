@@ -23,8 +23,9 @@ Install [rustup](https://rustup.rs/) if needed. From the repository root, run
 rustup install
 ```
 
-Rustup reads [rust-toolchain.toml](rust-toolchain.toml) to install the pinned
-Rust version and configured targets, including `wasm32-unknown-unknown`.
+Rustup reads [rust-toolchain.toml](rust-toolchain.toml) to install the configured
+Rust release series and targets, including `wasm32-unknown-unknown`. Run
+`rustup install` again to pick up new patch releases in that series.
 
 See [.cargo/config.toml](.cargo/config.toml) for a list of useful aliases!
 
