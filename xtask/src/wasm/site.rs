@@ -150,10 +150,7 @@ pub(super) async fn serve(site: &Path, options: ServeOptions) -> Result<()> {
     let listener = TcpListener::bind(address)
         .await
         .map_err(|error| format!("Could not listen on {address}: {error}"))?;
-    let app = axum::Router::new()
-        .fallback_service(ServeDir::new(site))
-        .layer(middleware::from_fn(log_request))
-        .into_make_service_with_connect_info::<SocketAddr>();
+    let app = router(site).into_make_service_with_connect_info::<SocketAddr>();
     tracing_subscriber::fmt()
         .with_target(false)
         .with_ansi(false)
@@ -179,6 +176,12 @@ pub(super) async fn serve(site: &Path, options: ServeOptions) -> Result<()> {
         } => result?,
     }
     Ok(())
+}
+
+pub(super) fn router(site: &Path) -> axum::Router {
+    axum::Router::new()
+        .fallback_service(ServeDir::new(site))
+        .layer(middleware::from_fn(log_request))
 }
 
 async fn log_request(

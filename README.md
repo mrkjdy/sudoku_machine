@@ -117,6 +117,24 @@ to install just the two Wasm binaries.
 The clipboard test runs in headless Chrome with a simulated clipboard. It checks
 that a rejected write stays queued and is retried on the next pointer release.
 
+#### Packaged browser integration tests
+
+Run the Cucumber scenarios in headless Chrome with
+
+```sh
+cargo test --locked -p xtask --test browser_integration --features browser-integration-tests
+```
+
+Append `-- --headed` to watch the game in a visible Chrome window. The
+runner stages and serves the WebGPU release with `browser-test-ui` once per
+run. It uses the same Chrome for Testing setup and `CHROME_FOR_TESTING_VERSION`
+override as `cargo testww`, with a fresh browser session for each scenario.
+
+Screenshots are saved under `target/browser-integration/`. The runner prints
+each checkpoint screenshot path and captures `failure.png` before closing
+Chrome if a step fails. Cucumber reports the failed step with the expected
+and observed UI state for a failed assertion.
+
 #### Reading the live UI from WebDriver
 
 Run `cargo xtask wasm site serve --release --features browser-test-ui` and wait
@@ -159,12 +177,14 @@ and read the response's `value` field.
   on `PuzzleCellValue` from the same module as `PuzzleCellPosition`. Match
   the `ChildOf` value to the cell row's `entity`.
 
-`UiBounds` is present on visible controls and cells with nonzero layout size.
+`UiBounds` is present on visible controls and cells with nonzero layout size
+after Bevy loads the UI fonts.
 Its `left`, `top`, `right`, and `bottom` edges are physical pixels measured
 from the canvas's top-left corner. Before a click, query the current bounds
 and read the canvas's `getBoundingClientRect()`. Convert the bounds' center
 to WebDriver viewport coordinates by multiplying x by `rect.width / canvas.width`
 and y by `rect.height / canvas.height`, then adding `rect.left` and `rect.top`.
+Recheck the bounds after moving the pointer and move again if the target shifted.
 
 ### License Information
 

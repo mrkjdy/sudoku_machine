@@ -1,0 +1,108 @@
+mod browser;
+
+use std::{fs, path::Path};
+
+use cucumber::{cli, event::ScenarioFinished, given, then, when, writer::Stats, World};
+use xtask::{wasm::browser_integration, Result};
+
+use self::browser::GameBrowser;
+
+#[derive(clap::Args)]
+struct BrowserOptions {
+    /// Show the Chrome window while the scenarios run.
+    #[arg(long)]
+    headed: bool,
+}
+
+#[derive(Debug, Default, World)]
+struct BrowserWorld {
+    browser: Option<GameBrowser>,
+}
+
+impl BrowserWorld {
+    fn browser(&self) -> &GameBrowser {
+        self.browser.as_ref().expect("the scenario has a browser")
+    }
+}
+
+#[given("the game is open on Home")]
+async fn open_home(world: &mut BrowserWorld) -> Result<()> {
+    let browser = world.browser();
+    browser.open().await?;
+    browser.wait_for_screen("Home").await
+}
+
+#[when("I choose New Puzzle")]
+async fn choose_new_puzzle(world: &mut BrowserWorld) -> Result<()> {
+    world.browser().click_control("NewPuzzle").await
+}
+
+#[then("the New Puzzle screen is shown")]
+async fn see_new_puzzle(world: &mut BrowserWorld) -> Result<()> {
+    world.browser().wait_for_screen("NewPuzzle").await
+}
+
+#[then("I take a screenshot")]
+async fn checkpoint(world: &mut BrowserWorld) -> Result<()> {
+    world.browser().screenshot("checkpoint.png").await
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<()> {
+    let cli = cli::Opts::<_, _, _, BrowserOptions>::parsed();
+    let headed = cli.custom.headed;
+    let xtask = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let repo = xtask
+        .parent()
+        .expect("xtask lives under the repository root");
+    let artifact_root = repo.join("target/browser-integration");
+    fs::create_dir_all(&artifact_root)?;
+    let artifacts = tempfile::Builder::new()
+        .prefix("run-")
+        .tempdir_in(artifact_root)?;
+
+    browser_integration::run(repo, async move |config| {
+        let artifact_dir = artifacts.keep();
+        let stats = BrowserWorld::cucumber()
+            .with_cli(cli)
+            .fail_on_skipped()
+            .before(move |_, _, scenario, world| {
+                let config = config.clone();
+                let artifact_dir = artifact_dir.clone();
+                Box::pin(async move {
+                    world.browser = Some(
+                        GameBrowser::connect(&config, &artifact_dir, headed)
+                            .await
+                            .unwrap_or_else(|error| {
+                                panic!("Could not open Chrome for {:?}: {error}", scenario.name)
+                            }),
+                    );
+                })
+            })
+            .after(|_, _, scenario, finished, world| {
+                Box::pin(async move {
+                    let Some(browser) = world.and_then(|world| world.browser.take()) else {
+                        return;
+                    };
+                    if !matches!(finished, ScenarioFinished::StepPassed) {
+                        if let Err(error) = browser.screenshot("failure.png").await {
+                            eprintln!("Could not save screenshot for {:?}: {error}", scenario.name);
+                        }
+                    }
+                    browser.close().await.unwrap_or_else(|error| {
+                        panic!("Could not close Chrome for {:?}: {error}", scenario.name)
+                    });
+                })
+            })
+            .run(xtask.join("tests/browser_integration/features"))
+            .await;
+        if stats.execution_has_failed() {
+            return Err("Browser integration tests failed".into());
+        }
+        if stats.passed_steps() == 0 {
+            return Err("No browser integration test steps ran".into());
+        }
+        Ok(())
+    })
+    .await
+}

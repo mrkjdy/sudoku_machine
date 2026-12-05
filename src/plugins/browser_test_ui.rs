@@ -10,7 +10,10 @@ use js_sys::JSON;
 use wasm_bindgen::prelude::*;
 
 use super::{
-    common::bundles::puzzle_cell::{PuzzleCellPosition, PuzzleCellValue},
+    common::{
+        bundles::puzzle_cell::{PuzzleCellPosition, PuzzleCellValue},
+        theme::Theme,
+    },
     screens::ScreenState,
 };
 
@@ -91,9 +94,16 @@ type TargetLayout = (
 );
 type UiTarget = Or<(With<UiControl>, With<PuzzleCellPosition>)>;
 
-fn publish_bounds(mut commands: Commands, mut targets: Query<TargetLayout, UiTarget>) {
+fn publish_bounds(
+    mut commands: Commands,
+    mut targets: Query<TargetLayout, UiTarget>,
+    theme: Res<Theme>,
+    fonts: Res<Assets<Font>>,
+) {
+    // The title and button labels can shift the layout once Bevy measures their fonts.
+    let fonts_loaded = theme.fonts_loaded(&fonts);
     for (entity, node, transform, visibility, bounds) in &mut targets {
-        if !visibility.get() || !node.size().cmpgt(Vec2::ZERO).all() {
+        if !fonts_loaded || !visibility.get() || !node.size().cmpgt(Vec2::ZERO).all() {
             if bounds.is_some() {
                 commands.entity(entity).remove::<UiBounds>();
             }
