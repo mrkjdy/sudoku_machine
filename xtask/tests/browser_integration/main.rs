@@ -42,6 +42,63 @@ async fn see_new_puzzle(world: &mut BrowserWorld) -> Result<()> {
     world.browser().wait_for_screen("NewPuzzle").await
 }
 
+#[when(expr = "I enter the seed {string}")]
+async fn enter_seed(world: &mut BrowserWorld, seed: String) -> Result<()> {
+    let browser = world.browser();
+    browser.click_control("SeedInput").await?;
+    browser.type_text(&seed).await
+}
+
+#[when("I choose Start")]
+async fn choose_start(world: &mut BrowserWorld) -> Result<()> {
+    world.browser().click_control("Start").await
+}
+
+#[then(regex = r"^the (Game|Home) screen is shown$")]
+async fn see_screen(world: &mut BrowserWorld, screen: String) -> Result<()> {
+    world.browser().wait_for_screen(&screen).await
+}
+
+#[then(expr = "the seed {string} is displayed")]
+async fn see_seed(world: &mut BrowserWorld, seed: String) -> Result<()> {
+    world.browser().wait_for_game_seed(&seed).await
+}
+
+#[then(expr = "row {int}, column {int} is empty")]
+async fn see_empty_cell(world: &mut BrowserWorld, row: usize, column: usize) -> Result<()> {
+    world.browser().wait_for_cell_text(row, column, "").await
+}
+
+#[when(expr = "I click row {int}, column {int}")]
+async fn click_cell(world: &mut BrowserWorld, row: usize, column: usize) -> Result<()> {
+    world.browser().click_cell(row, column).await
+}
+
+#[when(expr = "I type {string}")]
+async fn type_text(world: &mut BrowserWorld, text: String) -> Result<()> {
+    world.browser().type_text(&text).await
+}
+
+#[then(expr = "row {int}, column {int} displays {string}")]
+async fn see_cell_text(
+    world: &mut BrowserWorld,
+    row: usize,
+    column: usize,
+    text: String,
+) -> Result<()> {
+    world.browser().wait_for_cell_text(row, column, &text).await
+}
+
+#[when("I press Escape")]
+async fn press_escape(world: &mut BrowserWorld) -> Result<()> {
+    world.browser().press_escape().await
+}
+
+#[then("no cell has focus")]
+async fn see_no_cell_focus(world: &mut BrowserWorld) -> Result<()> {
+    world.browser().wait_for_focus_clear().await
+}
+
 #[then("I take a screenshot")]
 async fn checkpoint(world: &mut BrowserWorld) -> Result<()> {
     world.browser().screenshot("checkpoint.png").await
