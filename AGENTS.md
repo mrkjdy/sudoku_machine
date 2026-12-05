@@ -12,4 +12,5 @@ Sudoku Machine is a Rust and Bevy game that targets native desktops and the brow
 
 - Use the toolchain pinned in [`rust-toolchain.toml`](rust-toolchain.toml). For Rust changes, run `cargo fmt --all --check`, `cargo clippy -- -D warnings`, and `cargo test` as applicable.
 - Use the [README](README.md#development) for local setup and browser testing. See [`.cargo/config.toml`](.cargo/config.toml) for Cargo aliases and the [reusable CI workflow](.github/workflows/reusable-ci.yaml) for current CI commands, including Wasm checks.
+- See [Choosing a test](README.md#choosing-a-test) for when to use native Rust, Wasm, or Gherkin tests and [Running an ad hoc browser flow](README.md#running-an-ad-hoc-browser-flow) for a temporary `.feature` example.
 - For changes that may affect puzzle generation or solver performance, use the existing benchmarks in [`benches/`](benches/) with `cargo bench`.

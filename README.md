@@ -87,6 +87,29 @@ web root. Use `cargo xtask wasm site build --release` to reproduce the release
 ZIP's build for integration tests or startup benchmarks. Both commands
 accept `--features <features>` to enable extra Cargo features.
 
+### Choosing a test
+
+Choose the smallest test that covers the behavior you changed.
+
+- Use a plain Rust test for puzzle rules and focused Bevy behavior that can
+  run natively. See the [classic grid neighbor tests](src/puzzles/classic/grid.rs)
+  and the [keyboard navigation tests](src/plugins/nav.rs). Run them with
+  `cargo test`.
+- Use `#[wasm_bindgen_test]` for focused behavior that needs Wasm execution or
+  browser APIs. See the [clipboard retry tests](src/plugins/common/clipboard.rs)
+  and the [Wasm test commands](#browser-tests-for-wasm).
+- Use a component Gherkin scenario for a player-visible outcome within one
+  screen or widget. The [rejected seed paste scenario](xtask/tests/browser_integration/features/seed_field.feature)
+  checks that the seed field stays editable when a clipboard read is rejected.
+- Use an end-to-end Gherkin scenario when the check needs the packaged game,
+  browser input, and the full player flow. The [seeded gameplay scenario](xtask/tests/browser_integration/features/seeded_gameplay.feature)
+  starts a puzzle with a known seed, enters a digit, and returns Home with Escape.
+
+Run either kind of Gherkin scenario with the
+[packaged browser integration suite](#packaged-browser-integration-tests).
+Assert observable UI state such as the current screen, field text, or focus.
+Use screenshots to diagnose failures.
+
 ### Browser tests for Wasm
 
 Follow the [Rust toolchain setup](#rust-toolchain) to install the Wasm target,
@@ -139,6 +162,29 @@ GitHub Actions runs the suite when a pull request receives the
 `requires:integration-tests` label, on later updates while the label is present,
 and on every push to `main`. When the suite fails, the workflow uploads available
 screenshots in a `browser-integration-screenshots-*` artifact.
+
+#### Running an ad hoc browser flow
+
+From the repository root, write a temporary `.feature` file using the
+[existing Rust steps](xtask/tests/browser_integration/main.rs). Pass a quoted
+glob to `--input` so Cucumber selects the temporary feature file.
+
+```sh
+(
+  scenario_dir=$(mktemp -d) || exit 1
+  trap 'rm -r -- "$scenario_dir"' EXIT
+
+  cat > "$scenario_dir/new_puzzle.feature" <<'EOF'
+Feature: Open New Puzzle from Home
+  Scenario: Choose New Puzzle
+    Given the game is open on Home
+    When I choose New Puzzle
+    Then the New Puzzle screen is shown
+EOF
+
+  cargo test --locked -p xtask --test browser_integration --features browser-integration-tests -- --input "$scenario_dir/*.feature"
+)
+```
 
 #### Reading the live UI from WebDriver
 
