@@ -13,6 +13,7 @@ const SCREEN: &str =
 const FOCUS: &str = "bevy_input_focus::InputFocus";
 const CONTROL: &str = "sudoku_machine::plugins::browser_test_ui::UiControl";
 const BOUNDS: &str = "sudoku_machine::plugins::browser_test_ui::UiBounds";
+const SEED_INPUT_VALUE: &str = "sudoku_machine::plugins::browser_test_ui::SeedInputValue";
 const GAME_SEED_LABEL: &str = "sudoku_machine::plugins::browser_test_ui::GameSeedLabel";
 const CELL_POSITION: &str =
     "sudoku_machine::plugins::common::bundles::puzzle_cell::PuzzleCellPosition";
@@ -95,6 +96,47 @@ impl GameBrowser {
         .await
     }
 
+    pub(super) async fn wait_for_seed_input(&self, expected: &str) -> Result<()> {
+        wait_for_ui("seed field", json!(expected), async || {
+            let rows = self.query(&[CONTROL, SEED_INPUT_VALUE], &[]).await?;
+            let input = matching_row(&rows, CONTROL, &json!("SeedInput"), "seed field")?;
+            Ok(input["components"][SEED_INPUT_VALUE].clone())
+        })
+        .await
+    }
+
+    pub(super) async fn reject_clipboard_reads(&self) -> Result<()> {
+        self.driver
+            .execute(
+                r#"
+                    Object.defineProperty(navigator, "clipboard", {
+                        configurable: true,
+                        value: {
+                            readAttempts: 0,
+                            readText() {
+                                this.readAttempts++;
+                                return Promise.reject(new DOMException("Test rejection", "NotAllowedError"));
+                            },
+                        },
+                    });
+                "#,
+                vec![],
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub(super) async fn wait_for_clipboard_read(&self) -> Result<()> {
+        wait_for_ui("clipboard read attempts", json!(1), async || {
+            let result = self
+                .driver
+                .execute("return navigator.clipboard.readAttempts;", vec![])
+                .await?;
+            Ok(result.json().clone())
+        })
+        .await
+    }
+
     pub(super) async fn wait_for_cell_text(
         &self,
         row: usize,
@@ -126,12 +168,33 @@ impl GameBrowser {
         .await
     }
 
+    pub(super) async fn enter_seed(&self, seed: &str) -> Result<()> {
+        self.click_control("SeedInput").await?;
+        self.type_text(seed).await
+    }
+
     pub(super) async fn type_text(&self, text: &str) -> Result<()> {
         self.send_keys(text).await
     }
 
     pub(super) async fn press_escape(&self) -> Result<()> {
         self.send_keys(Key::Escape).await
+    }
+
+    pub(super) async fn press_paste(&self) -> Result<()> {
+        let modifier = char::from(if cfg!(target_os = "macos") {
+            Key::Meta
+        } else {
+            Key::Control
+        });
+        self.driver
+            .action_chain()
+            .key_down(modifier)
+            .send_keys("v")
+            .key_up(modifier)
+            .perform()
+            .await?;
+        Ok(())
     }
 
     async fn send_keys(&self, keys: impl Into<TypingData>) -> Result<()> {

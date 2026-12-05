@@ -42,11 +42,43 @@ async fn see_new_puzzle(world: &mut BrowserWorld) -> Result<()> {
     world.browser().wait_for_screen("NewPuzzle").await
 }
 
+#[given("the New Puzzle screen is open")]
+async fn open_new_puzzle(world: &mut BrowserWorld) -> Result<()> {
+    open_home(world).await?;
+    choose_new_puzzle(world).await?;
+    see_new_puzzle(world).await
+}
+
 #[when(expr = "I enter the seed {string}")]
 async fn enter_seed(world: &mut BrowserWorld, seed: String) -> Result<()> {
+    world.browser().enter_seed(&seed).await
+}
+
+#[given(expr = "I have entered the seed {string}")]
+async fn setup_seed(world: &mut BrowserWorld, seed: String) -> Result<()> {
     let browser = world.browser();
-    browser.click_control("SeedInput").await?;
-    browser.type_text(&seed).await
+    browser.enter_seed(&seed).await?;
+    browser.wait_for_seed_input(&seed).await
+}
+
+#[given("the browser rejects clipboard reads")]
+async fn reject_clipboard_reads(world: &mut BrowserWorld) -> Result<()> {
+    world.browser().reject_clipboard_reads().await
+}
+
+#[when("I press Paste")]
+async fn press_paste(world: &mut BrowserWorld) -> Result<()> {
+    world.browser().press_paste().await
+}
+
+#[then("the browser attempted to read the clipboard once")]
+async fn see_clipboard_read(world: &mut BrowserWorld) -> Result<()> {
+    world.browser().wait_for_clipboard_read().await
+}
+
+#[then(expr = "the seed field displays {string}")]
+async fn see_seed_field(world: &mut BrowserWorld, seed: String) -> Result<()> {
+    world.browser().wait_for_seed_input(&seed).await
 }
 
 #[when("I choose Start")]

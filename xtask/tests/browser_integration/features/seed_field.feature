@@ -1,0 +1,10 @@
+Feature: Edit the seed on the New Puzzle screen
+  Scenario: Keep editing after a rejected paste
+    Given the New Puzzle screen is open
+    And I have entered the seed "example-seed"
+    And the browser rejects clipboard reads
+    When I press Paste
+    Then the browser attempted to read the clipboard once
+    And the seed field displays "example-seed"
+    When I type "x"
+    Then the seed field displays "example-seedx"
