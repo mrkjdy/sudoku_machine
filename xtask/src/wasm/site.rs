@@ -67,7 +67,7 @@ pub(super) fn build(
     }
     drop(build_lock);
 
-    for file in ["index.html", "restart-audio-context.js"] {
+    for file in ["index.html", "favicon.ico", "restart-audio-context.js"] {
         fs::copy(repo.join("site").join(file), site.path().join(file))?;
     }
     copy_assets(&repo.join("assets"), &site.path().join("assets"))?;
