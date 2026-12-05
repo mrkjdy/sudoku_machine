@@ -53,6 +53,18 @@ impl GameBrowser {
         caps.add_arg("--window-size=1024,900")?;
         if !headed {
             caps.add_arg("--headless=new")?;
+            #[cfg(target_os = "linux")]
+            {
+                // The WebGPU canvas needs a Vulkan backend even on GPU-less runners.
+                caps.add_arg("--use-angle=swiftshader")?;
+                caps.add_arg("--enable-unsafe-swiftshader")?;
+                caps.add_arg("--use-vulkan=swiftshader")?;
+                caps.add_arg("--enable-features=Vulkan")?;
+                if std::env::var_os("GITHUB_ACTIONS").is_some() {
+                    // Ubuntu's AppArmor profile does not cover the downloaded Chrome.
+                    caps.add_arg("--no-sandbox")?;
+                }
+            }
         }
         let artifacts = tempfile::Builder::new()
             .prefix("scenario-")
