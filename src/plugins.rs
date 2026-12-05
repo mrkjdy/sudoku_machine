@@ -1,3 +1,5 @@
+#[cfg(all(target_family = "wasm", feature = "browser-test-ui"))]
+pub mod browser_test_ui;
 pub mod common;
 pub mod fps;
 mod keyboard_navigation;
