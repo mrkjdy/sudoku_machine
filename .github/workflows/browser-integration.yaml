@@ -1,0 +1,70 @@
+name: Browser integration
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled]
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  browser-integration:
+    name: Browser integration
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'requires:integration-tests') ||
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'requires:integration-tests'))
+    concurrency:
+      group: browser-integration-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        uses: ./.github/actions/install-rust-toolchain
+        with:
+          profile: minimal
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cargo-downloads
+          cache-targets: false
+          cache-bin: false
+          cache-on-failure: true
+      - name: Cache wasm-bindgen tools
+        uses: actions/cache@v6
+        with:
+          path: target/wasm-bindgen-cli
+          key: wasm-bindgen-cli-integration-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Resolve Chrome for Testing version
+        id: chrome
+        shell: bash
+        run: |
+          chrome_version="$(cargo xtask wasm info --json | jq -er '.chrome')"
+          printf 'version=%s\n' "$chrome_version" >> "$GITHUB_OUTPUT"
+      - name: Cache Chrome for Testing
+        uses: actions/cache@v6
+        with:
+          path: target/chrome-for-testing
+          key: chrome-for-testing-rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.chrome.outputs.version }}
+      - name: Run packaged browser integration tests
+        id: suite
+        env:
+          CHROME_FOR_TESTING_VERSION: ${{ steps.chrome.outputs.version }}
+        run: cargo test --locked -p xtask --test browser_integration --features browser-integration-tests
+      - name: Upload browser screenshots
+        if: ${{ failure() && steps.suite.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-integration-screenshots-${{ github.run_attempt }}
+          path: target/browser-integration/**/*.png
+          if-no-files-found: ignore
+          retention-days: 7

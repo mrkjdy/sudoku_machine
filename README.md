@@ -135,6 +135,11 @@ each checkpoint screenshot path and captures `failure.png` before closing
 Chrome if a step fails. Cucumber reports the failed step with the expected
 and observed UI state for a failed assertion.
 
+GitHub Actions runs the suite when a pull request receives the
+`requires:integration-tests` label, on later updates while the label is present,
+and on every push to `main`. When the suite fails, the workflow uploads available
+screenshots in a `browser-integration-screenshots-*` artifact.
+
 #### Reading the live UI from WebDriver
 
 Run `cargo xtask wasm site serve --release --features browser-test-ui` and wait

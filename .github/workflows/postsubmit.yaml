@@ -12,6 +12,10 @@ jobs:
     name: Checks
     uses: ./.github/workflows/reusable-ci.yaml
 
+  browser-integration:
+    name: Browser integration
+    uses: ./.github/workflows/browser-integration.yaml
+
   builds:
     name: Platform builds
     uses: ./.github/workflows/build.yaml
