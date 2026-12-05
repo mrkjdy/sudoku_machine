@@ -1,6 +1,11 @@
 #[cfg(not(target_family = "wasm"))]
 use bevy::window::WindowMode;
-use bevy::{input_focus::InputDispatchPlugin, prelude::*, window::PresentMode};
+use bevy::{
+    asset::{AssetMetaCheck, AssetPlugin},
+    input_focus::InputDispatchPlugin,
+    prelude::*,
+    window::PresentMode,
+};
 #[cfg(debug_assertions)]
 use sudoku_machine::plugins::fps;
 use sudoku_machine::{
@@ -18,6 +23,11 @@ fn main() {
                 .build()
                 // TODO(#166): Restore Bevy dispatch when it preserves focus for each key in order.
                 .disable::<InputDispatchPlugin>()
+                .set(AssetPlugin {
+                    // All assets use loader defaults. Skip metadata requests in the browser.
+                    meta_check: AssetMetaCheck::Never,
+                    ..default()
+                })
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: APP_TITLE.into(),
