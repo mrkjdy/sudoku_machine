@@ -30,6 +30,8 @@ jobs:
         with:
           shared-key: rust-ci
           cache-bin: true
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          cmd-format: bash "${{ github.workspace }}/.github/scripts/rust-cache-command.sh" {0}
       - name: Install Linux dependencies
         id: dependencies
         uses: ./.github/actions/install-linux-dependencies

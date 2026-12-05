@@ -1,8 +1,8 @@
 name: "Install Rust Toolchain"
-description: "Install the pinned rust toolchain (from rust-toolchain.toml) using a minimal profile by default, then add optional targets/components. Exports RUSTUP_TOOLCHAIN to the job environment."
+description: "Install the configured Rust toolchain (from rust-toolchain.toml) using a minimal profile by default, then add optional targets/components. Exports RUSTUP_TOOLCHAIN to the job environment."
 inputs:
   toolchain:
-    description: "Optional explicit toolchain to install (e.g. '1.88.0' or 'stable'). If empty, resolved via `rustup show active-toolchain` (which reads rust-toolchain.toml)."
+    description: "Optional explicit toolchain to install (e.g. '1.88.0' or 'stable'). If empty, Rustup installs the active toolchain from rust-toolchain.toml."
     required: false
     default: ""
   profile:
@@ -36,46 +36,31 @@ runs:
           exit 1
         fi
 
-    - name: Resolve toolchain and export (Unix)
+    - name: Install and export toolchain (Unix)
       if: runner.os != 'Windows'
       shell: bash
+      env:
+        TOOLCHAIN_INPUT: ${{ inputs.toolchain }}
+        TOOLCHAIN_PROFILE: ${{ inputs.profile }}
+        TOOLCHAIN_FORCE: ${{ inputs.force }}
       run: |
         set -euo pipefail
-        if [ -n "${{ inputs.toolchain }}" ]; then
-          TOOLCHAIN="${{ inputs.toolchain }}"
-        else
-          # rustup show active-toolchain will pick up rust-toolchain.toml if present
-          TOOLCHAIN=$(rustup show active-toolchain 2>/dev/null | awk '{print $1}' || true)
-          if [ -z "$TOOLCHAIN" ]; then
-            TOOLCHAIN=stable
-          fi
+        args=(--profile "$TOOLCHAIN_PROFILE")
+        if [ "$TOOLCHAIN_FORCE" = "true" ]; then
+          args+=(--force)
+        fi
+        if [ -n "$TOOLCHAIN_INPUT" ]; then
+          args+=("$TOOLCHAIN_INPUT")
+        fi
+        rustup toolchain install "${args[@]}"
+
+        TOOLCHAIN="$TOOLCHAIN_INPUT"
+        if [ -z "$TOOLCHAIN" ]; then
+          TOOLCHAIN=$(rustup show active-toolchain)
+          TOOLCHAIN=${TOOLCHAIN%% *}
         fi
         echo "Resolved toolchain: $TOOLCHAIN"
         echo "RUSTUP_TOOLCHAIN=$TOOLCHAIN" >> "$GITHUB_ENV"
-
-    - name: Set rustup profile (Unix)
-      if: runner.os != 'Windows'
-      shell: bash
-      run: |
-        set -euo pipefail
-        rustup set profile "${{ inputs.profile }}" || true
-
-    - name: Install toolchain (Unix)
-      if: runner.os != 'Windows'
-      shell: bash
-      run: |
-        set -euo pipefail
-        # TOOLCHAIN variable comes from previous step via GITHUB_ENV; read it
-        TOOLCHAIN="${RUSTUP_TOOLCHAIN:-}"
-        if [ -z "$TOOLCHAIN" ]; then
-          echo "Toolchain unresolved"
-          exit 1
-        fi
-        if [ "${{ inputs.force }}" = "true" ]; then
-          rustup toolchain install --force "$TOOLCHAIN"
-        else
-          rustup toolchain install "$TOOLCHAIN"
-        fi
 
     - name: Add targets (Unix)
       if: runner.os != 'Windows' && inputs.targets != ''
@@ -113,44 +98,32 @@ runs:
           exit 1
         }
 
-    - name: Resolve toolchain and export (Windows)
+    - name: Install and export toolchain (Windows)
       if: runner.os == 'Windows'
       shell: pwsh
+      env:
+        TOOLCHAIN_INPUT: ${{ inputs.toolchain }}
+        TOOLCHAIN_PROFILE: ${{ inputs.profile }}
+        TOOLCHAIN_FORCE: ${{ inputs.force }}
       run: |
-        $toolchainInput = "${{ inputs.toolchain }}"
-        if ($toolchainInput -and $toolchainInput.Trim() -ne '') {
-          $TOOLCHAIN = $toolchainInput.Trim()
+        $installArgs = @('--profile', $env:TOOLCHAIN_PROFILE)
+        if ($env:TOOLCHAIN_FORCE -eq 'true') {
+          $installArgs += '--force'
         }
-        else {
-          # rustup show active-toolchain reads rust-toolchain.toml when present
-          $out = rustup show active-toolchain 2>$null
-          if ($out) {
-            $TOOLCHAIN = ($out -split '\s+')[0]
-          }
-          else {
-            $TOOLCHAIN = "stable"
-          }
+        $TOOLCHAIN = ("$env:TOOLCHAIN_INPUT").Trim()
+        if ($TOOLCHAIN) {
+          $installArgs += $TOOLCHAIN
+        }
+        rustup toolchain install @installArgs
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        if (-not $TOOLCHAIN) {
+          $activeToolchain = rustup show active-toolchain
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $TOOLCHAIN = ($activeToolchain -split '\s+')[0]
         }
         Write-Host "Resolved toolchain: $TOOLCHAIN"
         Add-Content -Path $env:GITHUB_ENV -Value "RUSTUP_TOOLCHAIN=$TOOLCHAIN"
-
-    - name: Set rustup profile (Windows)
-      if: runner.os == 'Windows'
-      shell: pwsh
-      run: |
-        rustup set profile "${{ inputs.profile }}" | Out-Null
-
-    - name: Install toolchain (Windows)
-      if: runner.os == 'Windows'
-      shell: pwsh
-      run: |
-        $TOOLCHAIN = $env:RUSTUP_TOOLCHAIN
-        if (-not $TOOLCHAIN) { Write-Error "Toolchain unresolved"; exit 1 }
-        if ("${{ inputs.force }}" -eq "true") {
-          rustup toolchain install --force $TOOLCHAIN
-        } else {
-          rustup toolchain install $TOOLCHAIN
-        }
 
     - name: Add targets (Windows)
       if: runner.os == 'Windows' && inputs.targets != ''
