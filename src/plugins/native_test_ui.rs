@@ -194,3 +194,77 @@ fn write_key(
     keyboard.write(event.clone());
     window_events.write(WindowEvent::KeyboardInput(event));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::window::WindowResolution;
+    use serde_json::json;
+
+    fn frame_messages<M: Message>(app: &App) -> Vec<&M> {
+        app.world()
+            .resource::<Messages<M>>()
+            .iter_current_update_messages()
+            .collect()
+    }
+
+    #[test]
+    fn click_converts_coordinates_and_separates_pointer_events_by_frame() {
+        let mut app = App::new();
+        app.init_resource::<TestInputQueue>()
+            .add_message::<WindowEvent>()
+            .add_message::<CursorMoved>()
+            .add_message::<MouseButtonInput>()
+            .add_message::<KeyboardInput>()
+            .add_systems(First, inject_input.after(MessageUpdateSystems));
+
+        let mut window = Window {
+            resolution: WindowResolution::new(1024, 900).with_scale_factor_override(2.0),
+            ..default()
+        };
+        window.set_cursor_position(Some(Vec2::new(20.0, 10.0)));
+        let window = app.world_mut().spawn((window, PrimaryWindow)).id();
+        let click = app.world_mut().register_system(click);
+        app.world_mut()
+            .run_system_with(click, Some(json!({ "x": 200, "y": 100 })))
+            .unwrap()
+            .unwrap();
+
+        app.update();
+        let moved = CursorMoved {
+            window,
+            position: Vec2::new(100.0, 50.0),
+            delta: Some(Vec2::new(80.0, 40.0)),
+        };
+        assert_eq!(frame_messages::<CursorMoved>(&app), [&moved]);
+        assert!(frame_messages::<MouseButtonInput>(&app).is_empty());
+        assert_eq!(
+            frame_messages::<WindowEvent>(&app),
+            [&WindowEvent::CursorMoved(moved)],
+        );
+        let window_state = app.world().get::<Window>(window).unwrap();
+        assert_eq!(window_state.cursor_position(), Some(Vec2::new(100.0, 50.0)));
+        assert_eq!(
+            window_state.physical_cursor_position(),
+            Some(Vec2::new(200.0, 100.0)),
+        );
+
+        for state in [ButtonState::Pressed, ButtonState::Released] {
+            app.update();
+            let button = MouseButtonInput {
+                window,
+                button: MouseButton::Left,
+                state,
+            };
+            assert!(frame_messages::<CursorMoved>(&app).is_empty());
+            assert_eq!(frame_messages::<MouseButtonInput>(&app), [&button]);
+            assert_eq!(
+                frame_messages::<WindowEvent>(&app),
+                [&WindowEvent::MouseButtonInput(button)],
+            );
+        }
+
+        app.update();
+        assert!(frame_messages::<WindowEvent>(&app).is_empty());
+    }
+}
