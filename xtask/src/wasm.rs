@@ -1,5 +1,5 @@
 mod bindgen;
-#[cfg(feature = "browser-integration-tests")]
+#[cfg(feature = "integration-tests")]
 pub mod browser_integration;
 mod site;
 

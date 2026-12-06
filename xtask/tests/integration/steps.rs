@@ -1,7 +1,7 @@
 use cucumber::{given, then, when, World};
 use xtask::Result;
 
-use crate::{game_ui::Game, GameSession};
+use crate::{game_ui::Game, session::GameSession};
 
 #[derive(Debug, Default, World)]
 pub(crate) struct GameWorld {
@@ -83,6 +83,16 @@ async fn click_cell(world: &mut GameWorld, row: usize, column: usize) -> Result<
 #[when(expr = "I type {string}")]
 async fn type_text(world: &mut GameWorld, text: String) -> Result<()> {
     world.game().type_text(&text).await
+}
+
+#[given(expr = "the clipboard contains {string}")]
+async fn set_clipboard_text(world: &mut GameWorld, text: String) -> Result<()> {
+    world.game().set_clipboard_text(&text).await
+}
+
+#[when("I press Paste")]
+async fn press_paste(world: &mut GameWorld) -> Result<()> {
+    world.game().press_paste().await
 }
 
 #[then(expr = "row {int}, column {int} displays {string}")]

@@ -31,7 +31,7 @@ fn main() {
         ..default()
     };
     #[cfg(all(not(target_family = "wasm"), feature = "native-test-ui"))]
-    let window = sudoku_machine::plugins::native_test_ui::test_window(window);
+    let window = sudoku_machine::plugins::test_ui::native::test_window(window);
 
     App::new()
         .add_plugins(
@@ -60,9 +60,9 @@ fn main() {
             ))]
             sudoku_machine::plugins::test_ui::test_ui_plugin,
             #[cfg(all(target_family = "wasm", feature = "browser-test-ui"))]
-            sudoku_machine::plugins::browser_test_ui::browser_test_ui_plugin,
+            sudoku_machine::plugins::test_ui::browser::browser_test_ui_plugin,
             #[cfg(all(not(target_family = "wasm"), feature = "native-test-ui"))]
-            sudoku_machine::plugins::native_test_ui::native_test_ui_plugin,
+            sudoku_machine::plugins::test_ui::native::native_test_ui_plugin,
             #[cfg(debug_assertions)]
             fps::fps_plugin,
         ))

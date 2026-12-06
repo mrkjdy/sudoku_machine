@@ -54,7 +54,7 @@ jobs:
         run: cargo test --workspace --locked
       - name: Run native UI hook tests
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
-        run: cargo test --locked -p sudoku_machine --features native-test-ui --lib plugins::native_test_ui::tests
+        run: cargo test --locked -p sudoku_machine --features native-test-ui --lib plugins::test_ui::native
       - name: Smoke-test benchmarks
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: cargo test --locked --bench '*' -- --test

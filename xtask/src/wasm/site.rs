@@ -1,5 +1,5 @@
 use super::{bindgen, TARGET, WEBGPU_FEATURE};
-use crate::Result;
+use crate::{cargo_build, Result};
 use axum::{
     extract::{ConnectInfo, Request},
     middleware::{self, Next},
@@ -7,7 +7,6 @@ use axum::{
 };
 use axum_server::tls_rustls::RustlsConfig;
 use semver::Version;
-use serde_json::Value;
 use std::{
     ffi::{OsStr, OsString},
     fs::{self, File},
@@ -76,15 +75,9 @@ pub(super) fn build(
 
 fn build_wasm(repo: &Path, cargo: &OsStr, options: &BuildOptions) -> Result<PathBuf> {
     let mut command = Command::new(cargo);
-    command.current_dir(repo).args([
-        "build",
-        "--locked",
-        "--target",
-        TARGET,
-        "--bin",
-        GAME,
-        "--message-format=json-render-diagnostics",
-    ]);
+    command
+        .current_dir(repo)
+        .args(["build", "--locked", "--target", TARGET]);
     if !options.webgl {
         command.args(["--features", WEBGPU_FEATURE]);
     }
@@ -94,21 +87,7 @@ fn build_wasm(repo: &Path, cargo: &OsStr, options: &BuildOptions) -> Result<Path
     if let Some(features) = &options.features {
         command.arg("--features").arg(features);
     }
-    let output = command.stderr(Stdio::inherit()).output()?;
-    if !output.status.success() {
-        return Err(format!("Could not build the Wasm game ({})", output.status).into());
-    }
-
-    let messages = String::from_utf8(output.stdout)?;
-    for line in messages.lines() {
-        let message: Value = serde_json::from_str(line)?;
-        if message["reason"] == "compiler-artifact" && message["target"]["name"] == GAME {
-            if let Some(executable) = message["executable"].as_str() {
-                return Ok(PathBuf::from(executable));
-            }
-        }
-    }
-    Err("Cargo did not report the Wasm game executable".into())
+    cargo_build::game_executable(&mut command)
 }
 
 fn copy_assets(source: &Path, destination: &Path) -> Result<()> {

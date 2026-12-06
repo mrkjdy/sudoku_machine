@@ -27,5 +27,10 @@ runww = "xtask wasm site serve"
 testww = "xtask wasm test"
 clippyww = "clippy --target wasm32-unknown-unknown --features bevy/webgpu"
 
+# Integration tests
+int = "test --locked -p xtask --test integration --features integration-tests --"
+intb = "test --locked -p xtask --test integration --features integration-tests -- --backend browser"
+intn = "test --locked -p xtask --test integration --features integration-tests -- --backend native"
+
 # Project development tasks
 xtask = "run --quiet --locked -p xtask --"

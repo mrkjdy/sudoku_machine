@@ -5,13 +5,13 @@ edition = "2021"
 publish = false
 
 [features]
-browser-integration-tests = ["dep:clap", "dep:cucumber", "dep:thirtyfour", "tokio/time"]
+integration-tests = ["dep:clap", "dep:cucumber", "dep:reqwest", "dep:thirtyfour", "tokio/process", "tokio/time"]
 
 [[test]]
-name = "browser_integration"
-path = "tests/integration/browser_main.rs"
+name = "integration"
+path = "tests/integration/main.rs"
 harness = false
-required-features = ["browser-integration-tests"]
+required-features = ["integration-tests"]
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
@@ -19,6 +19,7 @@ axum-server = { version = "0.9", features = ["tls-rustls-ring"] }
 chrome-for-testing-manager = { version = "0.15", default-features = false, features = ["rustls-no-provider"] }
 clap = { version = "4", features = ["derive"], optional = true }
 cucumber = { version = "0.23", optional = true }
+reqwest = { version = "0.13", default-features = false, features = ["json"], optional = true }
 rootcause = "0.13"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 semver = "1"

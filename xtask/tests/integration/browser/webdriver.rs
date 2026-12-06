@@ -66,21 +66,29 @@ impl GameBrowser {
     }
 
     pub(super) async fn reject_clipboard_reads(&self) -> Result<()> {
+        self.mock_clipboard_reads(None).await
+    }
+
+    async fn mock_clipboard_reads(&self, text: Option<&str>) -> Result<()> {
         self.driver
             .execute(
                 r#"
+                    const [text] = arguments;
                     Object.defineProperty(navigator, "clipboard", {
                         configurable: true,
                         value: {
                             readAttempts: 0,
-                            readText() {
+                            async readText() {
                                 this.readAttempts++;
-                                return Promise.reject(new DOMException("Test rejection", "NotAllowedError"));
+                                if (text === null) {
+                                    throw new DOMException("Test rejection", "NotAllowedError");
+                                }
+                                return text;
                             },
                         },
                     });
                 "#,
-                vec![],
+                vec![json!(text)],
             )
             .await?;
         Ok(())
@@ -95,22 +103,6 @@ impl GameBrowser {
             Ok(result.json().clone())
         })
         .await
-    }
-
-    pub(super) async fn press_paste(&self) -> Result<()> {
-        let modifier = char::from(if cfg!(target_os = "macos") {
-            Key::Meta
-        } else {
-            Key::Control
-        });
-        self.driver
-            .action_chain()
-            .key_down(modifier)
-            .send_keys("v")
-            .key_up(modifier)
-            .perform()
-            .await?;
-        Ok(())
     }
 
     async fn send_keys(&self, keys: impl Into<TypingData>) -> Result<()> {
@@ -154,6 +146,12 @@ impl GameBrowser {
         Ok(())
     }
 
+    pub(crate) async fn save_failure_artifacts(&self, scenario: &str) {
+        if let Err(error) = self.screenshot("failure.png").await {
+            eprintln!("Could not save screenshot for {scenario:?}: {error}");
+        }
+    }
+
     pub(crate) async fn close(self) -> Result<()> {
         self.driver.quit().await?;
         Ok(())
@@ -171,6 +169,26 @@ impl Game for GameBrowser {
 
     async fn type_text(&self, text: &str) -> Result<()> {
         self.send_keys(text).await
+    }
+
+    async fn set_clipboard_text(&self, text: &str) -> Result<()> {
+        self.mock_clipboard_reads(Some(text)).await
+    }
+
+    async fn press_paste(&self) -> Result<()> {
+        let modifier = char::from(if cfg!(target_os = "macos") {
+            Key::Meta
+        } else {
+            Key::Control
+        });
+        self.driver
+            .action_chain()
+            .key_down(modifier)
+            .send_keys("v")
+            .key_up(modifier)
+            .perform()
+            .await?;
+        Ok(())
     }
 
     async fn press_escape(&self) -> Result<()> {

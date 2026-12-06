@@ -14,6 +14,8 @@ use web_sys::{console, DomException, Event};
 #[derive(Resource, Default)]
 pub struct ClipboardResource {
     native_clipboard: Option<arboard::Clipboard>,
+    #[cfg(feature = "native-test-ui")]
+    test_paste_text: Option<String>,
 }
 
 #[cfg(target_family = "wasm")]
@@ -188,9 +190,19 @@ impl ClipboardResource {
         }
     }
 
+    #[cfg(all(not(target_family = "wasm"), feature = "native-test-ui"))]
+    pub(in crate::plugins) fn set_test_paste_text(&mut self, text: String) {
+        self.test_paste_text = Some(text);
+    }
+
     /// Reads text from the desktop clipboard.
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn native_read_text(&mut self) -> Option<String> {
+        #[cfg(feature = "native-test-ui")]
+        if let Some(text) = &self.test_paste_text {
+            return Some(text.clone());
+        }
+
         match self
             .native_clipboard()
             .and_then(arboard::Clipboard::get_text)
