@@ -1,13 +1,17 @@
-use bevy::{input::keyboard::Key, input_focus::InputFocus, prelude::*};
+use accesskit::{Node as AccessKitNode, Role};
+use bevy::{
+    a11y::AccessibilityNode,
+    input::keyboard::Key,
+    input_focus::InputFocus,
+    picking::{hover::Hovered, Pickable},
+    prelude::*,
+    ui::FocusPolicy,
+};
 
-use crate::plugins::common::{
-    theme::{
-        button::ThemedButton,
-        focus::{FocusOutline, PointerFocusable},
-        node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
-        text::{ThemedFontWeight, ThemedTextColor},
-    },
-    Interaction,
+use crate::plugins::common::theme::{
+    focus::{FocusOutline, PointerFocusable},
+    node::{ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
+    text::{ThemedFontWeight, ThemedTextColor},
 };
 
 #[derive(Default, Clone)]
@@ -15,31 +19,27 @@ pub struct PuzzleCellBundleOptions {
     pub label: String,
     pub font_size: f32,
     pub given: bool,
+    pub position: PuzzleCellPosition,
     pub cell_node: Node,
     pub text_node: Node,
 }
 
-// TODO(#167): Replace the legacy Interaction with explicit cell interaction handling.
 #[derive(Component)]
 #[require(
-    ThemedButton,
     PointerFocusable,
+    Pickable,
+    Hovered,
     Node,
-    Interaction,
+    FocusPolicy::Block,
     BorderColor,
     FocusOutline,
-    ThemedBackgroundColor,
     ThemedBorderColor,
     ThemedBorderRadius,
     ThemedBorderRect
 )]
 pub struct PuzzleCell;
 
-#[derive(Component)]
-pub struct PuzzleCellNeighborHighlight {
-    pub previous: Color,
-}
-
+pub(in crate::plugins) const PUZZLE_BOARD_LABEL: &str = "Sudoku board";
 pub const PUZZLE_CELL_NEIGHBOR_HIGHLIGHT_COLOR: Color = Color::srgba(0.45, 0.55, 0.95, 0.35);
 
 #[derive(Component, Clone, Copy, PartialEq, Eq, Default)]
@@ -104,6 +104,7 @@ pub fn puzzle_cell_bundle(options: PuzzleCellBundleOptions) -> impl Bundle {
         label,
         font_size,
         given,
+        position,
         mut cell_node,
         mut text_node,
     } = options;
@@ -131,14 +132,26 @@ pub fn puzzle_cell_bundle(options: PuzzleCellBundleOptions) -> impl Bundle {
         FocusOutline::transparent()
     };
 
+    let kind = PuzzleCellKind::from(given);
+    let mut accessible = AccessKitNode::new(Role::GridCell);
+    accessible.set_row_index(position.row);
+    accessible.set_column_index(position.col);
+    if given {
+        accessible.set_read_only();
+    }
+    update_accessible_value(&mut accessible, position, kind, &label);
+
     (
         PuzzleCell,
-        PuzzleCellKind::from(given),
+        kind,
+        position,
+        AccessibilityNode(accessible),
         focus_outline,
         BorderColor::DEFAULT,
         cell_node,
         children![(
             PuzzleCellValue,
+            Pickable::IGNORE,
             Text::from(label),
             TextFont::from_font_size(font_size),
             weight,
@@ -146,6 +159,26 @@ pub fn puzzle_cell_bundle(options: PuzzleCellBundleOptions) -> impl Bundle {
             text_node,
         )],
     )
+}
+
+fn update_accessible_value(
+    node: &mut AccessKitNode,
+    position: PuzzleCellPosition,
+    kind: PuzzleCellKind,
+    value: &str,
+) {
+    let value = if value.is_empty() { "Empty" } else { value };
+    let read_only = if kind == PuzzleCellKind::Given {
+        ", read-only"
+    } else {
+        ""
+    };
+    node.set_label(format!(
+        "Row {}, column {}, {value}{read_only}",
+        position.row + 1,
+        position.col + 1,
+    ));
+    node.set_value(value);
 }
 
 impl From<bool> for PuzzleCellKind {
@@ -192,6 +225,7 @@ pub(in crate::plugins) struct PuzzleCellKeyboard<'w, 's> {
             &'static PuzzleCellPosition,
             &'static PuzzleCellKind,
             &'static Children,
+            &'static mut AccessibilityNode,
         ),
     >,
     values: Query<'w, 's, &'static mut Text, With<PuzzleCellValue>>,
@@ -203,7 +237,9 @@ impl PuzzleCellKeyboard<'_, '_> {
         let Some(edit) = key_to_cell_edit(key) else {
             return false;
         };
-        let Ok((&position, &PuzzleCellKind::Editable, children)) = self.cells.get(cell) else {
+        let Ok((&position, &PuzzleCellKind::Editable, children, mut accessible)) =
+            self.cells.get_mut(cell)
+        else {
             return false;
         };
         let Some(value_entity) = children.iter().find(|child| self.values.contains(*child)) else {
@@ -221,6 +257,7 @@ impl PuzzleCellKeyboard<'_, '_> {
                 None
             }
         };
+        update_accessible_value(&mut accessible, position, PuzzleCellKind::Editable, &text.0);
         self.edits.write(PuzzleCellEdited {
             entity: cell,
             position,

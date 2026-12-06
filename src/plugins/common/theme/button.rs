@@ -8,7 +8,6 @@ use bevy::{
 };
 
 use super::{focus::PointerFocusable, node::ThemedBackgroundColor, Theme};
-use crate::plugins::common::bundles::puzzle_cell::PuzzleCellKind;
 use crate::plugins::common::Interaction;
 
 /// Preserves the legacy UI button's hit testing, interaction colors, and accessible role.
@@ -61,18 +60,14 @@ fn sync_button_accessible_labels(
 fn themed_button_interaction_system(
     theme: Res<Theme>,
     mut themed_button_query: Query<
-        (&mut BackgroundColor, &Interaction, Option<&PuzzleCellKind>),
+        (&mut BackgroundColor, &Interaction),
         (
             Changed<Interaction>,
             (With<ThemedBackgroundColor>, With<ThemedButton>),
         ),
     >,
 ) {
-    for (mut background_color, interaction, kind) in &mut themed_button_query {
-        if kind.is_some_and(|k| matches!(k, PuzzleCellKind::Given)) {
-            *background_color = theme.puzzle_given_background;
-            continue;
-        }
+    for (mut background_color, interaction) in &mut themed_button_query {
         *background_color = match *interaction {
             Interaction::None => theme.button_normal_background,
             Interaction::Hovered => theme.button_hovered_background,
@@ -102,11 +97,7 @@ fn activate_on_primary_press(
 mod tests {
     use super::*;
     use crate::plugins::{
-        common::{
-            bundles::puzzle_cell::{puzzle_cell_bundle, PuzzleCellBundleOptions},
-            svg::icon_label,
-            theme::focus::focus_plugin,
-        },
+        common::{svg::icon_label, theme::focus::focus_plugin},
         keyboard_navigation::keyboard_navigation_plugin,
         nav::nav_button_bundle,
     };
@@ -225,21 +216,9 @@ mod tests {
                 children![Text::new("example-seed"), icon_label("Copy seed")],
             ))
             .id();
-        let cell = world
-            .spawn(puzzle_cell_bundle(PuzzleCellBundleOptions {
-                label: "5".into(),
-                ..default()
-            }))
-            .id();
-
         app.update();
 
-        for (entity, label) in [
-            (start, "Start"),
-            (back, "Back"),
-            (copy_seed, "Copy seed"),
-            (cell, "5"),
-        ] {
+        for (entity, label) in [(start, "Start"), (back, "Back"), (copy_seed, "Copy seed")] {
             let node = app.world().get::<AccessibilityNode>(entity).unwrap();
             assert_eq!(node.role(), Role::Button);
             assert_eq!(node.label(), Some(label));

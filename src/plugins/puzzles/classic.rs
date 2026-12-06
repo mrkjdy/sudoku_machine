@@ -1,10 +1,11 @@
-use bevy::{ecs::spawn::SpawnIter, prelude::*};
+use accesskit::{Node as AccessKitNode, Role};
+use bevy::{a11y::AccessibilityNode, ecs::spawn::SpawnIter, prelude::*};
 
 use crate::{
     plugins::{
         common::{
             bundles::puzzle_cell::{
-                puzzle_cell_bundle, PuzzleCellBundleOptions, PuzzleCellPosition,
+                puzzle_cell_bundle, PuzzleCellBundleOptions, PuzzleCellPosition, PUZZLE_BOARD_LABEL,
             },
             theme::node::{
                 ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect,
@@ -86,17 +87,13 @@ fn row_bundle(options: RowBundleOptions) -> impl Bundle {
             label,
             font_size,
             given,
+            position: PuzzleCellPosition { row, col },
             cell_node: Node {
                 border: UiRect::all(Val::Px(2.0)),
                 ..default()
             },
             text_node: default(),
         };
-        let cell_bundle = (
-            PuzzleCellPosition { row, col },
-            puzzle_cell_bundle(cell_options),
-        );
-
         let cell_width = 100.0 / NUM_COLS as f32;
 
         (
@@ -109,11 +106,16 @@ fn row_bundle(options: RowBundleOptions) -> impl Bundle {
                 ..default()
             },
             ThemedBorderColor,
-            children![cell_bundle],
+            // Bevy connects accessibility nodes through their immediate parents.
+            // AccessKit exposes the separator wrapper's children under the row.
+            AccessibilityNode(AccessKitNode::new(Role::GenericContainer)),
+            children![puzzle_cell_bundle(cell_options)],
         )
     });
 
     let row_height = 100.0 / NUM_ROWS as f32;
+    let mut accessible = AccessKitNode::new(Role::Row);
+    accessible.set_row_index(row);
 
     (
         Node {
@@ -124,6 +126,7 @@ fn row_bundle(options: RowBundleOptions) -> impl Bundle {
             align_items: AlignItems::Stretch,
             ..node
         },
+        AccessibilityNode(accessible),
         Children::spawn(SpawnIter(cell_bundles)),
     )
 }
@@ -131,6 +134,10 @@ fn row_bundle(options: RowBundleOptions) -> impl Bundle {
 #[must_use]
 pub fn classic_puzzle_bundle(grid: ClassicGrid) -> impl Bundle {
     let font_size = 36.0;
+    let mut accessible = AccessKitNode::new(Role::Grid);
+    accessible.set_label(PUZZLE_BOARD_LABEL);
+    accessible.set_row_count(NUM_ROWS);
+    accessible.set_column_count(NUM_COLS);
 
     let row_bundles = grid.0.into_iter().enumerate().map(move |(row, row_cells)| {
         row_bundle(RowBundleOptions {
@@ -151,6 +158,7 @@ pub fn classic_puzzle_bundle(grid: ClassicGrid) -> impl Bundle {
             aspect_ratio: Some(1.0),
             ..default()
         },
+        AccessibilityNode(accessible),
         ThemedBackgroundColor,
         ThemedBorderColor,
         ThemedBorderRadius,

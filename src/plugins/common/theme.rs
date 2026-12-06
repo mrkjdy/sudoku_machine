@@ -23,8 +23,8 @@ pub struct Theme {
     border_color: Color,
     border_radius: BorderRadius,
     button_normal_background: BackgroundColor, // (not hovered or pressed)
-    button_hovered_background: BackgroundColor,
-    button_pressed_background: BackgroundColor,
+    pub(in crate::plugins) button_hovered_background: BackgroundColor,
+    pub(in crate::plugins) button_pressed_background: BackgroundColor,
     puzzle_given_background: BackgroundColor,
 }
 
