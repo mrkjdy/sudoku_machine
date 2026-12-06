@@ -100,10 +100,10 @@ Choose the smallest test that covers the behavior you changed.
   browser APIs. See the [clipboard retry tests](src/plugins/common/clipboard.rs)
   and the [Wasm test commands](#browser-tests-for-wasm).
 - Use a component Gherkin scenario for a player-visible outcome within one
-  screen or widget. The [rejected seed paste scenario](xtask/tests/browser_integration/features/seed_field.feature)
+  screen or widget. The [rejected seed paste scenario](xtask/tests/integration/features/seed_field.feature)
   checks that the seed field stays editable when a clipboard read is rejected.
 - Use an end-to-end Gherkin scenario when the check needs the packaged game,
-  browser input, and the full player flow. The [seeded gameplay scenario](xtask/tests/browser_integration/features/seeded_gameplay.feature)
+  platform input, and the full player flow. The [seeded gameplay scenario](xtask/tests/integration/features/seeded_gameplay.feature)
   starts a puzzle with a known seed, enters a digit, and returns Home with Escape.
 
 Run either kind of Gherkin scenario with the
@@ -154,6 +154,11 @@ runner stages and serves the WebGPU release with `browser-test-ui` once per
 run. It uses the same Chrome for Testing setup and `CHROME_FOR_TESTING_VERSION`
 override as `cargo testww`, with a fresh browser session for each scenario.
 
+Use `@browser` for scenarios that require a browser and `@native` for
+scenarios that require the desktop game. Omit both platform tags for scenarios
+that work on either platform. The browser runner skips `@native` scenarios even
+when selecting scenarios with `--name` or `--tags`.
+
 Screenshots are saved under `target/browser-integration/`. The runner prints
 each checkpoint screenshot path and captures `failure.png` before closing
 Chrome if a step fails. Cucumber reports the failed step with the expected
@@ -167,7 +172,8 @@ screenshots in a `browser-integration-screenshots-*` artifact.
 #### Running an ad hoc browser flow
 
 From the repository root, write a temporary `.feature` file using the
-[existing Rust steps](xtask/tests/browser_integration/main.rs). Pass a quoted
+[shared Rust steps](xtask/tests/integration/steps.rs) or
+[browser-specific steps](xtask/tests/integration/browser/steps.rs). Pass a quoted
 glob to `--input` so Cucumber selects the temporary feature file.
 
 ```sh

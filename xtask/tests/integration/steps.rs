@@ -1,0 +1,111 @@
+use cucumber::{given, then, when, World};
+use xtask::Result;
+
+use crate::{game_ui::Game, GameSession};
+
+#[derive(Debug, Default, World)]
+pub(crate) struct GameWorld {
+    pub(crate) game: Option<GameSession>,
+}
+
+impl GameWorld {
+    pub(crate) fn game(&self) -> &GameSession {
+        self.game.as_ref().expect("the scenario has a game session")
+    }
+}
+
+#[given("the game is open on Home")]
+async fn open_home(world: &mut GameWorld) -> Result<()> {
+    let game = world.game();
+    game.open().await?;
+    game.wait_for_screen("Home").await
+}
+
+#[when("I choose New Puzzle")]
+async fn choose_new_puzzle(world: &mut GameWorld) -> Result<()> {
+    world.game().click_control("NewPuzzle").await
+}
+
+#[then("the New Puzzle screen is shown")]
+async fn see_new_puzzle(world: &mut GameWorld) -> Result<()> {
+    world.game().wait_for_screen("NewPuzzle").await
+}
+
+#[given("the New Puzzle screen is open")]
+async fn open_new_puzzle(world: &mut GameWorld) -> Result<()> {
+    open_home(world).await?;
+    choose_new_puzzle(world).await?;
+    see_new_puzzle(world).await
+}
+
+#[when(expr = "I enter the seed {string}")]
+async fn enter_seed(world: &mut GameWorld, seed: String) -> Result<()> {
+    world.game().enter_seed(&seed).await
+}
+
+#[given(expr = "I have entered the seed {string}")]
+async fn setup_seed(world: &mut GameWorld, seed: String) -> Result<()> {
+    let game = world.game();
+    game.enter_seed(&seed).await?;
+    game.wait_for_seed_input(&seed).await
+}
+
+#[then(expr = "the seed field displays {string}")]
+async fn see_seed_field(world: &mut GameWorld, seed: String) -> Result<()> {
+    world.game().wait_for_seed_input(&seed).await
+}
+
+#[when("I choose Start")]
+async fn choose_start(world: &mut GameWorld) -> Result<()> {
+    world.game().click_control("Start").await
+}
+
+#[then(regex = r"^the (Game|Home) screen is shown$")]
+async fn see_screen(world: &mut GameWorld, screen: String) -> Result<()> {
+    world.game().wait_for_screen(&screen).await
+}
+
+#[then(expr = "the seed {string} is displayed")]
+async fn see_seed(world: &mut GameWorld, seed: String) -> Result<()> {
+    world.game().wait_for_game_seed(&seed).await
+}
+
+#[then(expr = "row {int}, column {int} is empty")]
+async fn see_empty_cell(world: &mut GameWorld, row: usize, column: usize) -> Result<()> {
+    world.game().wait_for_cell_text(row, column, "").await
+}
+
+#[when(expr = "I click row {int}, column {int}")]
+async fn click_cell(world: &mut GameWorld, row: usize, column: usize) -> Result<()> {
+    world.game().click_cell(row, column).await
+}
+
+#[when(expr = "I type {string}")]
+async fn type_text(world: &mut GameWorld, text: String) -> Result<()> {
+    world.game().type_text(&text).await
+}
+
+#[then(expr = "row {int}, column {int} displays {string}")]
+async fn see_cell_text(
+    world: &mut GameWorld,
+    row: usize,
+    column: usize,
+    text: String,
+) -> Result<()> {
+    world.game().wait_for_cell_text(row, column, &text).await
+}
+
+#[when("I press Escape")]
+async fn press_escape(world: &mut GameWorld) -> Result<()> {
+    world.game().press_escape().await
+}
+
+#[then("no cell has focus")]
+async fn see_no_cell_focus(world: &mut GameWorld) -> Result<()> {
+    world.game().wait_for_focus_clear().await
+}
+
+#[then("I capture a checkpoint")]
+async fn capture_checkpoint(world: &mut GameWorld) -> Result<()> {
+    world.game().capture_checkpoint().await
+}

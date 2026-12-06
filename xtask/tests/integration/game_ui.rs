@@ -1,0 +1,177 @@
+use std::time::Duration;
+
+use serde_json::{json, Value};
+use tokio::time::{sleep, Instant};
+use xtask::Result;
+
+const SCREEN: &str =
+    "bevy_state::state::resources::State<sudoku_machine::plugins::screens::ScreenState>";
+const FOCUS: &str = "bevy_input_focus::InputFocus";
+const CONTROL: &str = "sudoku_machine::plugins::browser_test_ui::UiControl";
+const BOUNDS: &str = "sudoku_machine::plugins::browser_test_ui::UiBounds";
+const SEED_INPUT_VALUE: &str = "sudoku_machine::plugins::browser_test_ui::SeedInputValue";
+const GAME_SEED_LABEL: &str = "sudoku_machine::plugins::browser_test_ui::GameSeedLabel";
+const CELL_POSITION: &str =
+    "sudoku_machine::plugins::common::bundles::puzzle_cell::PuzzleCellPosition";
+const CELL_VALUE: &str = "sudoku_machine::plugins::common::bundles::puzzle_cell::PuzzleCellValue";
+const CHILD_OF: &str = "bevy_ecs::hierarchy::ChildOf";
+const TEXT: &str = "bevy_ui::widget::text::Text";
+pub(crate) const UI_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+#[derive(PartialEq)]
+pub(crate) struct TargetBounds {
+    pub(crate) entity: u64,
+    pub(crate) bounds: Value,
+}
+
+pub(crate) trait Game {
+    async fn open(&self) -> Result<()>;
+    async fn type_text(&self, text: &str) -> Result<()>;
+    async fn press_escape(&self) -> Result<()>;
+    async fn capture_checkpoint(&self) -> Result<()>;
+    async fn click_target(&self, label: &str, component: &str, value: Value) -> Result<()>;
+    async fn brp_request(&self, method: &str, params: Value) -> Result<Value>;
+
+    async fn wait_for_screen(&self, expected: &str) -> Result<()> {
+        wait_for_ui("screen", json!(expected), async || {
+            let result = self
+                .brp_request("world.get_resources", json!({ "resource": SCREEN }))
+                .await?;
+            Ok(result["value"].clone())
+        })
+        .await
+    }
+
+    async fn wait_for_game_seed(&self, expected: &str) -> Result<()> {
+        wait_for_ui("game seed", json!(expected), async || {
+            let rows = self.query(&[TEXT], &[GAME_SEED_LABEL]).await?;
+            let [label] = rows.as_slice() else {
+                return Err(format!("Expected one game seed label, found {}", rows.len()).into());
+            };
+            Ok(label["components"][TEXT].clone())
+        })
+        .await
+    }
+
+    async fn wait_for_seed_input(&self, expected: &str) -> Result<()> {
+        wait_for_ui("seed field", json!(expected), async || {
+            let rows = self.query(&[CONTROL, SEED_INPUT_VALUE], &[]).await?;
+            let input = matching_row(&rows, CONTROL, &json!("SeedInput"), "seed field")?;
+            Ok(input["components"][SEED_INPUT_VALUE].clone())
+        })
+        .await
+    }
+
+    async fn wait_for_cell_text(&self, row: usize, column: usize, expected: &str) -> Result<()> {
+        let position = cell_position(row, column)?;
+        let cell = format!("row {row}, column {column}");
+        wait_for_ui(&format!("text at {cell}"), json!(expected), async || {
+            let cells = self.query(&[CELL_POSITION], &[]).await?;
+            let target = matching_row(&cells, CELL_POSITION, &position, &cell)?;
+            let values = self.query(&[CHILD_OF, TEXT], &[CELL_VALUE]).await?;
+            let value = matching_row(&values, CHILD_OF, &target["entity"], "cell text")?;
+            Ok(value["components"][TEXT].clone())
+        })
+        .await
+    }
+
+    async fn wait_for_focus_clear(&self) -> Result<()> {
+        wait_for_ui("focused entity", Value::Null, async || {
+            let result = self
+                .brp_request("world.get_resources", json!({ "resource": FOCUS }))
+                .await?;
+            result
+                .pointer("/value/current_focus")
+                .cloned()
+                .ok_or_else(|| format!("Missing current focus in {result}").into())
+        })
+        .await
+    }
+
+    async fn enter_seed(&self, seed: &str) -> Result<()> {
+        self.click_control("SeedInput").await?;
+        self.type_text(seed).await
+    }
+
+    async fn click_control(&self, control: &str) -> Result<()> {
+        self.click_target(control, CONTROL, json!(control)).await
+    }
+
+    async fn click_cell(&self, row: usize, column: usize) -> Result<()> {
+        self.click_target(
+            &format!("row {row}, column {column}"),
+            CELL_POSITION,
+            cell_position(row, column)?,
+        )
+        .await
+    }
+
+    async fn query(&self, components: &[&str], with: &[&str]) -> Result<Vec<Value>> {
+        let rows = self
+            .brp_request(
+                "world.query",
+                json!({
+                    "data": { "components": components },
+                    "filter": { "with": with },
+                    "strict": true,
+                }),
+            )
+            .await?;
+        Ok(serde_json::from_value(rows)?)
+    }
+
+    async fn target_bounds(
+        &self,
+        label: &str,
+        component: &str,
+        value: &Value,
+    ) -> Result<TargetBounds> {
+        let rows = self.query(&[component, BOUNDS], &[]).await?;
+        let target = matching_row(&rows, component, value, label)?;
+        Ok(TargetBounds {
+            entity: target["entity"].as_u64().ok_or("Missing entity ID")?,
+            bounds: target["components"][BOUNDS].clone(),
+        })
+    }
+}
+
+fn cell_position(row: usize, column: usize) -> Result<Value> {
+    let row = row.checked_sub(1).ok_or("Row numbers start at 1")?;
+    let col = column.checked_sub(1).ok_or("Column numbers start at 1")?;
+    Ok(json!({ "row": row, "col": col }))
+}
+
+fn matching_row<'a>(
+    rows: &'a [Value],
+    component: &str,
+    expected: &Value,
+    label: &str,
+) -> Result<&'a Value> {
+    let mut matches = rows
+        .iter()
+        .filter(|row| &row["components"][component] == expected);
+    matches
+        .next()
+        .filter(|_| matches.next().is_none())
+        .ok_or_else(|| format!("Expected exactly one match for {label:?} with {expected}").into())
+}
+
+pub(crate) async fn wait_for_ui(
+    label: &str,
+    expected: Value,
+    mut read: impl AsyncFnMut() -> Result<Value>,
+) -> Result<()> {
+    let deadline = Instant::now() + UI_TIMEOUT;
+    loop {
+        let observed = match read().await {
+            Ok(value) if value == expected => return Ok(()),
+            Ok(value) => value.to_string(),
+            Err(error) => error.to_string(),
+        };
+        if Instant::now() >= deadline {
+            return Err(format!("Expected {label} to be {expected}, observed {observed}").into());
+        }
+        sleep(POLL_INTERVAL).await;
+    }
+}

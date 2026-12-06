@@ -9,7 +9,7 @@ browser-integration-tests = ["dep:clap", "dep:cucumber", "dep:thirtyfour", "toki
 
 [[test]]
 name = "browser_integration"
-path = "tests/browser_integration/main.rs"
+path = "tests/integration/browser_main.rs"
 harness = false
 required-features = ["browser-integration-tests"]
 
