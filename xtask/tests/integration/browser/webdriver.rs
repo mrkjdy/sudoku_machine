@@ -105,9 +105,92 @@ impl GameBrowser {
         .await
     }
 
-    async fn send_keys(&self, keys: impl Into<TypingData>) -> Result<()> {
+    pub(super) async fn send_keys(&self, keys: impl Into<TypingData>) -> Result<()> {
         self.driver.action_chain().send_keys(keys).perform().await?;
         Ok(())
+    }
+
+    pub(super) async fn wait_for_accessible_grid(&self, rows: usize, cols: usize) -> Result<()> {
+        self.driver
+            .cdp()
+            .send_raw("Accessibility.enable", ())
+            .await?;
+        wait_for_ui(
+            "accessible Sudoku grid row widths",
+            json!(vec![cols; rows]),
+            async || {
+                let nodes = self.accessibility_nodes().await?;
+                let grid = sudoku_grid(&nodes).ok_or("Chrome did not expose a Sudoku grid")?;
+                let row_widths: Vec<_> = accessible_children(&nodes, grid, "row")
+                    .map(|row| accessible_children(&nodes, row, "gridcell").count())
+                    .collect();
+                Ok(json!(row_widths))
+            },
+        )
+        .await
+    }
+
+    pub(super) async fn wait_for_accessible_cell(
+        &self,
+        expected: Option<(&str, bool)>,
+    ) -> Result<()> {
+        let expected = expected.map(
+            |(name, read_only)| json!({ "role": "gridcell", "name": name, "read_only": read_only }),
+        );
+        wait_for_ui(
+            "active cell in Chrome's accessibility tree",
+            json!(expected),
+            async || {
+                let nodes = self.accessibility_nodes().await?;
+                let grid = sudoku_grid(&nodes).ok_or("Chrome did not expose a Sudoku grid")?;
+                if ax_property(grid, "focused").and_then(|value| value["value"].as_bool())
+                    != Some(true)
+                {
+                    return Err("The accessible Sudoku grid does not have browser focus".into());
+                }
+                let Some(active) = ax_property(grid, "activedescendant") else {
+                    return Ok(Value::Null);
+                };
+                let id = active
+                    .pointer("/relatedNodes/0/backendDOMNodeId")
+                    .and_then(Value::as_u64)
+                    .ok_or("Chrome did not report a node ID for the active descendant")?;
+                let cell = nodes
+                    .iter()
+                    .find(|node| {
+                        node["ignored"] == false && node["backendDOMNodeId"].as_u64() == Some(id)
+                    })
+                    .ok_or(
+                        "Chrome did not expose the active descendant in the accessibility tree",
+                    )?;
+                Ok(json!({
+                    "role": cell["role"]["value"],
+                    "name": cell["name"]["value"],
+                    "read_only": ax_property(cell, "readonly")
+                        .and_then(|value| value["value"].as_bool())
+                        .unwrap_or(false),
+                }))
+            },
+        )
+        .await
+    }
+
+    pub(super) async fn wait_for_accessible_grid_to_close(&self) -> Result<()> {
+        wait_for_ui("accessible Sudoku grid present", json!(false), async || {
+            Ok(json!(
+                sudoku_grid(&self.accessibility_nodes().await?).is_some()
+            ))
+        })
+        .await
+    }
+
+    async fn accessibility_nodes(&self) -> Result<Vec<Value>> {
+        let mut tree = self
+            .driver
+            .cdp()
+            .send_raw("Accessibility.getFullAXTree", ())
+            .await?;
+        Ok(serde_json::from_value(tree["nodes"].take())?)
     }
 
     async fn target_location(
@@ -156,6 +239,34 @@ impl GameBrowser {
         self.driver.quit().await?;
         Ok(())
     }
+}
+
+fn sudoku_grid(nodes: &[Value]) -> Option<&Value> {
+    nodes.iter().find(|node| {
+        node["ignored"] == false
+            && node["role"]["value"] == "grid"
+            && node["name"]["value"] == "Sudoku board"
+    })
+}
+
+fn accessible_children<'a>(
+    nodes: &'a [Value],
+    parent: &'a Value,
+    role: &'a str,
+) -> impl Iterator<Item = &'a Value> {
+    nodes.iter().filter(move |node| {
+        node["ignored"] == false
+            && node["parentId"] == parent["nodeId"]
+            && node["role"]["value"] == role
+    })
+}
+
+fn ax_property<'a>(node: &'a Value, name: &str) -> Option<&'a Value> {
+    node["properties"]
+        .as_array()?
+        .iter()
+        .find(|property| property["name"] == name)?
+        .get("value")
 }
 
 impl Game for GameBrowser {
