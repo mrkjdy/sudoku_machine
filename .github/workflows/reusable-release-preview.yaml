@@ -1,0 +1,47 @@
+name: Release preview
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-packages:
+    name: Package platforms
+    uses: ./.github/workflows/reusable-platform-builds.yaml
+    with:
+      mode: package
+
+  preview-release:
+    name: Preview GitHub Release
+    needs: build-packages
+    runs-on: ubuntu-latest
+    env:
+      PACKAGE_NAME: ${{ needs.build-packages.outputs.package_name }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: packages
+      - name: Verify release packages
+        shell: bash
+        run: |
+          packages=(
+            "wasm/$PACKAGE_NAME.zip"
+            "linux/$PACKAGE_NAME.zip"
+            "windows/$PACKAGE_NAME.zip"
+            "macOS-apple-silicon/$PACKAGE_NAME-macOS-apple-silicon.dmg"
+            "macOS-intel/$PACKAGE_NAME-macOS-intel.dmg"
+          )
+          for package in "${packages[@]}"; do
+            if [[ ! -s "packages/$package" ]]; then
+              echo "::error::Missing or empty release package: $package"
+              exit 1
+            fi
+          done
+          {
+            echo '## Release dry run'
+            echo
+            printf -- "- \`%s\`\n" "${packages[@]}"
+          } >> "$GITHUB_STEP_SUMMARY"

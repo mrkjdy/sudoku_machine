@@ -3,13 +3,6 @@ name: Release
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
-    types: [opened, reopened, synchronize, labeled]
-
-concurrency:
-  group: release-${{ (github.event.action != 'labeled' || github.event.label.name == 'requires:release-dry-run') && github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -17,7 +10,6 @@ permissions:
 jobs:
   release-plz-release:
     name: Create draft release
-    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -47,12 +39,10 @@ jobs:
   plan-release:
     name: Plan release
     needs: release-plz-release
-    # The cancellation check lets PR previews proceed with draft creation skipped.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions: {}
     outputs:
-      mode: ${{ steps.plan.outputs.mode }}
       release_tag: ${{ steps.plan.outputs.release_tag }}
     steps:
       - name: Select release mode
@@ -64,113 +54,61 @@ jobs:
         run: |
           mode=skip
           tag=''
-          reason='This event does not request a release.'
+          if [[ "$DRAFT_RESULT" != success ]]; then
+            reason="Draft creation finished with status $DRAFT_RESULT."
+          elif [[ -n "$DRAFT_TAG" ]]; then
+            mode=release
+            tag="$DRAFT_TAG"
+            reason="Package and publish draft $tag."
+          else
+            reason='Release-plz did not create a draft.'
+          fi
 
-          case "$GITHUB_EVENT_NAME" in
-            push)
-              if [[ "$DRAFT_RESULT" != success ]]; then
-                reason="Draft creation finished with status $DRAFT_RESULT."
-              elif [[ -n "$DRAFT_TAG" ]]; then
-                mode=release
-                tag="$DRAFT_TAG"
-                reason="Package and publish draft $tag."
-              else
-                reason='Release-plz did not create a draft.'
-              fi
-              ;;
-            pull_request)
-              dry_run="$(jq --raw-output --arg label 'requires:release-dry-run' '
-                if .action == "labeled" then
-                  ((.label.name // "") | ascii_downcase) == $label
-                else
-                  any(.pull_request.labels[]?; (.name | ascii_downcase) == $label)
-                end
-              ' "$GITHUB_EVENT_PATH")"
-              if [[ "$dry_run" == true ]]; then
-                mode=dry-run
-                reason='Package this pull request and preview the release assets.'
-              else
-                reason='This pull request event did not request a release dry run.'
-              fi
-              ;;
-          esac
-
-          printf 'mode=%s\nrelease_tag=%s\n' "$mode" "$tag" >> "$GITHUB_OUTPUT"
+          printf 'release_tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
           printf '## Release plan (%s)\n\n%s\n' "$mode" "$reason" >> "$GITHUB_STEP_SUMMARY"
 
   build-packages:
     name: Package platforms
     needs: plan-release
-    if: >-
-      !cancelled() && needs.plan-release.result == 'success' &&
-      (needs.plan-release.outputs.mode == 'release' || needs.plan-release.outputs.mode == 'dry-run')
-    uses: ./.github/workflows/build.yaml
+    if: needs.plan-release.outputs.release_tag != ''
+    uses: ./.github/workflows/reusable-platform-builds.yaml
     with:
       mode: package
-      ref: >-
-        ${{ needs.plan-release.outputs.release_tag
-            && format('refs/tags/{0}', needs.plan-release.outputs.release_tag) || '' }}
-      sign: ${{ needs.plan-release.outputs.mode == 'release' }}
+      ref: ${{ format('refs/tags/{0}', needs.plan-release.outputs.release_tag) }}
+      sign: true
     secrets:
-      MACOS_BUILD_CERTIFICATE_BASE64: ${{ needs.plan-release.outputs.mode == 'release' && secrets.MACOS_BUILD_CERTIFICATE_BASE64 || '' }}
-      MACOS_P12_PASSWORD: ${{ needs.plan-release.outputs.mode == 'release' && secrets.MACOS_P12_PASSWORD || '' }}
-      MACOS_KEYCHAIN_PASSWORD: ${{ needs.plan-release.outputs.mode == 'release' && secrets.MACOS_KEYCHAIN_PASSWORD || '' }}
-
-  preview-release:
-    name: Preview GitHub Release
-    if: >-
-      !cancelled() && needs.build-packages.result == 'success' && needs.plan-release.outputs.mode == 'dry-run'
-    needs: [plan-release, build-packages]
-    runs-on: ubuntu-latest
-    env:
-      package_name: ${{ needs.build-packages.outputs.package_name }}
-      RELEASE_TAG: ${{ format('dry-run-pr-{0}', github.event.pull_request.number) }}
-    steps:
-      - &download_packages
-        uses: actions/download-artifact@v8
-        with:
-          path: packages
-      - &stage_release_assets
-        name: Stage release assets
-        shell: bash
-        run: |
-          asset_version="${RELEASE_TAG//\//-}"
-          mkdir release-assets
-          for platform in wasm linux windows; do
-            mv "packages/$platform/$package_name.zip" \
-              "release-assets/$package_name-$platform-$asset_version.zip"
-          done
-          for arch in apple-silicon intel; do
-            mv "packages/macOS-$arch/$package_name-macOS-$arch.dmg" \
-              "release-assets/$package_name-macOS-$arch-$asset_version.dmg"
-          done
-      - name: Summarize release assets
-        run: |
-          {
-            echo '## Release dry run'
-            echo
-            echo 'This run staged all five packages for a preview.'
-            for asset in release-assets/*; do
-              printf -- "- \`%s\`\n" "${asset##*/}"
-            done
-          } >> "$GITHUB_STEP_SUMMARY"
+      MACOS_BUILD_CERTIFICATE_BASE64: ${{ secrets.MACOS_BUILD_CERTIFICATE_BASE64 }}
+      MACOS_P12_PASSWORD: ${{ secrets.MACOS_P12_PASSWORD }}
+      MACOS_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
 
   publish-release:
     name: Publish GitHub Release
     needs: [plan-release, build-packages]
-    if: >-
-      !cancelled() && needs.build-packages.result == 'success' && needs.plan-release.outputs.mode == 'release'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     concurrency:
       group: publish-release-${{ needs.plan-release.outputs.release_tag }}
     env:
-      package_name: ${{ needs.build-packages.outputs.package_name }}
+      PACKAGE_NAME: ${{ needs.build-packages.outputs.package_name }}
       RELEASE_TAG: ${{ needs.plan-release.outputs.release_tag }}
     steps:
-      - *download_packages
-      - *stage_release_assets
+      - uses: actions/download-artifact@v8
+        with:
+          path: packages
+      - name: Stage release assets
+        shell: bash
+        run: |
+          asset_version="${RELEASE_TAG//\//-}"
+          mkdir release-assets
+          for platform in wasm linux windows; do
+            mv "packages/$platform/$PACKAGE_NAME.zip" \
+              "release-assets/$PACKAGE_NAME-$platform-$asset_version.zip"
+          done
+          for arch in apple-silicon intel; do
+            mv "packages/macOS-$arch/$PACKAGE_NAME-macOS-$arch.dmg" \
+              "release-assets/$PACKAGE_NAME-macOS-$arch-$asset_version.dmg"
+          done
       - name: Upload packages and publish draft
         env:
           GH_TOKEN: ${{ github.token }}

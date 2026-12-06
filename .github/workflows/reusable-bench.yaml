@@ -1,11 +1,8 @@
 name: Bench
 
 on:
-  pull_request:
-    branches: [main]
-    types: [opened, reopened, synchronize, labeled]
-  workflow_dispatch:
   workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,13 +13,6 @@ env:
 jobs:
   bench:
     name: Bench
-    if: >-
-      github.event_name != 'pull_request' ||
-      (github.event.action == 'labeled' && github.event.label.name == 'requires:bench') ||
-      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'requires:bench'))
-    concurrency:
-      group: bench-${{ github.event.pull_request.number || github.run_id }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

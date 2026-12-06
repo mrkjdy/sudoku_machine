@@ -1,9 +1,8 @@
 name: Integration tests
 
 on:
-  pull_request:
-    types: [opened, reopened, synchronize, labeled]
   workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,13 +13,6 @@ env:
 jobs:
   browser-integration:
     name: Browser integration
-    if: >-
-      github.event_name != 'pull_request' ||
-      (github.event.action == 'labeled' && github.event.label.name == 'requires:integration-tests') ||
-      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'requires:integration-tests'))
-    concurrency:
-      group: browser-integration-${{ github.event.pull_request.number || github.run_id }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -71,14 +63,6 @@ jobs:
 
   native-integration:
     name: Native integration
-    # Validate the virtual display on PRs before adding this job to post-submit.
-    if: >-
-      github.event_name == 'pull_request' &&
-      ((github.event.action == 'labeled' && github.event.label.name == 'requires:integration-tests') ||
-       (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'requires:integration-tests')))
-    concurrency:
-      group: native-integration-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

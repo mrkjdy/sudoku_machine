@@ -12,14 +12,14 @@ jobs:
     name: Checks
     uses: ./.github/workflows/reusable-ci.yaml
 
-  browser-integration:
-    name: Browser integration
-    uses: ./.github/workflows/integration-tests.yaml
+  integration-tests:
+    name: Integration tests
+    uses: ./.github/workflows/reusable-integration-tests.yaml
 
   builds:
     name: Platform builds
-    uses: ./.github/workflows/build.yaml
+    uses: ./.github/workflows/reusable-platform-builds.yaml
 
   benchmarks:
     name: Benchmarks
-    uses: ./.github/workflows/bench.yaml
+    uses: ./.github/workflows/reusable-bench.yaml
