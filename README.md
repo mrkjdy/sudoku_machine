@@ -213,7 +213,7 @@ for the game to load. In a WebDriver async script, import `/sudoku_machine.js`
 and await `brpRequest(method, params)`. It resolves to the BRP result after the
 frame's input, screen, and layout updates. It supports `world.query` and
 `world.get_resources` and rejects other methods. The standard release omits
-this export. [Bevy Remote Protocol reference](https://docs.rs/bevy_remote/0.19.1/bevy_remote/)
+this export. [Bevy Remote Protocol reference](https://docs.rs/bevy_remote/0.20.1/bevy_remote/)
 
 ```js
 const { brpRequest } = await import("/sudoku_machine.js");

@@ -2,10 +2,7 @@ use crate::plugins::screens::ScreenState;
 use bevy::{
     ecs::message::Messages,
     input_focus::InputFocus,
-    picking::{
-        events::{Pointer, Press},
-        Pickable,
-    },
+    picking::{events::PointerPress, Pickable},
     prelude::*,
     ui_widgets::{Activate, ActivateOnPress, Button as WidgetButton},
 };
@@ -15,7 +12,7 @@ use super::keyboard_navigation::{keyboard_navigation_plugin, MenuTarget};
 use super::common::{
     svg::{icon_label, SvgIcon},
     theme::{
-        button::is_non_primary_activation,
+        button::{is_non_primary_activation, ThemedButton},
         focus::EscapeNavigation,
         node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
     },
@@ -31,7 +28,7 @@ pub fn nav_plugin(app: &mut App) {
 
 #[derive(Component)]
 #[require(
-    Button,
+    ThemedButton,
     ThemedBackgroundColor,
     ThemedBorderColor,
     ThemedBorderRadius,
@@ -121,7 +118,7 @@ fn nav_visibility_system(
 
 pub(super) fn go_back(
     activation: On<Activate>,
-    presses: Option<Res<Messages<Pointer<Press>>>>,
+    presses: Option<Res<Messages<PointerPress>>>,
     screen: Res<State<ScreenState>>,
     pause_button: Query<(), With<PauseButton>>,
     mut next_screen: ResMut<NextState<ScreenState>>,
@@ -132,7 +129,7 @@ pub(super) fn go_back(
         ScreenState::Home => false,
     };
     if available && !is_non_primary_activation(activation.entity, presses.as_deref()) {
-        NextState::set_if_neq(&mut next_screen, ScreenState::Home);
+        next_screen.set_if_different(ScreenState::Home);
     }
 }
 
@@ -342,7 +339,7 @@ mod tests {
             });
             let returns_home = matches!(
                 world.resource::<NextState<ScreenState>>(),
-                NextState::PendingIfNeq(ScreenState::Home)
+                NextState::PendingIfDifferent(ScreenState::Home)
             );
             assert_eq!(returns_home, expected_visibility == Visibility::Visible);
         }

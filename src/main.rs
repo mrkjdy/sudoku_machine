@@ -2,7 +2,7 @@
 use bevy::window::WindowMode;
 use bevy::{
     asset::{AssetMetaCheck, AssetPlugin},
-    input_focus::InputDispatchPlugin,
+    input_focus::{pointer_focus::PointerFocusPlugin, InputDispatchPlugin},
     prelude::*,
     window::PresentMode,
 };
@@ -39,6 +39,8 @@ fn main() {
                 .build()
                 // TODO(#166): Restore Bevy dispatch when it preserves focus for each key in order.
                 .disable::<InputDispatchPlugin>()
+                // Keep the game's existing pointer focus until the shared focus migration.
+                .disable::<PointerFocusPlugin>()
                 .set(AssetPlugin {
                     // All assets use loader defaults. Skip metadata requests in the browser.
                     meta_check: AssetMetaCheck::Never,

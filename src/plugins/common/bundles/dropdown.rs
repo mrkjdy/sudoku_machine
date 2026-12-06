@@ -2,10 +2,7 @@ use bevy::{
     ecs::{message::Messages, spawn::SpawnIter, system::SystemParam},
     input::keyboard::KeyboardInput,
     input_focus::{FocusCause, InputFocus},
-    picking::{
-        events::{Pointer, Press},
-        Pickable,
-    },
+    picking::{events::PointerPress, Pickable},
     prelude::*,
     ui_widgets::{Activate, ActivateOnPress, Button as WidgetButton},
 };
@@ -15,7 +12,7 @@ use crate::plugins::keyboard_navigation::MenuTarget;
 use crate::plugins::common::{
     svg::SvgIcon,
     theme::{
-        button::is_non_primary_activation,
+        button::{is_non_primary_activation, ThemedButton},
         focus::FocusOutline,
         node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
         text::{ThemedFontWeight, ThemedTextColor},
@@ -45,7 +42,7 @@ pub struct DropdownContainer {
 
 #[derive(Component)]
 #[require(
-    Button,
+    ThemedButton,
     WidgetButton,
     ActivateOnPress,
     MenuTarget::PuzzleType,
@@ -75,7 +72,7 @@ struct DropdownList;
 
 #[derive(Component)]
 #[require(
-    Button,
+    ThemedButton,
     WidgetButton,
     ActivateOnPress,
     ThemedBackgroundColor,
@@ -336,7 +333,7 @@ fn dropdown_button_icon_system(
 
 fn toggle_dropdown(
     activation: On<Activate>,
-    presses: Option<Res<Messages<Pointer<Press>>>>,
+    presses: Option<Res<Messages<PointerPress>>>,
     buttons: Query<&ChildOf, With<DropdownButton>>,
     containers: Query<(&DropdownContainer, &Children)>,
     mut lists: Query<(&Children, &mut Visibility), With<DropdownList>>,
@@ -365,7 +362,7 @@ fn toggle_dropdown(
 
 fn select_dropdown_item(
     activation: On<Activate>,
-    presses: Option<Res<Messages<Pointer<Press>>>>,
+    presses: Option<Res<Messages<PointerPress>>>,
     items: Query<(&ChildOf, &DropdownListItem, &Children)>,
     mut lists: Query<(&ChildOf, &Children, &mut Visibility), With<DropdownList>>,
     mut containers: Query<(&mut DropdownContainer, &Children)>,
@@ -481,6 +478,7 @@ fn reconcile_dropdown_focus(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::common::Interaction;
     use crate::plugins::{
         common::{bundles::text_input::TextInput, theme::focus::focus_plugin},
         keyboard_navigation::keyboard_navigation_plugin,

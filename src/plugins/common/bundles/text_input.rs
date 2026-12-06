@@ -10,6 +10,7 @@ use bevy::{
         TextEdit,
     },
     ui::{widget::update_editable_text_styles, UiSystems},
+    ui_widgets::TextInput as WidgetTextInput,
     window::Ime,
 };
 
@@ -19,6 +20,7 @@ use crate::plugins::common::{
         node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
         text::{ThemedFontWeight, ThemedTextColor},
     },
+    Interaction,
 };
 
 pub fn text_input_plugin(app: &mut App) {
@@ -36,7 +38,7 @@ pub fn text_input_plugin(app: &mut App) {
                 .in_set(UiSystems::Content),
             (restore_blocked_edits, update_placeholder)
                 .after(EditableTextSystems)
-                .before(UiSystems::Layout),
+                .before(UiSystems::PostLayout),
         ),
     );
 }
@@ -44,6 +46,7 @@ pub fn text_input_plugin(app: &mut App) {
 #[derive(Component)]
 #[require(
     EditableText,
+    WidgetTextInput,
     BlockedTextEdits,
     Node,
     Interaction,

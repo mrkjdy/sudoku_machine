@@ -1,14 +1,18 @@
 use bevy::{
     ecs::message::Messages,
-    picking::{
-        events::{Pointer, Press},
-        pointer::PointerButton,
-    },
+    picking::{events::PointerPress, pointer::PointerButton},
     prelude::*,
+    ui::FocusPolicy,
 };
 
 use super::{node::ThemedBackgroundColor, Theme};
 use crate::plugins::common::bundles::puzzle_cell::PuzzleCellKind;
+use crate::plugins::common::Interaction;
+
+/// Preserves the legacy UI button's hit testing and interaction colors.
+#[derive(Component, Default)]
+#[require(Node, FocusPolicy::Block, Interaction)]
+pub(in crate::plugins) struct ThemedButton;
 
 pub fn themed_button_plugin(app: &mut App) {
     app.add_systems(Update, themed_button_interaction_system);
@@ -21,7 +25,7 @@ fn themed_button_interaction_system(
         (&mut BackgroundColor, &Interaction, Option<&PuzzleCellKind>),
         (
             Changed<Interaction>,
-            (With<ThemedBackgroundColor>, With<Button>),
+            (With<ThemedBackgroundColor>, With<ThemedButton>),
         ),
     >,
 ) {
@@ -41,7 +45,7 @@ fn themed_button_interaction_system(
 /// Bevy's widget also activates on secondary presses. Menu actions use the primary press.
 pub(crate) fn is_non_primary_activation(
     entity: Entity,
-    presses: Option<&Messages<Pointer<Press>>>,
+    presses: Option<&Messages<PointerPress>>,
 ) -> bool {
     // TODO: Filter the originating pointer press before emitting Activate so mixed-button
     // presses in one update can't suppress a valid primary activation.

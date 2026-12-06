@@ -1,9 +1,6 @@
 use bevy::{
     ecs::message::Messages,
-    picking::{
-        events::{Pointer, Press},
-        Pickable,
-    },
+    picking::{events::PointerPress, Pickable},
     prelude::*,
     ui_widgets::{Activate, ActivateOnPress, Button as WidgetButton},
 };
@@ -12,7 +9,7 @@ use strum_macros::{Display, EnumIter};
 
 use crate::{
     plugins::common::theme::{
-        button::is_non_primary_activation,
+        button::{is_non_primary_activation, ThemedButton},
         node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
         text::{ThemedFontWeight, ThemedTextColor},
     },
@@ -28,7 +25,7 @@ pub fn home_menu_plugin(app: &mut App) {
 
 #[derive(Component, EnumIter, Display, PartialEq, Eq)]
 #[require(
-    Button,
+    ThemedButton,
     WidgetButton,
     ActivateOnPress,
     ThemedBackgroundColor,
@@ -111,7 +108,7 @@ fn home_menu_setup(mut commands: Commands) {
 
 fn activate_home_button(
     activation: On<Activate>,
-    presses: Option<Res<Messages<Pointer<Press>>>>,
+    presses: Option<Res<Messages<PointerPress>>>,
     buttons: Query<&HomeMenuButton>,
     mut screen_state: ResMut<NextState<ScreenState>>,
 ) {

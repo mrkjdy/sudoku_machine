@@ -230,6 +230,7 @@ mod tests {
         common::{
             bundles::text_input::{text_input_bundle, text_input_plugin, TextInput},
             theme::{focus::focus_plugin, Theme},
+            Interaction,
         },
         nav::SeedButton,
         screens::{screen_plugin, PuzzleSettings, ScreenState},
