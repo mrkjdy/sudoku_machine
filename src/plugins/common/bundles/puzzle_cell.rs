@@ -1,9 +1,13 @@
 use bevy::{input::keyboard::Key, input_focus::InputFocus, prelude::*};
 
-use crate::plugins::common::theme::{
-    focus::FocusOutline,
-    node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
-    text::{ThemedFontWeight, ThemedTextColor},
+use crate::plugins::common::{
+    theme::{
+        button::ThemedButton,
+        focus::FocusOutline,
+        node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
+        text::{ThemedFontWeight, ThemedTextColor},
+    },
+    Interaction,
 };
 
 #[derive(Default, Clone)]
@@ -15,10 +19,10 @@ pub struct PuzzleCellBundleOptions {
     pub text_node: Node,
 }
 
-// TODO(#167): Replace the legacy Button and Interaction with explicit cell interaction handling in Bevy 0.20.
+// TODO(#167): Replace the legacy Interaction with explicit cell interaction handling.
 #[derive(Component)]
 #[require(
-    Button,
+    ThemedButton,
     Node,
     Interaction,
     BorderColor,

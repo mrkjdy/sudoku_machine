@@ -16,7 +16,7 @@ native-test-ui = ["dep:bevy_remote", "dep:serde", "dep:serde_json"]
 
 [dependencies]
 arrayvec = "0.7.6"
-bevy = { version = "0.19", default-features = false, features = ["ui"] }
+bevy = { version = "0.20", default-features = false, features = ["ui"] }
 dark-light = "3.0"
 fastrand = "2.1.1"
 indoc = "2.0.7"
@@ -36,12 +36,12 @@ futures-util = { version = "0.3.31", features = ["io"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 arboard = "3.6.1"
-bevy_remote = { version = "0.19", default-features = false, features = ["http"], optional = true }
+bevy_remote = { version = "0.20", default-features = false, features = ["http"], optional = true }
 serde = { version = "1.0", features = ["derive"], optional = true }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 async-channel = { version = "2.5", optional = true }
-bevy_remote = { version = "0.19", default-features = false, optional = true }
+bevy_remote = { version = "0.20", default-features = false, optional = true }
 getrandom = { version = "0.4", features = ["wasm_js"] }
 js-sys = { version = "0.3", optional = true }
 wasm-bindgen = "0.2"
