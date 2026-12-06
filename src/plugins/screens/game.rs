@@ -3,7 +3,7 @@ use std::time::Duration;
 use bevy::{
     ecs::{message::Messages, schedule::common_conditions::resource_exists},
     input_focus::InputFocus,
-    picking::Pickable,
+    picking::{events::PointerState, hover::Hovered, pointer::PointerButton, Pickable},
     prelude::*,
     ui_widgets::Activate,
 };
@@ -13,8 +13,7 @@ use crate::{
         common::{
             bundles::puzzle_cell::{
                 remember_focused_cell, PuzzleCell, PuzzleCellBoard, PuzzleCellEdited,
-                PuzzleCellKind, PuzzleCellNeighborHighlight, PuzzleCellPosition,
-                PUZZLE_CELL_NEIGHBOR_HIGHLIGHT_COLOR,
+                PuzzleCellKind, PuzzleCellPosition, PUZZLE_CELL_NEIGHBOR_HIGHLIGHT_COLOR,
             },
             clipboard::ClipboardResource,
             svg::{icon_label, SvgIcon},
@@ -25,7 +24,6 @@ use crate::{
                 text::{ThemedFontWeight, ThemedTextColor},
                 Theme,
             },
-            Interaction,
         },
         nav::{go_back, nav_button_bundle, PauseButton, SeedButton},
         puzzles::classic::{classic_puzzle_bundle, ClassicGridState},
@@ -40,6 +38,9 @@ use crate::{
 };
 
 use super::{PuzzleSettings, ScreenState};
+
+#[cfg(target_family = "wasm")]
+mod browser_accessibility;
 
 #[derive(Component)]
 struct GamePuzzlePanel;
@@ -68,24 +69,13 @@ struct GameTimer {
     last_displayed_seconds: u64,
 }
 
-type PuzzleCellHighlightQuery<'w, 's> = Query<
-    'w,
-    's,
-    (
-        Entity,
-        &'static PuzzleCellPosition,
-        &'static mut BackgroundColor,
-        Option<&'static mut PuzzleCellNeighborHighlight>,
-        Option<&'static PuzzleCellKind>,
-        &'static Interaction,
-    ),
-    With<PuzzleCell>,
->;
-
 const COPY_ICON: &str = "icons/copy.svg";
 const CHECK_ICON: &str = "icons/check.svg";
 
 pub fn game_plugin(app: &mut App) {
+    #[cfg(target_family = "wasm")]
+    app.add_systems(PostUpdate, browser_accessibility::sync_board);
+
     app.add_message::<PuzzleCellEdited>()
         .add_systems(OnEnter(ScreenState::Game), game_setup)
         .add_systems(
@@ -99,9 +89,7 @@ pub fn game_plugin(app: &mut App) {
                 classic_puzzle_cell_apply_edit_system
                     .run_if(in_state(ScreenState::Game))
                     .run_if(resource_exists::<ClassicGridState>),
-                classic_puzzle_neighbor_highlight_system
-                    .run_if(in_state(ScreenState::Game))
-                    .run_if(resource_exists::<ClassicGridState>),
+                update_cell_backgrounds.run_if(in_state(ScreenState::Game)),
                 game_header_layout_system.run_if(in_state(ScreenState::Game)),
                 game_timer_system
                     .run_if(in_state(ScreenState::Game))
@@ -449,76 +437,42 @@ fn classic_puzzle_cell_apply_edit_system(
     }
 }
 
-fn classic_puzzle_neighbor_highlight_system(
+fn update_cell_backgrounds(
     theme: Res<Theme>,
-    input_focus: Res<InputFocus>,
-    mut commands: Commands,
-    position_query: Query<&PuzzleCellPosition, With<PuzzleCell>>,
-    mut cell_query: PuzzleCellHighlightQuery,
+    focus: Res<InputFocus>,
+    pointers: Option<Res<PointerState>>,
+    positions: Query<&PuzzleCellPosition, With<PuzzleCell>>,
+    mut cells: Query<(
+        Entity,
+        &PuzzleCellPosition,
+        &PuzzleCellKind,
+        &Hovered,
+        &mut BackgroundColor,
+    )>,
 ) {
-    let Some(current) = input_focus.get() else {
-        for (entity, _, mut background, highlight, kind, _) in &mut cell_query {
-            if highlight.is_some() {
-                *background = BackgroundColor(base_color_for_kind(&theme, kind));
-                commands
-                    .entity(entity)
-                    .remove::<PuzzleCellNeighborHighlight>();
-            }
-        }
-        return;
-    };
-
-    let focus_position = match position_query.get(current) {
-        Ok(position) => position,
-        Err(_) => {
-            for (entity, _, mut background, highlight, kind, _) in &mut cell_query {
-                if highlight.is_some() {
-                    *background = BackgroundColor(base_color_for_kind(&theme, kind));
-                    commands
-                        .entity(entity)
-                        .remove::<PuzzleCellNeighborHighlight>();
-                }
-            }
-            return;
-        }
-    };
-
-    let mut neighbor_mask = [[false; NUM_COLS]; NUM_ROWS];
-    for (row, col) in ClassicGrid::neighbor_positions(focus_position.row, focus_position.col) {
-        neighbor_mask[row][col] = true;
-    }
-
-    for (entity, position, mut background, highlight, kind, interaction) in &mut cell_query {
-        let should_highlight = neighbor_mask[position.row][position.col];
-        let base_color = base_color_for_kind(&theme, kind);
-        if should_highlight {
-            if let Some(mut highlight) = highlight {
-                highlight.previous = base_color;
-                if *interaction != Interaction::Hovered {
-                    *background = BackgroundColor(PUZZLE_CELL_NEIGHBOR_HIGHLIGHT_COLOR);
-                }
-            } else {
-                if *interaction != Interaction::Hovered {
-                    *background = BackgroundColor(PUZZLE_CELL_NEIGHBOR_HIGHLIGHT_COLOR);
-                }
-                commands.entity(entity).insert(PuzzleCellNeighborHighlight {
-                    previous: base_color,
-                });
-            }
-        } else if highlight.is_some() {
-            *background = BackgroundColor(base_color);
-            commands
-                .entity(entity)
-                .remove::<PuzzleCellNeighborHighlight>();
+    let mut neighbors = [[false; NUM_COLS]; NUM_ROWS];
+    if let Some(position) = focus.get().and_then(|entity| positions.get(entity).ok()) {
+        for (row, col) in ClassicGrid::neighbor_positions(position.row, position.col) {
+            neighbors[row][col] = true;
         }
     }
-}
 
-fn base_color_for_kind(theme: &Theme, kind: Option<&PuzzleCellKind>) -> Color {
-    if kind.is_some_and(|k| matches!(k, PuzzleCellKind::Given)) {
-        theme.puzzle_given_background_color()
-    } else {
-        theme.button_normal_background_color()
+    for (entity, position, kind, hovered, mut background) in &mut cells {
+        // Picking tracks the original press target through drag, release, and cancel.
+        let pressed = pointers.as_ref().is_some_and(|pointers| {
+            pointers.pointer_buttons.iter().any(|((_, button), state)| {
+                *button == PointerButton::Primary && state.pressing.contains_key(&entity)
+            })
+        });
+        let neighbor = neighbors[position.row][position.col];
+        let color = match (*kind, pressed, hovered.get(), neighbor) {
+            (PuzzleCellKind::Editable, true, _, _) => theme.button_pressed_background.0,
+            (PuzzleCellKind::Editable, _, true, _) => theme.button_hovered_background.0,
+            (_, _, false, true) => PUZZLE_CELL_NEIGHBOR_HIGHLIGHT_COLOR,
+            (PuzzleCellKind::Given, ..) => theme.puzzle_given_background_color(),
+            (PuzzleCellKind::Editable, ..) => theme.button_normal_background_color(),
+        };
+        background.set_if_neq(BackgroundColor(color));
     }
 }
 
@@ -532,16 +486,199 @@ mod tests {
         },
         nav::nav_plugin,
     };
+    use accesskit::Role;
+    use bevy::a11y::AccessibilityNode;
     use bevy::{
         input::{
             keyboard::{Key, KeyboardInput},
+            mouse::MouseButtonInput,
             ButtonState, InputPlugin,
         },
         input_focus::InputFocusPlugin,
-        picking::DefaultPickingPlugins,
+        picking::{
+            backend::{HitData, PointerHits},
+            pointer::PointerId,
+            DefaultPickingPlugins,
+        },
         state::app::StatesPlugin,
-        window::PrimaryWindow,
+        window::{PrimaryWindow, WindowEvent},
     };
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn keyboard_navigation_exposes_the_grid_and_updates_cell_values() {
+        let mut app = game_app();
+
+        #[cfg(target_family = "wasm")]
+        let canvas = {
+            let world = app.world_mut();
+            world
+                .query_filtered::<&mut Window, With<PrimaryWindow>>()
+                .single_mut(world)
+                .unwrap()
+                .canvas = Some("#sudoku-test-canvas".into());
+            let document = web_sys::window().unwrap().document().unwrap();
+            let canvas = document.create_element("canvas").unwrap();
+            canvas.set_id("sudoku-test-canvas");
+            document.body().unwrap().append_child(&canvas).unwrap();
+            canvas
+        };
+
+        let world = app.world_mut();
+        let (board, rows) = world
+            .query::<(&AccessibilityNode, &Children)>()
+            .iter(world)
+            .find(|(node, _)| node.role() == Role::Grid)
+            .unwrap();
+        assert_eq!(board.label(), Some("Sudoku board"));
+        assert_eq!(board.row_count(), Some(NUM_ROWS));
+        assert_eq!(board.column_count(), Some(NUM_COLS));
+        assert_eq!(rows.len(), NUM_ROWS);
+        for (row_index, row) in rows.iter().enumerate() {
+            let node = world.get::<AccessibilityNode>(row).unwrap();
+            assert_eq!(node.role(), Role::Row);
+            assert_eq!(node.row_index(), Some(row_index));
+            let columns = world.get::<Children>(row).unwrap();
+            assert_eq!(columns.len(), NUM_COLS);
+            for (column_index, wrapper) in columns.iter().enumerate() {
+                assert_eq!(
+                    world.get::<AccessibilityNode>(wrapper).unwrap().role(),
+                    Role::GenericContainer
+                );
+                let cell = world.get::<Children>(wrapper).unwrap()[0];
+                let node = world.get::<AccessibilityNode>(cell).unwrap();
+                assert_eq!(node.role(), Role::GridCell);
+                assert_eq!(node.row_index(), Some(row_index));
+                assert_eq!(node.column_index(), Some(column_index));
+            }
+        }
+
+        // Down enters the board on the first cell. Right moves to its editable neighbor.
+        for (key_code, key, column, value, read_only) in [
+            (KeyCode::ArrowDown, Key::ArrowDown, 1, "5", true),
+            (KeyCode::Digit4, Key::Character("4".into()), 1, "5", true),
+            (KeyCode::Backspace, Key::Backspace, 1, "5", true),
+            (KeyCode::ArrowRight, Key::ArrowRight, 2, "Empty", false),
+            (KeyCode::Digit4, Key::Character("4".into()), 2, "4", false),
+            (KeyCode::Backspace, Key::Backspace, 2, "Empty", false),
+            (KeyCode::Digit6, Key::Character("6".into()), 2, "6", false),
+            (KeyCode::Delete, Key::Delete, 2, "Empty", false),
+        ] {
+            press_key(&mut app, key_code, key, false);
+            let world = app.world();
+            let focused_cell = world.resource::<InputFocus>().get().unwrap();
+            let node = world.get::<AccessibilityNode>(focused_cell).unwrap();
+            let read_only_label = if read_only { ", read-only" } else { "" };
+            let label = format!("Row 1, column {column}, {value}{read_only_label}");
+            assert_eq!(node.label(), Some(label.as_str()));
+            assert_eq!(node.value(), Some(value));
+            assert_eq!(node.is_read_only(), read_only);
+            assert_eq!(node.row_index(), Some(0));
+            assert_eq!(node.column_index(), Some(column - 1));
+
+            #[cfg(target_family = "wasm")]
+            {
+                assert_eq!(canvas.get_attribute("role").as_deref(), Some("grid"));
+                let id = format!("sudoku-cell-1-{column}");
+                assert_eq!(
+                    canvas.get_attribute("aria-activedescendant").as_deref(),
+                    Some(id.as_str())
+                );
+                let cell = canvas.query_selector(&format!("#{id}")).unwrap().unwrap();
+                assert_eq!(
+                    cell.get_attribute("aria-label").as_deref(),
+                    Some(label.as_str())
+                );
+                assert_eq!(cell.text_content().as_deref(), Some(value));
+                assert_eq!(cell.has_attribute("aria-readonly"), read_only);
+            }
+        }
+
+        #[cfg(target_family = "wasm")]
+        {
+            press_key(&mut app, KeyCode::Escape, Key::Escape, false);
+            assert!(!canvas.has_attribute("aria-activedescendant"));
+            press_key(&mut app, KeyCode::Escape, Key::Escape, false);
+            app.update();
+            assert!(!canvas.has_attribute("role"));
+            assert!(canvas.first_child().is_none());
+            canvas.remove();
+        }
+    }
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn cell_hover_and_press_take_precedence_over_neighbor_colors() {
+        let mut app = game_app();
+        let world = app.world_mut();
+        let window = world
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(world)
+            .unwrap();
+        let mut query = world.query::<(Entity, &PuzzleCellPosition)>();
+        let mut cell_at = |col| {
+            query
+                .iter(world)
+                .find(|(_, position)| position.row == 0 && position.col == col)
+                .unwrap()
+                .0
+        };
+        let given = cell_at(0);
+        let editable = cell_at(1);
+        let neighbor = cell_at(2);
+        let color = |app: &App, cell| *app.world().get::<BackgroundColor>(cell).unwrap();
+        let theme = world.resource::<Theme>().clone();
+
+        queue_mouse_press(world, window, Some(given), MouseButton::Left);
+        app.update();
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(given));
+        assert_eq!(color(&app, given).0, theme.puzzle_given_background_color());
+        assert_eq!(
+            color(&app, editable).0,
+            PUZZLE_CELL_NEIGHBOR_HIGHLIGHT_COLOR
+        );
+
+        let release = MouseButtonInput {
+            button: MouseButton::Left,
+            state: ButtonState::Released,
+            window,
+        };
+        let world = app.world_mut();
+        world.write_message(release);
+        world.write_message(WindowEvent::MouseButtonInput(release));
+        world.write_message(PointerHits::new(
+            PointerId::Mouse,
+            vec![(editable, HitData::new(window, 0.0, None, None))],
+            0.0,
+        ));
+        app.update();
+        assert_eq!(color(&app, editable), theme.button_hovered_background);
+        assert_eq!(
+            color(&app, neighbor).0,
+            PUZZLE_CELL_NEIGHBOR_HIGHLIGHT_COLOR
+        );
+
+        queue_mouse_press(app.world_mut(), window, Some(editable), MouseButton::Left);
+        app.update();
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(editable));
+        assert_eq!(color(&app, editable), theme.button_pressed_background);
+        assert_eq!(color(&app, given).0, PUZZLE_CELL_NEIGHBOR_HIGHLIGHT_COLOR);
+
+        let world = app.world_mut();
+        world.write_message(release);
+        world.write_message(WindowEvent::MouseButtonInput(release));
+        app.update();
+        assert_eq!(
+            color(&app, editable).0,
+            theme.button_normal_background_color()
+        );
+        press_key(&mut app, KeyCode::Escape, Key::Escape, false);
+        assert_eq!(color(&app, given).0, theme.puzzle_given_background_color());
+        assert_eq!(
+            color(&app, neighbor).0,
+            theme.button_normal_background_color()
+        );
+    }
 
     #[cfg_attr(not(target_family = "wasm"), test)]
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
@@ -805,7 +942,10 @@ mod tests {
             DefaultPickingPlugins,
         ))
         .insert_state(ScreenState::Game)
-        .init_resource::<PuzzleSettings>()
+        .insert_resource(PuzzleSettings {
+            seed: "test".into(),
+            ..default()
+        })
         .init_resource::<Theme>()
         .add_plugins((focus_plugin, themed_node_plugin, nav_plugin, game_plugin));
         app.world_mut().spawn((Window::default(), PrimaryWindow));

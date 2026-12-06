@@ -1,7 +1,6 @@
 use bevy::{input_focus::InputFocus, prelude::*};
 
 use super::{focus::FocusOutline, Theme};
-use crate::plugins::common::bundles::puzzle_cell::PuzzleCellKind;
 
 #[derive(Component, Default)]
 pub struct ThemedBackgroundColor;
@@ -56,19 +55,11 @@ fn themed_icon_color_system(
 
 fn theme_changed_system(
     theme: Res<Theme>,
-    mut background_color_query: Query<
-        (&mut BackgroundColor, Option<&PuzzleCellKind>),
-        With<ThemedBackgroundColor>,
-    >,
+    mut background_color_query: Query<&mut BackgroundColor, With<ThemedBackgroundColor>>,
     mut node_query: ThemedBorderQuery,
 ) {
-    for (mut background_color, kind) in &mut background_color_query {
-        let is_given = kind.is_some_and(|k| matches!(k, PuzzleCellKind::Given));
-        *background_color = if is_given {
-            theme.puzzle_given_background
-        } else {
-            theme.button_normal_background
-        };
+    for mut background_color in &mut background_color_query {
+        *background_color = theme.button_normal_background;
     }
 
     for (mut node, themed_radius, themed_rect) in &mut node_query {
@@ -83,18 +74,10 @@ fn theme_changed_system(
 
 fn themed_background_color_added_system(
     theme: Res<Theme>,
-    mut background_color_query: Query<
-        (&mut BackgroundColor, Option<&PuzzleCellKind>),
-        Added<ThemedBackgroundColor>,
-    >,
+    mut background_color_query: Query<&mut BackgroundColor, Added<ThemedBackgroundColor>>,
 ) {
-    for (mut background_color, kind) in &mut background_color_query {
-        let is_given = kind.is_some_and(|k| matches!(k, PuzzleCellKind::Given));
-        *background_color = if is_given {
-            theme.puzzle_given_background
-        } else {
-            theme.button_normal_background
-        };
+    for mut background_color in &mut background_color_query {
+        *background_color = theme.button_normal_background;
     }
 }
 

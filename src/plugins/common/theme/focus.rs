@@ -207,14 +207,13 @@ mod tests {
                 ..default()
             }))
             .id();
-        let given_label = world.get::<Children>(given).unwrap()[0];
         app.update();
 
         for (hit, button, expected_focus) in [
             (Some(button), MouseButton::Left, Some(button)),
             (Some(button), MouseButton::Right, Some(button)),
             (Some(seed), MouseButton::Right, None),
-            (Some(given_label), MouseButton::Left, Some(given)),
+            (Some(given), MouseButton::Left, Some(given)),
             (None, MouseButton::Right, None),
         ] {
             let world = app.world_mut();

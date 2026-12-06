@@ -46,7 +46,7 @@ bevy_remote = { version = "0.20", default-features = false, optional = true }
 getrandom = { version = "0.4", features = ["wasm_js"] }
 js-sys = { version = "0.3", optional = true }
 wasm-bindgen = "0.2"
-web-sys = { version = "0.3", features = ["Clipboard", "Navigator", "Window", "console"] }
+web-sys = { version = "0.3", features = ["Clipboard", "Document", "Element", "Navigator", "Node", "Window", "console"] }
 wasm-bindgen-futures = "0.4"
 
 [target.'cfg(target_family = "wasm")'.dev-dependencies]

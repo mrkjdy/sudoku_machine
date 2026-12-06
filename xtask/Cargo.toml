@@ -25,7 +25,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 semver = "1"
 serde_json = "1"
 tempfile = "3"
-thirtyfour = { version = "0.38", default-features = false, features = ["reqwest"], optional = true }
+thirtyfour = { version = "0.38", default-features = false, features = ["cdp", "reqwest"], optional = true }
 tokio = { version = "1", features = ["macros", "net", "rt", "signal"] }
 tower-http = { version = "0.7", features = ["fs"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }

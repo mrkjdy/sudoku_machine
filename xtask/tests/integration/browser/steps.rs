@@ -1,4 +1,5 @@
-use cucumber::{given, then};
+use cucumber::{given, then, when};
+use thirtyfour::prelude::Key;
 use xtask::Result;
 
 use crate::{game_ui::Game, steps::GameWorld};
@@ -16,4 +17,51 @@ async fn see_clipboard_read(world: &mut GameWorld) -> Result<()> {
 #[then("I take a screenshot")]
 async fn checkpoint(world: &mut GameWorld) -> Result<()> {
     world.game().browser()?.capture_checkpoint().await
+}
+
+#[when(regex = r"^I press (Arrow Down|Arrow Right|Delete)$")]
+async fn press_game_key(world: &mut GameWorld, key: String) -> Result<()> {
+    let key = match key.as_str() {
+        "Arrow Down" => Key::Down,
+        "Arrow Right" => Key::Right,
+        "Delete" => Key::Delete,
+        _ => return Err(format!("Unexpected game key {key:?}").into()),
+    };
+    world.game().browser()?.send_keys(key).await
+}
+
+#[then(expr = "the browser exposes a {int} by {int} Sudoku grid")]
+async fn see_accessible_grid(world: &mut GameWorld, rows: usize, cols: usize) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .wait_for_accessible_grid(rows, cols)
+        .await
+}
+
+#[then(regex = r#"^the browser exposes the focused (read-only|editable) cell as "([^"]+)"$"#)]
+async fn see_accessible_active_cell(
+    world: &mut GameWorld,
+    kind: String,
+    name: String,
+) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .wait_for_accessible_cell(Some((&name, kind == "read-only")))
+        .await
+}
+
+#[then("the browser exposes the Sudoku grid with no active cell")]
+async fn see_accessible_grid_without_active_cell(world: &mut GameWorld) -> Result<()> {
+    world.game().browser()?.wait_for_accessible_cell(None).await
+}
+
+#[then("the browser no longer exposes the Sudoku grid")]
+async fn see_accessible_grid_close(world: &mut GameWorld) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .wait_for_accessible_grid_to_close()
+        .await
 }
