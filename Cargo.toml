@@ -16,7 +16,7 @@ native-test-ui = ["dep:bevy_remote", "dep:serde", "dep:serde_json"]
 
 [dependencies]
 arrayvec = "0.7.6"
-bevy = { version = "0.19", default-features = false, features = ["ui"] }
+bevy = { version = "0.20", default-features = false, features = ["ui"] }
 dark-light = "3.0"
 fastrand = "2.1.1"
 indoc = "2.0.7"
