@@ -1,9 +1,20 @@
 name: Integration tests
+run-name: "${{ inputs.pr_number && format('Integration tests for PR #{0}', inputs.pr_number) || 'Integration tests' }}"
 
 on:
-  pull_request:
-    types: [opened, reopened, synchronize, labeled]
   workflow_call:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Source commit to test
+        type: string
+      pr_number:
+        description: Pull request that requested this run
+        type: string
+
+concurrency:
+  group: integration-tests-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.run_id }}
+  cancel-in-progress: ${{ inputs.pr_number != '' }}
 
 permissions:
   contents: read
@@ -14,19 +25,13 @@ env:
 jobs:
   browser-integration:
     name: Browser integration
-    if: >-
-      github.event_name != 'pull_request' ||
-      (github.event.action == 'labeled' && github.event.label.name == 'requires:integration-tests') ||
-      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'requires:integration-tests'))
-    concurrency:
-      group: browser-integration-${{ github.event.pull_request.number || github.run_id }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - name: Checkout sources
         uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.source_sha }}
           persist-credentials: false
       - name: Install Rust toolchain
         uses: ./.github/actions/install-rust-toolchain
@@ -39,9 +44,11 @@ jobs:
           cache-targets: false
           cache-bin: false
           cache-on-failure: true
-      - name: Cache wasm-bindgen tools
-        uses: actions/cache@v6
-        with:
+          save-if: ${{ inputs.source_sha == '' }}
+      - name: Restore wasm-bindgen tools cache
+        id: wasm-cache
+        uses: actions/cache/restore@v6
+        with: &wasm-cache
           path: target/wasm-bindgen-cli
           key: wasm-bindgen-cli-integration-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - name: Resolve Chrome for Testing version
@@ -50,9 +57,10 @@ jobs:
         run: |
           chrome_version="$(cargo xtask wasm info --json | jq -er '.chrome')"
           printf 'version=%s\n' "$chrome_version" >> "$GITHUB_OUTPUT"
-      - name: Cache Chrome for Testing
-        uses: actions/cache@v6
-        with:
+      - name: Restore Chrome for Testing cache
+        id: chrome-cache
+        uses: actions/cache/restore@v6
+        with: &chrome-cache
           path: target/chrome-for-testing
           key: chrome-for-testing-rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.chrome.outputs.version }}
       - name: Run packaged browser integration tests
@@ -68,23 +76,24 @@ jobs:
           path: target/browser-integration/**/*.png
           if-no-files-found: ignore
           retention-days: 7
+      - name: Save wasm-bindgen tools cache
+        if: inputs.source_sha == '' && steps.wasm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with: *wasm-cache
+      - name: Save Chrome for Testing cache
+        if: inputs.source_sha == '' && steps.chrome-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with: *chrome-cache
 
   native-integration:
     name: Native integration
-    # Validate the virtual display on PRs before adding this job to post-submit.
-    if: >-
-      github.event_name == 'pull_request' &&
-      ((github.event.action == 'labeled' && github.event.label.name == 'requires:integration-tests') ||
-       (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'requires:integration-tests')))
-    concurrency:
-      group: native-integration-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - name: Checkout sources
         uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.source_sha }}
           persist-credentials: false
       - name: Install Rust toolchain
         uses: ./.github/actions/install-rust-toolchain

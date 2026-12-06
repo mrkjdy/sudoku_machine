@@ -1,0 +1,58 @@
+name: PR extras
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled]
+
+permissions: {}
+
+jobs:
+  dispatch:
+    name: Dispatch optional workflows
+    # GitHub downgrades write permissions for fork and Dependabot events.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]' &&
+      (github.event.action == 'labeled' && startsWith(github.event.label.name, 'requires:') ||
+       github.event.action != 'labeled' && contains(join(github.event.pull_request.labels.*.name, ','), 'requires:'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch workflows for PR labels
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          labels="$(jq -r '
+            if .action == "labeled" then .label.name
+            else .pull_request.labels[].name
+            end | ascii_downcase
+          ' "$GITHUB_EVENT_PATH")"
+
+          failed=0
+          while IFS= read -r label; do
+            case "$label" in
+              requires:bench) workflow=reusable-bench.yaml ;;
+              requires:build) workflow=reusable-platform-builds.yaml ;;
+              requires:integration-tests) workflow=reusable-integration-tests.yaml ;;
+              requires:release-dry-run) workflow=release-preview.yaml ;;
+              *) continue ;;
+            esac
+            if [[ "$GITHUB_BASE_REF" != "$DEFAULT_BRANCH" && "$workflow" != reusable-integration-tests.yaml ]]; then
+              continue
+            fi
+
+            if run_url="$(gh workflow run "$workflow" --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH" \
+                --raw-field "source_sha=$GITHUB_SHA" --raw-field "pr_number=$PR_NUMBER")"; then
+              printf -- '- [%s](%s)\n' "$label" "${run_url:-$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/$workflow}" \
+                >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error::Unable to dispatch $workflow for PR #$PR_NUMBER."
+              failed=1
+            fi
+          done <<< "$labels"
+          exit "$failed"

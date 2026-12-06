@@ -18,6 +18,10 @@ on:
       ref:
         description: Source ref to build. Defaults to the triggering commit.
         type: string
+      save-cache:
+        description: Save the Rust cache after building
+        type: boolean
+        default: true
       sign:
         description: Sign a macOS release package
         type: boolean
@@ -98,6 +102,7 @@ jobs:
           cache-targets: false
           cache-bin: false
           cache-on-failure: true
+          save-if: ${{ inputs.save-cache }}
 
       - name: Install Linux dependencies
         if: env.artifact_name == 'linux'

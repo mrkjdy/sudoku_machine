@@ -174,10 +174,12 @@ each checkpoint screenshot path and captures `failure.png` before closing
 Chrome if a step fails. Cucumber reports the failed step with the expected
 and observed UI state for a failed assertion.
 
-GitHub Actions runs the suite when a pull request receives the
-`requires:integration-tests` label, on later updates while the label is present,
-and on every push to `main`. When the suite fails, the workflow uploads available
-screenshots in a `browser-integration-screenshots-*` artifact.
+GitHub Actions runs both integration suites on every push to `main`. On
+same-repository pull requests, the `requires:integration-tests` label starts
+both suites, and later updates run them again while the label is present.
+The [PR extras workflow](.github/workflows/presubmit-extras.yaml) links to the
+dispatched run. When the browser suite fails, it uploads available screenshots
+in a `browser-integration-screenshots-*` artifact.
 
 #### Running an ad hoc browser flow
 
@@ -277,10 +279,9 @@ observed state from the assertion. The runner also attempts to save
 [shared Rust steps](xtask/tests/integration/steps.rs) and a quoted
 `--input` glob to run an ad hoc scenario on desktop.
 
-GitHub Actions runs the native suite on PRs with the
-`requires:integration-tests` label. The job uses Xvfb and Mesa's software
-Vulkan renderer. On failure it uploads the game logs, JSON snapshots, and
-screenshots in a `native-integration-diagnostics-*` artifact.
+The GitHub Actions native job uses Xvfb and Mesa's software Vulkan renderer.
+On failure it uploads the game logs, JSON snapshots, and screenshots in a
+`native-integration-diagnostics-*` artifact.
 
 #### Reading and driving the live UI on desktop
 

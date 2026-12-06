@@ -1,11 +1,20 @@
 name: Bench
+run-name: "${{ inputs.pr_number && format('Benchmarks for PR #{0}', inputs.pr_number) || 'Benchmarks' }}"
 
 on:
-  pull_request:
-    branches: [main]
-    types: [opened, reopened, synchronize, labeled]
-  workflow_dispatch:
   workflow_call:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Source commit to benchmark
+        type: string
+      pr_number:
+        description: Pull request that requested this run
+        type: string
+
+concurrency:
+  group: bench-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.run_id }}
+  cancel-in-progress: ${{ inputs.pr_number != '' }}
 
 permissions:
   contents: read
@@ -16,19 +25,13 @@ env:
 jobs:
   bench:
     name: Bench
-    if: >-
-      github.event_name != 'pull_request' ||
-      (github.event.action == 'labeled' && github.event.label.name == 'requires:bench') ||
-      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'requires:bench'))
-    concurrency:
-      group: bench-${{ github.event.pull_request.number || github.run_id }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Checkout sources
         uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.source_sha }}
           persist-credentials: false
       - name: Install Rust toolchain
         uses: ./.github/actions/install-rust-toolchain
@@ -40,6 +43,7 @@ jobs:
           cache-targets: false
           cache-bin: false
           cache-on-failure: true
+          save-if: ${{ inputs.source_sha == '' }}
       - name: Install Linux dependencies
         uses: ./.github/actions/install-linux-dependencies
       - name: Run bench
