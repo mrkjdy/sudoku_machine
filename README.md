@@ -325,6 +325,22 @@ curl http://127.0.0.1:15702/ --json '{
 Input calls queue Bevy window events. Poll the snapshot for the expected UI
 state after submitting input.
 
+### Release versioning
+
+Sudoku Machine versions describe changes to the game. Use `feat:` for
+player-facing features, which bump the minor version even in `0.x`, and
+`fix:` for bug fixes, which bump the patch version. Use `refactor:` for
+internal Rust API changes. Release-plz skips Rust API compatibility checks
+for the game package.
+
+Reserve Conventional Commits breaking-change markers for player-facing
+incompatibilities. If a release makes an existing save unusable or makes a
+shared puzzle seed generate a different puzzle, include a `BREAKING CHANGE:`
+footer in the squash commit. Explain the impact and any migration or workaround
+in the release notes. Check save compatibility with existing saves and seed
+compatibility with the fixed-seed tests when changing those formats or their
+behavior.
+
 ### License Information
 
 All source code in this repository is licensed under the **MIT License**. See
