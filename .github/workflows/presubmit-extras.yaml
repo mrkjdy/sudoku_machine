@@ -1,4 +1,4 @@
-name: PR extras
+name: Pre-submit extras
 
 on:
   pull_request:
