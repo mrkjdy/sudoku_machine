@@ -1,0 +1,126 @@
+use bevy::{input_focus::InputFocus, prelude::*, text::EditableText, ui::UiGlobalTransform};
+use bevy_remote::{
+    builtin_methods::{BRP_GET_RESOURCE_METHOD, BRP_QUERY_METHOD},
+    RemoteLast, RemoteMethods, RemotePlugin, RemoteSystems,
+};
+
+use super::{
+    common::{
+        bundles::puzzle_cell::{PuzzleCellPosition, PuzzleCellValue},
+        theme::Theme,
+    },
+    screens::ScreenState,
+};
+
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub(super) enum UiControl {
+    Continue,
+    NewPuzzle,
+    History,
+    Back,
+    PuzzleType,
+    PuzzleTypeOption(usize),
+    SeedInput,
+    Start,
+    Pause,
+    CopySeed,
+}
+
+#[derive(Component, Default, PartialEq, Reflect)]
+#[reflect(Component)]
+pub(super) struct SeedInputValue(String);
+
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub(super) struct GameSeedLabel;
+
+/// Axis-aligned layout bounds in physical pixels from the window or canvas's top-left corner.
+#[derive(Component, PartialEq, Reflect)]
+#[reflect(Component)]
+struct UiBounds {
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+}
+
+pub fn test_ui_plugin(app: &mut App) {
+    app.add_plugins(RemotePlugin::default());
+    let default_methods = app.world().resource::<RemoteMethods>();
+    let mut methods = RemoteMethods::new();
+    for method in [BRP_QUERY_METHOD, BRP_GET_RESOURCE_METHOD] {
+        methods.insert(
+            method,
+            *default_methods.get(method).expect("built-in BRP method"),
+        );
+    }
+    app.insert_resource(methods)
+        .register_type::<State<ScreenState>>()
+        .register_type::<InputFocus>()
+        .register_type::<UiControl>()
+        .register_type::<UiBounds>()
+        .register_type::<SeedInputValue>()
+        .register_type::<GameSeedLabel>()
+        .register_type::<PuzzleCellPosition>()
+        .register_type::<PuzzleCellValue>()
+        .register_type::<ChildOf>()
+        .register_type::<Text>()
+        .add_systems(
+            RemoteLast,
+            (publish_seed_input, publish_bounds).before(RemoteSystems::ProcessRequests),
+        );
+}
+
+fn publish_seed_input(
+    mut inputs: Query<(&EditableText, &mut SeedInputValue), Changed<EditableText>>,
+) {
+    for (input, mut value) in &mut inputs {
+        value.set_if_neq(SeedInputValue(input.value().to_string()));
+    }
+}
+
+type TargetLayout = (
+    Entity,
+    &'static ComputedNode,
+    &'static UiGlobalTransform,
+    &'static InheritedVisibility,
+    Option<&'static mut UiBounds>,
+);
+type UiTarget = Or<(With<UiControl>, With<PuzzleCellPosition>)>;
+
+fn publish_bounds(
+    mut commands: Commands,
+    mut targets: Query<TargetLayout, UiTarget>,
+    theme: Res<Theme>,
+    fonts: Res<Assets<Font>>,
+) {
+    // The title and button labels can shift the layout once Bevy measures their fonts.
+    let fonts_loaded = theme.fonts_loaded(&fonts);
+    for (entity, node, transform, visibility, bounds) in &mut targets {
+        if !fonts_loaded || !visibility.get() || !node.size().cmpgt(Vec2::ZERO).all() {
+            if bounds.is_some() {
+                commands.entity(entity).remove::<UiBounds>();
+            }
+            continue;
+        }
+
+        let half_size = node.size() * 0.5;
+        let extent = transform.matrix2.x_axis.abs() * half_size.x
+            + transform.matrix2.y_axis.abs() * half_size.y;
+        let min = transform.translation - extent;
+        let max = transform.translation + extent;
+        let updated = UiBounds {
+            left: min.x,
+            top: min.y,
+            right: max.x,
+            bottom: max.y,
+        };
+
+        if let Some(mut bounds) = bounds {
+            bounds.set_if_neq(updated);
+        } else {
+            commands.entity(entity).insert(updated);
+        }
+    }
+}

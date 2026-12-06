@@ -129,8 +129,11 @@ fn dropdown_button_bundle(options: DropdownButtonBundleOptions) -> impl Bundle {
 
     (
         DropdownButton,
-        #[cfg(all(target_family = "wasm", feature = "browser-test-ui"))]
-        crate::plugins::browser_test_ui::UiControl::PuzzleType,
+        #[cfg(any(
+            all(target_family = "wasm", feature = "browser-test-ui"),
+            all(not(target_family = "wasm"), feature = "native-test-ui"),
+        ))]
+        crate::plugins::test_ui::UiControl::PuzzleType,
         Node {
             justify_content: JustifyContent::SpaceBetween,
             width: Val::Percent(100.0),
@@ -184,8 +187,11 @@ fn dropdown_list_item_bundle(options: DropdownListItemBundleOptions) -> impl Bun
 
     (
         DropdownListItem(index),
-        #[cfg(all(target_family = "wasm", feature = "browser-test-ui"))]
-        crate::plugins::browser_test_ui::UiControl::PuzzleTypeOption(index),
+        #[cfg(any(
+            all(target_family = "wasm", feature = "browser-test-ui"),
+            all(not(target_family = "wasm"), feature = "native-test-ui"),
+        ))]
+        crate::plugins::test_ui::UiControl::PuzzleTypeOption(index),
         FocusOutline::default(),
         Node {
             justify_content: JustifyContent::SpaceBetween,

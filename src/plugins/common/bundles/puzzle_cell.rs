@@ -46,7 +46,10 @@ pub enum PuzzleCellKind {
 
 #[derive(Component)]
 #[cfg_attr(
-    all(target_family = "wasm", feature = "browser-test-ui"),
+    any(
+        all(target_family = "wasm", feature = "browser-test-ui"),
+        all(not(target_family = "wasm"), feature = "native-test-ui"),
+    ),
     derive(Reflect),
     reflect(Component)
 )]
@@ -55,7 +58,10 @@ pub struct PuzzleCellValue;
 
 #[derive(Component, Clone, Copy, Default)]
 #[cfg_attr(
-    all(target_family = "wasm", feature = "browser-test-ui"),
+    any(
+        all(target_family = "wasm", feature = "browser-test-ui"),
+        all(not(target_family = "wasm"), feature = "native-test-ui"),
+    ),
     derive(Reflect),
     reflect(Component)
 )]

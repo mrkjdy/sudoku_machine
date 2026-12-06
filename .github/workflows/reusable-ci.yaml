@@ -40,6 +40,9 @@ jobs:
       - name: Run cargo clippy
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Run cargo clippy with native-test-ui
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: cargo clippy --locked -p sudoku_machine --features native-test-ui --tests -- -D warnings
       - name: Run cargo clippy for Wasm
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo clippyww --locked --profile ci -- -D warnings
@@ -49,6 +52,9 @@ jobs:
       - name: Run cargo test
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: cargo test --workspace --locked
+      - name: Run native UI hook tests
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: cargo test --locked -p sudoku_machine --features native-test-ui --lib plugins::native_test_ui::tests
       - name: Smoke-test benchmarks
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: cargo test --locked --bench '*' -- --test

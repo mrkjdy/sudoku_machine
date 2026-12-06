@@ -204,7 +204,7 @@ this export. [Bevy Remote Protocol reference](https://docs.rs/bevy_remote/0.19.1
 
 ```js
 const { brpRequest } = await import("/sudoku_machine.js");
-const ui = "sudoku_machine::plugins::browser_test_ui::";
+const ui = "sudoku_machine::plugins::test_ui::";
 const control = ui + "UiControl";
 const bounds = ui + "UiBounds";
 const rows = await brpRequest("world.query", {
@@ -228,7 +228,7 @@ and read the response's `value` field.
   the zero-based puzzle type value.
 - Select `SeedInputValue` from the same module to read the editable seed
   string. For the in-game seed, query `bevy_ui::widget::text::Text` with a
-  `filter.with` on `sudoku_machine::plugins::browser_test_ui::GameSeedLabel`.
+  `filter.with` on `sudoku_machine::plugins::test_ui::GameSeedLabel`.
 - Query `sudoku_machine::plugins::common::bundles::puzzle_cell::PuzzleCellPosition`
   to find cells on the active board by zero-based `row` and `col`. For cell
   text, query `Text` and `bevy_ecs::hierarchy::ChildOf` with a `filter.with`
@@ -236,13 +236,50 @@ and read the response's `value` field.
   the `ChildOf` value to the cell row's `entity`.
 
 `UiBounds` is present on visible controls and cells with nonzero layout size
-after Bevy loads the UI fonts.
-Its `left`, `top`, `right`, and `bottom` edges are physical pixels measured
-from the canvas's top-left corner. Before a click, query the current bounds
-and read the canvas's `getBoundingClientRect()`. Convert the bounds' center
+after Bevy loads the UI fonts. Its `left`, `top`, `right`, and `bottom` edges
+are physical pixels measured from the top-left corner of the canvas or window.
+Before a browser click, query the current bounds and read the canvas's
+`getBoundingClientRect()`. Convert the bounds' center
 to WebDriver viewport coordinates by multiplying x by `rect.width / canvas.width`
 and y by `rect.height / canvas.height`, then adding `rect.left` and `rect.top`.
 Recheck the bounds after moving the pointer and move again if the target shifted.
+
+#### Reading and driving the live UI on desktop
+
+Start the native game with the test hook enabled.
+
+```sh
+cargo run --locked --features native-test-ui
+```
+
+This build creates a hidden window in the desktop session and serves JSON-RPC
+over HTTP at `127.0.0.1:15702`. Set `SUDOKU_MACHINE_TEST_HEADED=1` to show
+the window or `SUDOKU_MACHINE_TEST_PORT` to use a different loopback port.
+When launching the compiled binary directly from the checkout, set
+`BEVY_ASSET_ROOT` to the repository root so Bevy finds `assets/`.
+
+The desktop hook exposes the same `world.query` and `world.get_resources`
+snapshot. Send requests to the endpoint with an ID and read the `result` field.
+
+```sh
+curl http://127.0.0.1:15702/ --json '{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "world.get_resources",
+  "params": {
+    "resource": "bevy_state::state::resources::State<sudoku_machine::plugins::screens::ScreenState>"
+  }
+}'
+```
+
+| Native input method | Params |
+| --- | --- |
+| `test.click` | `{ "x": 100, "y": 200 }` in window-relative physical pixels. Use the center of the target's `UiBounds`. |
+| `test.type_text` | `{ "text": "test" }` to type into the focused control. |
+| `test.press_escape` | Omit `params` to press and release Escape. |
+
+Input calls queue Bevy window events. Poll the snapshot for the expected UI
+state after submitting input.
 
 ### License Information
 

@@ -7,10 +7,10 @@ use xtask::Result;
 const SCREEN: &str =
     "bevy_state::state::resources::State<sudoku_machine::plugins::screens::ScreenState>";
 const FOCUS: &str = "bevy_input_focus::InputFocus";
-const CONTROL: &str = "sudoku_machine::plugins::browser_test_ui::UiControl";
-const BOUNDS: &str = "sudoku_machine::plugins::browser_test_ui::UiBounds";
-const SEED_INPUT_VALUE: &str = "sudoku_machine::plugins::browser_test_ui::SeedInputValue";
-const GAME_SEED_LABEL: &str = "sudoku_machine::plugins::browser_test_ui::GameSeedLabel";
+const CONTROL: &str = "sudoku_machine::plugins::test_ui::UiControl";
+const BOUNDS: &str = "sudoku_machine::plugins::test_ui::UiBounds";
+const SEED_INPUT_VALUE: &str = "sudoku_machine::plugins::test_ui::SeedInputValue";
+const GAME_SEED_LABEL: &str = "sudoku_machine::plugins::test_ui::GameSeedLabel";
 const CELL_POSITION: &str =
     "sudoku_machine::plugins::common::bundles::puzzle_cell::PuzzleCellPosition";
 const CELL_VALUE: &str = "sudoku_machine::plugins::common::bundles::puzzle_cell::PuzzleCellValue";

@@ -17,6 +17,22 @@ use sudoku_machine::{
 };
 
 fn main() {
+    let window = Window {
+        title: APP_TITLE.into(),
+        present_mode: PresentMode::AutoVsync,
+        #[cfg(not(target_family = "wasm"))]
+        mode: WindowMode::BorderlessFullscreen(MonitorSelection::Primary),
+        // Tells bevy to use the system theme
+        window_theme: None,
+        // Tells Wasm to resize the window according to the available canvas
+        fit_canvas_to_parent: true,
+        // Tells Wasm not to override default event handling, like F5, Ctrl+R etc.
+        prevent_default_event_handling: false,
+        ..default()
+    };
+    #[cfg(all(not(target_family = "wasm"), feature = "native-test-ui"))]
+    let window = sudoku_machine::plugins::native_test_ui::test_window(window);
+
     App::new()
         .add_plugins(
             DefaultPlugins
@@ -29,19 +45,7 @@ fn main() {
                     ..default()
                 })
                 .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        title: APP_TITLE.into(),
-                        present_mode: PresentMode::AutoVsync,
-                        #[cfg(not(target_family = "wasm"))]
-                        mode: WindowMode::BorderlessFullscreen(MonitorSelection::Primary),
-                        // Tells bevy to use the system theme
-                        window_theme: None,
-                        // Tells Wasm to resize the window according to the available canvas
-                        fit_canvas_to_parent: true,
-                        // Tells Wasm not to override default event handling, like F5, Ctrl+R etc.
-                        prevent_default_event_handling: false,
-                        ..default()
-                    }),
+                    primary_window: Some(window),
                     ..default()
                 }),
         )
@@ -50,8 +54,15 @@ fn main() {
             svg::svg_plugin,
             screens::screen_plugin,
             nav::nav_plugin,
+            #[cfg(any(
+                all(target_family = "wasm", feature = "browser-test-ui"),
+                all(not(target_family = "wasm"), feature = "native-test-ui"),
+            ))]
+            sudoku_machine::plugins::test_ui::test_ui_plugin,
             #[cfg(all(target_family = "wasm", feature = "browser-test-ui"))]
             sudoku_machine::plugins::browser_test_ui::browser_test_ui_plugin,
+            #[cfg(all(not(target_family = "wasm"), feature = "native-test-ui"))]
+            sudoku_machine::plugins::native_test_ui::native_test_ui_plugin,
             #[cfg(debug_assertions)]
             fps::fps_plugin,
         ))

@@ -56,8 +56,11 @@ fn nav_setup(mut commands: Commands) {
     commands
         .spawn((
             BackButton,
-            #[cfg(all(target_family = "wasm", feature = "browser-test-ui"))]
-            super::browser_test_ui::UiControl::Back,
+            #[cfg(any(
+                all(target_family = "wasm", feature = "browser-test-ui"),
+                all(not(target_family = "wasm"), feature = "native-test-ui"),
+            ))]
+            super::test_ui::UiControl::Back,
             GlobalZIndex(1),
             Visibility::Hidden,
             nav_button_bundle(
