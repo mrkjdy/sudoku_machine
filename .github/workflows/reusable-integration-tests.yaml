@@ -1,21 +1,8 @@
 name: Integration tests
-run-name: >-
-  ${{ inputs.pr_number && format('Integration tests for PR #{0}', inputs.pr_number) || '' }}
 
 on:
   workflow_call:
   workflow_dispatch:
-    inputs:
-      source_sha:
-        description: Exact commit to test (uses the dispatch ref when omitted)
-        type: string
-      pr_number:
-        description: Pull request number for the run title and concurrency group
-        type: string
-
-concurrency:
-  group: ${{ inputs.pr_number && format('integration-tests-pr-{0}', inputs.pr_number) || format('integration-tests-run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ inputs.pr_number != '' }}
 
 permissions:
   contents: read
@@ -32,7 +19,6 @@ jobs:
       - name: Checkout sources
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.source_sha }}
           persist-credentials: false
       - name: Install Rust toolchain
         uses: ./.github/actions/install-rust-toolchain
@@ -83,7 +69,6 @@ jobs:
       - name: Checkout sources
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.source_sha }}
           persist-credentials: false
       - name: Install Rust toolchain
         uses: ./.github/actions/install-rust-toolchain

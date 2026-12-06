@@ -1,0 +1,18 @@
+name: Pre-submit release preview
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  release-preview:
+    name: Release preview
+    if: contains(github.event.pull_request.labels.*.name, 'requires:release-dry-run')
+    concurrency:
+      group: release-preview-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: ${{ github.event.action != 'labeled' }}
+    uses: ./.github/workflows/reusable-release-preview.yaml

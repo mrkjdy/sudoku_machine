@@ -1,0 +1,18 @@
+name: Pre-submit benchmarks
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  benchmarks:
+    name: Benchmarks
+    if: contains(github.event.pull_request.labels.*.name, 'requires:bench')
+    concurrency:
+      group: bench-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: ${{ github.event.action != 'labeled' }}
+    uses: ./.github/workflows/reusable-bench.yaml
