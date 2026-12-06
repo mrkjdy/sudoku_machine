@@ -1,15 +1,10 @@
-use bevy::{
-    ecs::message::Messages,
-    picking::{events::PointerPress, Pickable},
-    prelude::*,
-    ui_widgets::{Activate, ActivateOnPress, Button as WidgetButton},
-};
+use bevy::{picking::Pickable, prelude::*, ui_widgets::Activate};
 use strum::IntoEnumIterator;
 use strum_macros::{Display, EnumIter};
 
 use crate::{
     plugins::common::theme::{
-        button::{is_non_primary_activation, ThemedButton},
+        button::ActionButton,
         node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
         text::{ThemedFontWeight, ThemedTextColor},
     },
@@ -25,9 +20,7 @@ pub fn home_menu_plugin(app: &mut App) {
 
 #[derive(Component, EnumIter, Display, PartialEq, Eq)]
 #[require(
-    ThemedButton,
-    WidgetButton,
-    ActivateOnPress,
+    ActionButton,
     ThemedBackgroundColor,
     ThemedBorderColor,
     ThemedBorderRadius,
@@ -108,14 +101,9 @@ fn home_menu_setup(mut commands: Commands) {
 
 fn activate_home_button(
     activation: On<Activate>,
-    presses: Option<Res<Messages<PointerPress>>>,
     buttons: Query<&HomeMenuButton>,
     mut screen_state: ResMut<NextState<ScreenState>>,
 ) {
-    if is_non_primary_activation(activation.entity, presses.as_deref()) {
-        return;
-    }
-
     match buttons.get(activation.entity) {
         Ok(HomeMenuButton::Continue) => screen_state.set(ScreenState::Game),
         Ok(HomeMenuButton::NewPuzzle) => screen_state.set(ScreenState::NewPuzzle),
@@ -135,7 +123,6 @@ mod tests {
         },
         input_focus::InputFocusPlugin,
         state::app::StatesPlugin,
-        ui_widgets::ButtonPlugin,
         window::PrimaryWindow,
     };
 
@@ -168,7 +155,7 @@ mod tests {
 
     fn assert_keyboard_navigation(directions: &[(KeyCode, Key)], expected: ScreenState) {
         let mut app = App::new();
-        app.add_plugins((StatesPlugin, InputPlugin, InputFocusPlugin, ButtonPlugin))
+        app.add_plugins((StatesPlugin, InputPlugin, InputFocusPlugin))
             .init_state::<ScreenState>()
             .add_plugins((keyboard_navigation_plugin, home_menu_plugin));
 

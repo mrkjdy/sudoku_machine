@@ -1,10 +1,4 @@
-use bevy::{
-    ecs::message::Messages,
-    picking::{events::PointerPress, Pickable},
-    prelude::*,
-    text::EditableText,
-    ui_widgets::{Activate, ActivateOnPress, Button as WidgetButton},
-};
+use bevy::{picking::Pickable, prelude::*, text::EditableText, ui_widgets::Activate};
 use strum::IntoEnumIterator;
 
 use crate::{
@@ -14,7 +8,7 @@ use crate::{
             text_input::{text_input_bundle, text_input_plugin, TextInputEdits},
         },
         theme::{
-            button::{is_non_primary_activation, ThemedButton},
+            button::ActionButton,
             node::{
                 ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect,
             },
@@ -50,9 +44,7 @@ struct SeedTextInput;
 
 #[derive(Component)]
 #[require(
-    ThemedButton,
-    WidgetButton,
-    ActivateOnPress,
+    ActionButton,
     MenuTarget::Start,
     ThemedBackgroundColor,
     ThemedBorderColor,
@@ -224,18 +216,14 @@ fn description_system(
 }
 
 fn start_puzzle(
-    activation: On<Activate>,
-    presses: Option<Res<Messages<PointerPress>>>,
+    _: On<Activate>,
     dropdown: Single<&DropdownContainer, With<PuzzleTypeDropdown>>,
     mut seed_input: Single<&mut EditableText, With<SeedTextInput>>,
     mut edits: TextInputEdits,
     mut puzzle_settings: ResMut<PuzzleSettings>,
     mut next_screen_state: ResMut<NextState<ScreenState>>,
 ) {
-    if !matches!(*next_screen_state, NextState::Unchanged)
-        || is_non_primary_activation(activation.entity, presses.as_deref())
-        || !edits.apply(&mut seed_input)
-    {
+    if !matches!(*next_screen_state, NextState::Unchanged) || !edits.apply(&mut seed_input) {
         return;
     }
 
@@ -253,7 +241,7 @@ fn start_puzzle(
 mod tests {
     use super::*;
     use crate::plugins::common::bundles::text_input::TextInput;
-    use crate::plugins::common::theme::focus::focus_plugin;
+    use crate::plugins::common::theme::{button::themed_button_plugin, focus::focus_plugin, Theme};
     use crate::plugins::common::Interaction;
     use crate::plugins::keyboard_navigation::keyboard_navigation_plugin;
     use crate::puzzles::classic::puzzle::ClassicPuzzle;
@@ -274,7 +262,7 @@ mod tests {
         state::app::StatesPlugin,
         text::{EditableTextSystems, TextPlugin},
         ui::{widget::update_editable_text_styles, UiScale},
-        ui_widgets::{ButtonPlugin, TextInputPlugin},
+        ui_widgets::TextInputPlugin,
         window::{Ime, PrimaryWindow, WindowEvent},
     };
 
@@ -288,13 +276,14 @@ mod tests {
             InputFocusPlugin,
             TextInputPlugin,
             DefaultPickingPlugins,
-            ButtonPlugin,
+            themed_button_plugin,
             focus_plugin,
             StatesPlugin,
             new_puzzle_menu_plugin,
         ))
         .insert_state(ScreenState::NewPuzzle)
         .init_resource::<PuzzleSettings>()
+        .init_resource::<Theme>()
         .init_resource::<UiScale>()
         .add_systems(
             PostUpdate,
@@ -522,7 +511,6 @@ mod tests {
             TextPlugin,
             InputPlugin,
             InputFocusPlugin,
-            ButtonPlugin,
             keyboard_navigation_plugin,
         ))
         .init_resource::<PuzzleSettings>()

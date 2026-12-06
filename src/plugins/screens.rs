@@ -60,7 +60,6 @@ mod tests {
         input_focus::{InputFocus, InputFocusPlugin},
         state::app::StatesPlugin,
         text::TextPlugin,
-        ui_widgets::ButtonPlugin,
         window::PrimaryWindow,
     };
 
@@ -149,7 +148,6 @@ mod tests {
             StatesPlugin,
             InputPlugin,
             InputFocusPlugin,
-            ButtonPlugin,
             focus_plugin,
             screen_plugin,
             nav_plugin,

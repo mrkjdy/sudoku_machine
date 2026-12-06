@@ -1,18 +1,12 @@
 use crate::plugins::screens::ScreenState;
-use bevy::{
-    ecs::message::Messages,
-    input_focus::InputFocus,
-    picking::{events::PointerPress, Pickable},
-    prelude::*,
-    ui_widgets::{Activate, ActivateOnPress, Button as WidgetButton},
-};
+use bevy::{input_focus::InputFocus, picking::Pickable, prelude::*, ui_widgets::Activate};
 
 use super::keyboard_navigation::{keyboard_navigation_plugin, MenuTarget};
 
 use super::common::{
     svg::{icon_label, SvgIcon},
     theme::{
-        button::{is_non_primary_activation, ThemedButton},
+        button::ActionButton,
         focus::EscapeNavigation,
         node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
     },
@@ -28,7 +22,7 @@ pub fn nav_plugin(app: &mut App) {
 
 #[derive(Component)]
 #[require(
-    ThemedButton,
+    ActionButton,
     ThemedBackgroundColor,
     ThemedBorderColor,
     ThemedBorderRadius,
@@ -38,15 +32,14 @@ pub fn nav_plugin(app: &mut App) {
 pub struct NavButton;
 
 #[derive(Component)]
-#[require(WidgetButton, ActivateOnPress, MenuTarget::Back)]
+#[require(MenuTarget::Back)]
 pub(super) struct BackButton;
 
 #[derive(Component)]
-#[require(WidgetButton, ActivateOnPress)]
 pub(super) struct PauseButton;
 
 #[derive(Component)]
-#[require(WidgetButton, ActivateOnPress)]
+#[require(ActionButton)]
 pub(super) struct SeedButton;
 
 fn nav_setup(mut commands: Commands) {
@@ -118,7 +111,6 @@ fn nav_visibility_system(
 
 pub(super) fn go_back(
     activation: On<Activate>,
-    presses: Option<Res<Messages<PointerPress>>>,
     screen: Res<State<ScreenState>>,
     pause_button: Query<(), With<PauseButton>>,
     mut next_screen: ResMut<NextState<ScreenState>>,
@@ -128,7 +120,7 @@ pub(super) fn go_back(
         ScreenState::NewPuzzle | ScreenState::History => !pause_button.contains(activation.entity),
         ScreenState::Home => false,
     };
-    if available && !is_non_primary_activation(activation.entity, presses.as_deref()) {
+    if available {
         next_screen.set_if_different(ScreenState::Home);
     }
 }
@@ -171,7 +163,6 @@ mod tests {
         },
         input_focus::{FocusCause, InputFocusPlugin},
         state::app::StatesPlugin,
-        ui_widgets::ButtonPlugin,
         window::PrimaryWindow,
     };
 
@@ -179,14 +170,8 @@ mod tests {
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
     fn keyboard_focuses_copy_seed_and_pause_returns_home() {
         let mut app = App::new();
-        app.add_plugins((
-            StatesPlugin,
-            InputPlugin,
-            InputFocusPlugin,
-            ButtonPlugin,
-            nav_plugin,
-        ))
-        .insert_state(ScreenState::Game);
+        app.add_plugins((StatesPlugin, InputPlugin, InputFocusPlugin, nav_plugin))
+            .insert_state(ScreenState::Game);
 
         let world = app.world_mut();
         let window = world.spawn((Window::default(), PrimaryWindow)).id();
