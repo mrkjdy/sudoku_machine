@@ -36,7 +36,7 @@ futures-util = { version = "0.3.31", features = ["io"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 arboard = "3.6.1"
-bevy_remote = { version = "0.19", default-features = false, features = ["http"], optional = true }
+bevy_remote = { version = "0.20", default-features = false, features = ["http"], optional = true }
 serde = { version = "1.0", features = ["derive"], optional = true }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
