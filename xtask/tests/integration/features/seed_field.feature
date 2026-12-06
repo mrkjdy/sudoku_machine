@@ -1,4 +1,5 @@
 Feature: Edit the seed on the New Puzzle screen
+  @browser
   Scenario: Keep editing after a rejected paste
     Given the New Puzzle screen is open
     And I have entered the seed "example-seed"
