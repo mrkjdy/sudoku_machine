@@ -31,7 +31,7 @@ impl SvgIcon {
 }
 
 pub fn icon_label(label: &'static str) -> impl Bundle {
-    // Bevy derives a button's accessible name from its child text.
+    // ThemedButton uses this child text as the button's accessible name.
     (
         Text::new(label),
         super::theme::text::ThemedFontWeight::Regular,

@@ -3,10 +3,7 @@ use std::time::Duration;
 use bevy::{
     ecs::{message::Messages, schedule::common_conditions::resource_exists},
     input_focus::InputFocus,
-    picking::{
-        events::{Pointer, Press},
-        Pickable,
-    },
+    picking::{events::PointerPress, Pickable},
     prelude::*,
     ui_widgets::Activate,
 };
@@ -22,13 +19,14 @@ use crate::{
             clipboard::ClipboardResource,
             svg::{icon_label, SvgIcon},
             theme::{
-                button::is_non_primary_activation,
+                button::{is_non_primary_activation, ThemedButton},
                 node::{
                     ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect,
                 },
                 text::{ThemedFontWeight, ThemedTextColor},
                 Theme,
             },
+            Interaction,
         },
         nav::{go_back, nav_button_bundle, PauseButton, SeedButton},
         puzzles::classic::{classic_puzzle_bundle, ClassicGridState},
@@ -210,7 +208,7 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
                             all(not(target_family = "wasm"), feature = "native-test-ui"),
                         ))]
                         super::super::test_ui::UiControl::CopySeed,
-                        Button,
+                        ThemedButton,
                         ThemedBackgroundColor,
                         ThemedBorderColor,
                         ThemedBorderRadius,
@@ -295,7 +293,8 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
                     width: Val::Percent(100.0),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
+                    // Keep the board below the header when the panel is taller than the board.
+                    justify_content: JustifyContent::FlexStart,
                     ..default()
                 },
                 ChildOf(container_entity),
@@ -404,7 +403,7 @@ fn game_timer_system(
 
 fn copy_seed(
     activation: On<Activate>,
-    presses: Option<Res<Messages<Pointer<Press>>>>,
+    presses: Option<Res<Messages<PointerPress>>>,
     buttons: Query<&Children, With<SeedButton>>,
     mut icon_query: Query<(Entity, &mut SvgIcon), With<SeedCopyIcon>>,
     clipboard: Option<ResMut<ClipboardResource>>,

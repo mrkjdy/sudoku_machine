@@ -1,9 +1,6 @@
 use bevy::{
     ecs::message::Messages,
-    picking::{
-        events::{Pointer, Press},
-        Pickable,
-    },
+    picking::{events::PointerPress, Pickable},
     prelude::*,
     text::EditableText,
     ui_widgets::{Activate, ActivateOnPress, Button as WidgetButton},
@@ -17,7 +14,7 @@ use crate::{
             text_input::{text_input_bundle, text_input_plugin, TextInputEdits},
         },
         theme::{
-            button::is_non_primary_activation,
+            button::{is_non_primary_activation, ThemedButton},
             node::{
                 ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect,
             },
@@ -53,7 +50,7 @@ struct SeedTextInput;
 
 #[derive(Component)]
 #[require(
-    Button,
+    ThemedButton,
     WidgetButton,
     ActivateOnPress,
     MenuTarget::Start,
@@ -228,7 +225,7 @@ fn description_system(
 
 fn start_puzzle(
     activation: On<Activate>,
-    presses: Option<Res<Messages<Pointer<Press>>>>,
+    presses: Option<Res<Messages<PointerPress>>>,
     dropdown: Single<&DropdownContainer, With<PuzzleTypeDropdown>>,
     mut seed_input: Single<&mut EditableText, With<SeedTextInput>>,
     mut edits: TextInputEdits,
@@ -257,6 +254,7 @@ mod tests {
     use super::*;
     use crate::plugins::common::bundles::text_input::TextInput;
     use crate::plugins::common::theme::focus::focus_plugin;
+    use crate::plugins::common::Interaction;
     use crate::plugins::keyboard_navigation::keyboard_navigation_plugin;
     use crate::puzzles::classic::puzzle::ClassicPuzzle;
     use bevy::{
@@ -276,7 +274,7 @@ mod tests {
         state::app::StatesPlugin,
         text::{EditableTextSystems, TextPlugin},
         ui::{widget::update_editable_text_styles, UiScale},
-        ui_widgets::{ButtonPlugin, EditableTextInputPlugin},
+        ui_widgets::{ButtonPlugin, TextInputPlugin},
         window::{Ime, PrimaryWindow, WindowEvent},
     };
 
@@ -288,7 +286,7 @@ mod tests {
             TextPlugin,
             InputPlugin,
             InputFocusPlugin,
-            EditableTextInputPlugin,
+            TextInputPlugin,
             DefaultPickingPlugins,
             ButtonPlugin,
             focus_plugin,

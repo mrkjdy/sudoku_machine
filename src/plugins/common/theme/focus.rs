@@ -5,6 +5,8 @@ use bevy::{
     ui::UiSystems,
 };
 
+use crate::plugins::common::Interaction;
+
 /// Escape was pressed with no focused control.
 #[derive(Message, Default)]
 pub struct EscapeNavigation;
@@ -65,7 +67,7 @@ pub(in crate::plugins) fn pointer_focus_system(
     }
 }
 
-fn clear_despawned_focus(event: On<Despawn, Interaction>, mut input_focus: ResMut<InputFocus>) {
+fn clear_despawned_focus(event: On<Despawn<Interaction>>, mut input_focus: ResMut<InputFocus>) {
     if input_focus.get() == Some(event.entity) {
         input_focus.clear();
     }
