@@ -18,6 +18,10 @@ jobs:
     permissions: {}
     outputs:
       workflows: ${{ steps.select.outputs.workflows }}
+      can-dispatch: >-
+        ${{ github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.user.login != 'dependabot[bot]' &&
+            github.actor != 'dependabot[bot]' }}
     steps:
       - name: Read PR labels
         id: select
@@ -57,10 +61,42 @@ jobs:
       cancel-in-progress: true
     uses: ./.github/workflows/reusable-platform-builds.yaml
 
+  dispatch-integration-tests:
+    name: Dispatch integration tests
+    needs: route
+    if: >-
+      needs.route.outputs.can-dispatch == 'true' &&
+      contains(fromJSON(needs.route.outputs.workflows || '[]'), 'reusable-integration-tests.yaml')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start the integration run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          workflow=reusable-integration-tests.yaml
+          # Use the follow-up branch until the dispatch inputs are available on main.
+          run_url="$(gh workflow run "$workflow" \
+            --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_HEAD_REF" \
+            --raw-field "source_sha=$GITHUB_SHA" --raw-field "pr_number=$PR_NUMBER")"
+          if [[ -n "$run_url" ]]; then
+            printf '[Integration tests for PR #%s](%s) at %s.\n' \
+              "$PR_NUMBER" "$run_url" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf 'Integration tests for PR #%s at %s. [Find the run in Actions](%s/%s/actions/workflows/%s).\n' \
+              "$PR_NUMBER" "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$workflow" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   integration-tests:
     name: Integration tests
     needs: route
-    if: contains(fromJSON(needs.route.outputs.workflows || '[]'), 'reusable-integration-tests.yaml')
+    if: >-
+      needs.route.outputs.can-dispatch != 'true' &&
+      contains(fromJSON(needs.route.outputs.workflows || '[]'), 'reusable-integration-tests.yaml')
     concurrency:
       group: integration-tests-pr-${{ github.event.pull_request.number }}
       cancel-in-progress: true

@@ -174,11 +174,14 @@ each checkpoint screenshot path and captures `failure.png` before closing
 Chrome if a step fails. Cucumber reports the failed step with the expected
 and observed UI state for a failed assertion.
 
-GitHub Actions runs both integration suites on every push to `main` and in the
-[Pre-submit extras workflow](.github/workflows/presubmit-extras.yaml) when a PR
+GitHub Actions runs both integration suites on every push to `main` and when a PR
 receives the `requires:integration-tests` label or is updated while the label
-is present. When the browser suite fails, it uploads available screenshots in
-a `browser-integration-screenshots-*` artifact.
+is present. In the dispatch experiment, the
+[Pre-submit extras workflow](.github/workflows/presubmit-extras.yaml) links to a
+separate integration run for same-repository PRs. Use **Re-run all jobs** on that
+run to test the original PR merge commit again. Fork and Dependabot PRs run the
+suites inside Pre-submit extras. When the browser suite fails, it uploads
+available screenshots in a `browser-integration-screenshots-*` artifact.
 
 #### Running an ad hoc browser flow
 
