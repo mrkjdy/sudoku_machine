@@ -7,7 +7,7 @@ use bevy::{
     ui_widgets::Activate,
 };
 
-use super::{node::ThemedBackgroundColor, Theme};
+use super::{focus::PointerFocusable, node::ThemedBackgroundColor, Theme};
 use crate::plugins::common::bundles::puzzle_cell::PuzzleCellKind;
 use crate::plugins::common::Interaction;
 
@@ -24,7 +24,7 @@ pub(in crate::plugins) struct ThemedButton;
 
 /// A control that activates on a primary pointer press or through keyboard navigation.
 #[derive(Component, Default)]
-#[require(ThemedButton)]
+#[require(ThemedButton, PointerFocusable)]
 pub(in crate::plugins) struct ActionButton;
 
 pub fn themed_button_plugin(app: &mut App) {

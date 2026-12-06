@@ -27,7 +27,7 @@ use super::{
         },
         theme::{
             button::ActionButton,
-            focus::{pointer_focus_system, EscapeNavigation},
+            focus::{request_pointer_focus, EscapeNavigation},
         },
     },
     nav::{PauseButton, SeedButton},
@@ -81,11 +81,10 @@ impl Plugin for KeyboardNavigationPlugin {
                     prepare_window_input
                         .after(InputSystems)
                         .after(generate_hovermap)
-                        .before(pointer_focus_system)
+                        .before(request_pointer_focus)
                         .before(pointer_events),
                     route_window_input
                         .after(prepare_window_input)
-                        .after(pointer_focus_system)
                         .after(PickingSystems::Last)
                         .before(InputFocusSystems::Dispatch),
                 ),

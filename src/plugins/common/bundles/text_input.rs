@@ -17,10 +17,10 @@ use bevy::{
 use crate::plugins::common::{
     clipboard::{clipboard_plugin, ClipboardResource},
     theme::{
+        focus::PointerFocusable,
         node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
         text::{ThemedFontWeight, ThemedTextColor},
     },
-    Interaction,
 };
 
 pub fn text_input_plugin(app: &mut App) {
@@ -49,7 +49,7 @@ pub fn text_input_plugin(app: &mut App) {
     WidgetTextInput,
     BlockedTextEdits,
     Node,
-    Interaction,
+    PointerFocusable,
     ThemedBackgroundColor,
     ThemedBorderColor,
     ThemedBorderRadius,

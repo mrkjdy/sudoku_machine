@@ -526,15 +526,21 @@ fn base_color_for_kind(theme: &Theme, kind: Option<&PuzzleCellKind>) -> Color {
 mod tests {
     use super::*;
     use crate::plugins::{
-        common::theme::{focus::focus_plugin, node::themed_node_plugin},
+        common::theme::{
+            focus::{focus_plugin, test_support::queue_mouse_press},
+            node::themed_node_plugin,
+        },
         nav::nav_plugin,
     };
     use bevy::{
         input::{
             keyboard::{Key, KeyboardInput},
-            ButtonState,
+            ButtonState, InputPlugin,
         },
+        input_focus::InputFocusPlugin,
+        picking::DefaultPickingPlugins,
         state::app::StatesPlugin,
+        window::PrimaryWindow,
     };
 
     #[cfg_attr(not(target_family = "wasm"), test)]
@@ -543,6 +549,10 @@ mod tests {
         let mut app = game_app();
 
         let world = app.world_mut();
+        let window = world
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(world)
+            .unwrap();
         let (cell, position) = world
             .query::<(Entity, &PuzzleCellPosition, &PuzzleCellKind)>()
             .iter(world)
@@ -551,7 +561,7 @@ mod tests {
             })
             .map(|(cell, position, _)| (cell, *position))
             .unwrap();
-        *world.get_mut::<Interaction>(cell).unwrap() = Interaction::Pressed;
+        queue_mouse_press(world, window, Some(cell), MouseButton::Left);
         press_key(&mut app, KeyCode::Digit4, Key::Character("4".into()), false);
 
         let world = app.world_mut();
@@ -567,10 +577,7 @@ mod tests {
             Some(4)
         );
 
-        *world.get_mut::<Interaction>(cell).unwrap() = Interaction::None;
-        world
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .press(MouseButton::Left);
+        queue_mouse_press(world, window, None, MouseButton::Left);
         app.update();
         let world = app.world_mut();
         assert_eq!(world.resource::<InputFocus>().get(), None);
@@ -578,7 +585,6 @@ mod tests {
             world.get::<BorderColor>(cell),
             Some(&BorderColor::all(Color::NONE))
         );
-        world.resource_mut::<ButtonInput<MouseButton>>().reset_all();
 
         press_key(&mut app, KeyCode::ArrowRight, Key::ArrowRight, false);
         let world = app.world();
@@ -586,6 +592,10 @@ mod tests {
         let focused_position = world.get::<PuzzleCellPosition>(focused_cell).unwrap();
         assert_eq!(focused_position.row, position.row);
         assert_eq!(focused_position.col, position.col + 1);
+        assert_ne!(
+            world.get::<BorderColor>(focused_cell),
+            Some(&BorderColor::all(Color::NONE))
+        );
 
         for repeat in [false, true] {
             press_key(&mut app, KeyCode::Escape, Key::Escape, repeat);
@@ -705,6 +715,10 @@ mod tests {
     fn cell_press_then_escape_and_digit_in_one_update_edits_the_pressed_cell() {
         let mut app = game_app();
         let world = app.world_mut();
+        let window = world
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(world)
+            .unwrap();
         let mut editable = world.query::<(Entity, &PuzzleCellPosition, &PuzzleCellKind)>();
         let mut cells = editable
             .iter(world)
@@ -713,7 +727,7 @@ mod tests {
         let (pressed, pressed_position, _) = cells.next().unwrap();
         let (previous_position, pressed_position) = (*previous_position, *pressed_position);
         world.resource_mut::<PuzzleCellBoard>().last_focused_cell = Some(previous);
-        *world.get_mut::<Interaction>(pressed).unwrap() = Interaction::Pressed;
+        queue_mouse_press(world, window, Some(pressed), MouseButton::Left);
         for (key_code, logical_key) in [
             (KeyCode::Escape, Key::Escape),
             (KeyCode::Digit4, Key::Character("4".into())),
@@ -724,7 +738,7 @@ mod tests {
                 state: ButtonState::Pressed,
                 text: None,
                 repeat: false,
-                window: Entity::PLACEHOLDER,
+                window,
             });
         }
         app.update();
@@ -783,14 +797,18 @@ mod tests {
 
     fn game_app() -> App {
         let mut app = App::new();
-        app.add_plugins(StatesPlugin)
-            .insert_state(ScreenState::Game)
-            .init_resource::<PuzzleSettings>()
-            .init_resource::<Theme>()
-            .init_resource::<Time>()
-            .init_resource::<ButtonInput<MouseButton>>()
-            .add_message::<KeyboardInput>()
-            .add_plugins((focus_plugin, themed_node_plugin, nav_plugin, game_plugin));
+        app.add_plugins((
+            MinimalPlugins,
+            StatesPlugin,
+            InputPlugin,
+            InputFocusPlugin,
+            DefaultPickingPlugins,
+        ))
+        .insert_state(ScreenState::Game)
+        .init_resource::<PuzzleSettings>()
+        .init_resource::<Theme>()
+        .add_plugins((focus_plugin, themed_node_plugin, nav_plugin, game_plugin));
+        app.world_mut().spawn((Window::default(), PrimaryWindow));
         app.update();
 
         app

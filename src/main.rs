@@ -39,7 +39,7 @@ fn main() {
                 .build()
                 // TODO(#166): Restore Bevy dispatch when it preserves focus for each key in order.
                 .disable::<InputDispatchPlugin>()
-                // TODO(#169): Evaluate Bevy's pointer focus when retiring the shared focus system.
+                // The game sends AcquireFocus before activation and filters non-primary presses.
                 .disable::<PointerFocusPlugin>()
                 .set(AssetPlugin {
                     // All assets use loader defaults. Skip metadata requests in the browser.
