@@ -2,6 +2,15 @@
 release_always = false
 git_release_draft = true
 pr_labels = ["requires:release-dry-run"]
+# The PR title check uses this pattern. Match the first line of a squash commit.
+# Use the types from @commitlint/config-conventional.
+release_commits = '''(?x)
+^
+(?:build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)
+(?:\([^()\s\x00-\x1f\x7f-\x9f]+\))?
+!?:\x20[^\s\x00-\x1f\x7f-\x9f][^\x00-\x1f\x7f-\x9f]*
+(?:\r?\n|$)
+'''
 
 [[package]]
 name = "sudoku_machine"

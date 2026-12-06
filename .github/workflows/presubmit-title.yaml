@@ -1,0 +1,46 @@
+name: Pre-submit title
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited]
+
+concurrency:
+  group: presubmit-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  title:
+    name: PR title
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the release policy
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: release-plz.toml
+          sparse-checkout-cone-mode: false
+
+      - name: Validate Conventional Commit title
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          import tomllib
+
+          with open("release-plz.toml", "rb") as config:
+              pattern = tomllib.load(config)["workspace"]["release_commits"]
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
+              title = json.load(event)["pull_request"]["title"]
+
+          if "\n" in title or "\r" in title or re.fullmatch(pattern, title) is None:
+              print("::error::Use a Conventional Commit title that matches release_commits in release-plz.toml, "
+                    "such as 'feat: add a puzzle option' or 'chore(deps): bump a dependency'.")
+              sys.exit(1)
+          PY
