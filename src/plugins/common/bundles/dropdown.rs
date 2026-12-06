@@ -482,12 +482,16 @@ mod tests {
     };
     use bevy::{
         asset::AssetPlugin,
-        input::{keyboard::Key, ButtonState, InputPlugin},
+        input::{
+            keyboard::Key,
+            touch::{TouchInput, TouchPhase},
+            ButtonState, InputPlugin,
+        },
         input_focus::InputFocusPlugin,
         picking::DefaultPickingPlugins,
         state::app::StatesPlugin,
         text::{EditableText, TextPlugin},
-        window::PrimaryWindow,
+        window::{PrimaryWindow, WindowEvent},
     };
 
     #[cfg_attr(not(target_family = "wasm"), test)]
@@ -594,6 +598,55 @@ mod tests {
         let world = app.world();
         assert_eq!(world.resource::<InputFocus>().get(), Some(seed));
         assert_eq!(world.get::<EditableText>(seed).unwrap().value(), "a");
+        assert_eq!(world.get::<Visibility>(list), Some(&Visibility::Hidden));
+    }
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn touching_background_dismisses_dropdown_and_clears_focus() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            InputPlugin,
+            InputFocusPlugin,
+            DefaultPickingPlugins,
+            focus_plugin,
+            dropdown_plugin,
+            keyboard_navigation_plugin,
+        ))
+        .insert_resource(State::new(ScreenState::NewPuzzle));
+        let world = app.world_mut();
+        let window = world.spawn((Window::default(), PrimaryWindow)).id();
+        let dropdown = world
+            .spawn(dropdown_bundle(DropdownBundleOptions {
+                options: vec!["Classic".into()],
+                ..default()
+            }))
+            .id();
+        let children = world.get::<Children>(dropdown).unwrap();
+        let (button, list) = (children[0], children[1]);
+        let item = world.get::<Children>(list).unwrap()[0];
+        world.trigger(Activate { entity: button });
+        app.update();
+
+        let world = app.world_mut();
+        assert_eq!(world.get::<Visibility>(list), Some(&Visibility::Visible));
+        assert_eq!(world.resource::<InputFocus>().get(), Some(item));
+
+        let touch = TouchInput {
+            phase: TouchPhase::Started,
+            position: Vec2::ZERO,
+            window,
+            force: None,
+            id: 1,
+        };
+        // Mirror Winit's two touch messages with no UI hit at the tap location.
+        world.write_message(touch);
+        world.write_message(WindowEvent::TouchInput(touch));
+        app.update();
+
+        let world = app.world();
+        assert_eq!(world.resource::<InputFocus>().get(), None);
         assert_eq!(world.get::<Visibility>(list), Some(&Visibility::Hidden));
     }
 
