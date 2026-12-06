@@ -230,7 +230,6 @@ mod tests {
         common::{
             bundles::text_input::{text_input_bundle, text_input_plugin, TextInput},
             theme::{focus::focus_plugin, Theme},
-            Interaction,
         },
         nav::SeedButton,
         screens::{screen_plugin, PuzzleSettings, ScreenState},
@@ -461,7 +460,9 @@ mod tests {
             .world_mut()
             .spawn(text_input_bundle("Random...", 20.0, Node::default()))
             .id();
-        *app.world_mut().get_mut::<Interaction>(input).unwrap() = Interaction::Pressed;
+        app.world_mut()
+            .resource_mut::<InputFocus>()
+            .set(input, FocusCause::Navigated);
         press_key(
             &mut app,
             KeyCode::KeyE,
@@ -502,7 +503,9 @@ mod tests {
         );
         assert_eq!(seed_value(&app, input), "");
 
-        *app.world_mut().get_mut::<Interaction>(input).unwrap() = Interaction::Pressed;
+        app.world_mut()
+            .resource_mut::<InputFocus>()
+            .set(input, FocusCause::Navigated);
         press_key(
             &mut app,
             KeyCode::KeyE,

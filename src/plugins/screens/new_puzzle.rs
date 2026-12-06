@@ -242,7 +242,6 @@ mod tests {
     use super::*;
     use crate::plugins::common::bundles::text_input::TextInput;
     use crate::plugins::common::theme::{button::themed_button_plugin, focus::focus_plugin, Theme};
-    use crate::plugins::common::Interaction;
     use crate::plugins::keyboard_navigation::keyboard_navigation_plugin;
     use crate::puzzles::classic::puzzle::ClassicPuzzle;
     use bevy::{
@@ -345,8 +344,7 @@ mod tests {
                 .query_filtered::<Entity, With<StartButton>>()
                 .single(world)
                 .unwrap();
-            // Supply the picking hit and legacy interaction without rendering a window.
-            *world.get_mut::<Interaction>(start).unwrap() = Interaction::Pressed;
+            // Supply the picking hit without rendering a window.
             world.write_message(PointerHits::new(
                 pointer,
                 vec![(start, HitData::new(window, 0.0, None, None))],

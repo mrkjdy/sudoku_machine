@@ -3,7 +3,7 @@ use bevy::{input::keyboard::Key, input_focus::InputFocus, prelude::*};
 use crate::plugins::common::{
     theme::{
         button::ThemedButton,
-        focus::FocusOutline,
+        focus::{FocusOutline, PointerFocusable},
         node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
         text::{ThemedFontWeight, ThemedTextColor},
     },
@@ -23,6 +23,7 @@ pub struct PuzzleCellBundleOptions {
 #[derive(Component)]
 #[require(
     ThemedButton,
+    PointerFocusable,
     Node,
     Interaction,
     BorderColor,

@@ -1,6 +1,6 @@
 use bevy::{
     ecs::{spawn::SpawnIter, system::SystemParam},
-    input::keyboard::KeyboardInput,
+    input::{keyboard::KeyboardInput, touch::Touches},
     input_focus::{FocusCause, InputFocus},
     picking::Pickable,
     prelude::*,
@@ -442,19 +442,20 @@ impl DropdownNavigation<'_, '_> {
 
 fn reconcile_dropdown_focus(
     mouse: Option<Res<ButtonInput<MouseButton>>>,
+    touches: Option<Res<Touches>>,
     mut lists: Query<(&ChildOf, &Children, &mut Visibility), With<DropdownList>>,
     containers: Query<&Children, With<DropdownContainer>>,
     mut focus: ResMut<InputFocus>,
 ) {
+    let primary_press = mouse.is_some_and(|mouse| mouse.just_pressed(MouseButton::Left))
+        || touches.is_some_and(|touches| touches.any_just_pressed());
     for (parent, items, mut visibility) in &mut lists {
         let button = containers.get(parent.parent()).unwrap()[0];
         let item_focused = focus.get().is_some_and(|entity| items.contains(&entity));
         if *visibility == Visibility::Hidden && item_focused {
             focus.set(button, FocusCause::Navigated);
         } else if *visibility == Visibility::Visible
-            && mouse
-                .as_ref()
-                .is_some_and(|mouse| mouse.just_pressed(MouseButton::Left))
+            && primary_press
             && !item_focused
             && focus.get() != Some(button)
         {
@@ -466,11 +467,14 @@ fn reconcile_dropdown_focus(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugins::common::Interaction;
     use crate::plugins::{
         common::{
             bundles::text_input::TextInput,
-            theme::{button::themed_button_plugin, focus::focus_plugin, Theme},
+            theme::{
+                button::themed_button_plugin,
+                focus::{focus_plugin, test_support::queue_mouse_press},
+                Theme,
+            },
         },
         keyboard_navigation::keyboard_navigation_plugin,
         nav::nav_plugin,
@@ -478,19 +482,12 @@ mod tests {
     };
     use bevy::{
         asset::AssetPlugin,
-        camera::NormalizedRenderTarget,
         input::{keyboard::Key, ButtonState, InputPlugin},
         input_focus::InputFocusPlugin,
-        picking::{
-            backend::{HitData, PointerHits},
-            pointer::{
-                Location, PointerAction, PointerButton, PointerId, PointerInput, PointerLocation,
-            },
-            InteractionPlugin, PickingPlugin,
-        },
+        picking::DefaultPickingPlugins,
         state::app::StatesPlugin,
         text::{EditableText, TextPlugin},
-        window::{PrimaryWindow, WindowRef},
+        window::PrimaryWindow,
     };
 
     #[cfg_attr(not(target_family = "wasm"), test)]
@@ -501,8 +498,8 @@ mod tests {
             app.add_plugins((
                 MinimalPlugins,
                 InputPlugin,
-                PickingPlugin,
-                InteractionPlugin,
+                InputFocusPlugin,
+                DefaultPickingPlugins,
                 themed_button_plugin,
                 focus_plugin,
                 dropdown_plugin,
@@ -512,13 +509,6 @@ mod tests {
             .insert_resource(State::new(ScreenState::NewPuzzle));
             let world = app.world_mut();
             let window = world.spawn((Window::default(), PrimaryWindow)).id();
-            let location = Location {
-                target: NormalizedRenderTarget::Window(
-                    WindowRef::Entity(window).normalize(None).unwrap(),
-                ),
-                position: Vec2::ZERO,
-            };
-            world.spawn((PointerId::Mouse, PointerLocation::new(location.clone())));
             let dropdown = world
                 .spawn(dropdown_bundle(DropdownBundleOptions {
                     options: vec!["Classic".into()],
@@ -530,19 +520,8 @@ mod tests {
             let item = world.get::<Children>(list).unwrap()[0];
             app.update();
 
-            // Supply the hit and legacy UI interaction without laying out a window.
             let world = app.world_mut();
-            *world.get_mut::<Interaction>(button).unwrap() = Interaction::Pressed;
-            world.write_message(PointerHits::new(
-                PointerId::Mouse,
-                vec![(button, HitData::new(window, 0.0, None, None))],
-                0.0,
-            ));
-            world.write_message(PointerInput::new(
-                PointerId::Mouse,
-                location,
-                PointerAction::Press(PointerButton::Primary),
-            ));
+            queue_mouse_press(world, window, Some(button), MouseButton::Left);
             if escape {
                 world.write_message(KeyboardInput {
                     key_code: KeyCode::Escape,
@@ -575,12 +554,15 @@ mod tests {
             AssetPlugin::default(),
             TextPlugin,
             InputPlugin,
+            InputFocusPlugin,
+            DefaultPickingPlugins,
             focus_plugin,
             dropdown_plugin,
             keyboard_navigation_plugin,
         ))
         .insert_resource(State::new(ScreenState::NewPuzzle));
         let world = app.world_mut();
+        let window = world.spawn((Window::default(), PrimaryWindow)).id();
         let dropdown = world
             .spawn(dropdown_bundle(DropdownBundleOptions {
                 options: vec!["Classic".into()],
@@ -598,14 +580,14 @@ mod tests {
         );
 
         let world = app.world_mut();
-        *world.get_mut::<Interaction>(seed).unwrap() = Interaction::Pressed;
+        queue_mouse_press(world, window, Some(seed), MouseButton::Left);
         world.write_message(KeyboardInput {
             key_code: KeyCode::KeyA,
             logical_key: Key::Character("a".into()),
             state: ButtonState::Pressed,
             text: None,
             repeat: false,
-            window: Entity::PLACEHOLDER,
+            window,
         });
         app.update();
 

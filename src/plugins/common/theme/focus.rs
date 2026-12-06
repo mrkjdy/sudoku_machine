@@ -1,17 +1,20 @@
 use bevy::{
-    input_focus::{FocusCause, InputFocus},
+    camera::NormalizedRenderTarget,
+    ecs::message::MessageCursor,
+    input_focus::{AcquireFocus, FocusCause, InputFocus},
     picking::{
         events::pointer_events,
         hover::{generate_hovermap, HoverMap},
-        pointer::PointerId,
+        pointer::{PointerAction, PointerButton, PointerId, PointerInput},
     },
     prelude::*,
-    ui::UiSystems,
 };
 
-use crate::plugins::common::Interaction;
-
 use super::button::ActionButton;
+
+/// A control that can receive focus from a primary pointer press.
+#[derive(Component, Default)]
+pub(in crate::plugins) struct PointerFocusable;
 
 /// Escape was pressed with no focused control.
 #[derive(Message, Default)]
@@ -46,53 +49,200 @@ impl Default for FocusOutline {
 
 pub fn focus_plugin(app: &mut App) {
     app.init_resource::<InputFocus>()
+        .add_observer(acquire_pointer_focus)
         .add_observer(clear_despawned_focus)
         .add_systems(
             PreUpdate,
-            pointer_focus_system
-                .after(UiSystems::Focus)
+            request_pointer_focus
                 .after(generate_hovermap)
                 .before(pointer_events),
         );
 }
 
-pub(in crate::plugins) fn pointer_focus_system(
-    buttons: Res<ButtonInput<MouseButton>>,
-    interaction_query: Query<(&Interaction, Entity), Changed<Interaction>>,
-    action_buttons: Query<(), With<ActionButton>>,
+pub(in crate::plugins) fn request_pointer_focus(
+    inputs: Option<Res<Messages<PointerInput>>>,
     hover_map: Option<Res<HoverMap>>,
-    mut input_focus: ResMut<InputFocus>,
+    mut input_cursor: Local<MessageCursor<PointerInput>>,
+    mut commands: Commands,
 ) {
-    let pressed = interaction_query
-        .iter()
-        .filter(|(interaction, _)| **interaction == Interaction::Pressed)
-        .last();
-    if let Some((_, entity)) = pressed {
-        if input_focus.get() != Some(entity) {
-            input_focus.set(entity, FocusCause::Pressed);
-        }
+    let (Some(inputs), Some(hover_map)) = (inputs, hover_map) else {
         return;
-    }
+    };
+    // Resolve focus before picking observers activate buttons. The dropdown can
+    // then move focus to its selected item before the keyboard router runs.
+    for input in input_cursor.read(&inputs) {
+        let (PointerAction::Press(button), NormalizedRenderTarget::Window(window)) =
+            (&input.action, &input.location.target)
+        else {
+            continue;
+        };
+        let window = window.entity();
+        let target = hover_map
+            .get(&input.pointer_id)
+            .and_then(|hits| {
+                hits.iter()
+                    .filter(|(entity, _)| **entity != window)
+                    .min_by(|(_, a), (_, b)| a.depth.total_cmp(&b.depth))
+            })
+            .map_or(window, |(entity, _)| *entity);
 
-    if let Some(focused) = input_focus
-        .get()
-        .filter(|_| buttons.get_just_pressed().len() > 0)
-    {
-        // A non-primary press over the focused button must leave it available to the keyboard.
-        let non_primary_press_over_focused_button = !buttons.just_pressed(MouseButton::Left)
-            && action_buttons.contains(focused)
-            && hover_map
-                .as_deref()
-                .and_then(|map| map.get(&PointerId::Mouse))
-                .is_some_and(|hits| hits.contains_key(&focused));
-        if !non_primary_press_over_focused_button {
-            input_focus.clear();
+        if *button == PointerButton::Primary {
+            commands.trigger(AcquireFocus {
+                focused_entity: target,
+                window,
+            });
+        } else if input.pointer_id == PointerId::Mouse {
+            commands.queue(move |world: &mut World| {
+                // Use the focus after any earlier presses in this update. A
+                // secondary press over the focused button leaves it usable by keyboard.
+                if world.resource::<InputFocus>().get() != Some(target)
+                    || world.get::<ActionButton>(target).is_none()
+                {
+                    world.trigger(AcquireFocus {
+                        focused_entity: window,
+                        window,
+                    });
+                }
+            });
         }
     }
 }
 
-fn clear_despawned_focus(event: On<Despawn<Interaction>>, mut input_focus: ResMut<InputFocus>) {
+fn acquire_pointer_focus(
+    mut request: On<AcquireFocus>,
+    focusable: Query<(), With<PointerFocusable>>,
+    mut input_focus: ResMut<InputFocus>,
+) {
+    let target = request.focused_entity;
+    if focusable.contains(target) {
+        request.propagate(false);
+        if input_focus.get() != Some(target) {
+            input_focus.set(target, FocusCause::Pressed);
+        }
+    }
+}
+
+fn clear_despawned_focus(
+    event: On<Despawn<PointerFocusable>>,
+    mut input_focus: ResMut<InputFocus>,
+) {
     if input_focus.get() == Some(event.entity) {
         input_focus.clear();
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+    use bevy::{
+        input::{mouse::MouseButtonInput, ButtonState},
+        picking::backend::{HitData, PointerHits},
+        window::WindowEvent,
+    };
+
+    pub(crate) fn queue_mouse_press(
+        world: &mut World,
+        window: Entity,
+        hit: Option<Entity>,
+        button: MouseButton,
+    ) {
+        if let Some(hit) = hit {
+            world.write_message(PointerHits::new(
+                PointerId::Mouse,
+                vec![(hit, HitData::new(window, 0.0, None, None))],
+                0.0,
+            ));
+        }
+        // Winit writes the press to both channels. Only hit testing is simulated.
+        let press = MouseButtonInput {
+            button,
+            state: ButtonState::Pressed,
+            window,
+        };
+        world.write_message(press);
+        world.write_message(WindowEvent::MouseButtonInput(press));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{test_support::queue_mouse_press, *};
+    use crate::plugins::common::bundles::{
+        puzzle_cell::{puzzle_cell_bundle, PuzzleCellBundleOptions},
+        text_input::TextInput,
+    };
+    use bevy::{
+        input::{
+            touch::{TouchInput, TouchPhase},
+            InputPlugin,
+        },
+        input_focus::InputFocusPlugin,
+        picking::{
+            backend::{HitData, PointerHits},
+            DefaultPickingPlugins,
+        },
+        window::{PrimaryWindow, WindowEvent},
+    };
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn pointer_focus_uses_picked_controls_and_blurs_outside() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            InputPlugin,
+            InputFocusPlugin,
+            DefaultPickingPlugins,
+            focus_plugin,
+        ))
+        .add_message::<WindowEvent>();
+        let world = app.world_mut();
+        let window = world.spawn((Window::default(), PrimaryWindow)).id();
+        let button = world.spawn(ActionButton).id();
+        let seed = world.spawn(TextInput).id();
+        let given = world
+            .spawn(puzzle_cell_bundle(PuzzleCellBundleOptions {
+                given: true,
+                label: "5".into(),
+                ..default()
+            }))
+            .id();
+        let given_label = world.get::<Children>(given).unwrap()[0];
+        app.update();
+
+        for (hit, button, expected_focus) in [
+            (Some(button), MouseButton::Left, Some(button)),
+            (Some(button), MouseButton::Right, Some(button)),
+            (Some(seed), MouseButton::Right, None),
+            (Some(given_label), MouseButton::Left, Some(given)),
+            (None, MouseButton::Right, None),
+        ] {
+            let world = app.world_mut();
+            world.resource_mut::<ButtonInput<MouseButton>>().reset_all();
+            queue_mouse_press(world, window, hit, button);
+            app.update();
+            assert_eq!(app.world().resource::<InputFocus>().get(), expected_focus);
+        }
+
+        let world = app.world_mut();
+        let touch = TouchInput {
+            phase: TouchPhase::Started,
+            position: Vec2::ZERO,
+            window,
+            force: None,
+            id: 1,
+        };
+        world.write_message(PointerHits::new(
+            PointerId::Touch(touch.id),
+            vec![(seed, HitData::new(window, 0.0, None, None))],
+            0.0,
+        ));
+        world.write_message(touch);
+        world.write_message(WindowEvent::TouchInput(touch));
+        app.update();
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(seed));
+
+        app.world_mut().despawn(seed);
+        assert_eq!(app.world().resource::<InputFocus>().get(), None);
     }
 }
