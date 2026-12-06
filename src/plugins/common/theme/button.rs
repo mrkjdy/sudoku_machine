@@ -1,22 +1,26 @@
 use accesskit::{Node as AccessKitNode, Role};
 use bevy::{
     a11y::{AccessibilityNode, AccessibilitySystems},
-    picking::{events::PointerPress, pointer::PointerButton},
+    picking::{
+        events::{PointerPress, PointerState},
+        hover::{HoverMap, Hovered},
+        pointer::{PointerButton, PointerId},
+        Pickable,
+    },
     prelude::*,
-    ui::{FocusPolicy, InteractionDisabled},
+    ui::InteractionDisabled,
     ui_widgets::Activate,
+    window::PrimaryWindow,
 };
 
 use super::{focus::PointerFocusable, node::ThemedBackgroundColor, Theme};
-use crate::plugins::common::Interaction;
 
-/// Preserves the legacy UI button's hit testing, interaction colors, and accessible role.
+/// A pickable UI button with themed interaction colors and an accessible role.
 #[derive(Component, Default)]
 #[require(
     Node,
-    FocusPolicy::Block,
-    // TODO(#218): Use Hovered and Pressed for button styling.
-    Interaction,
+    Pickable,
+    Hovered,
     AccessibilityNode(AccessKitNode::new(Role::Button))
 )]
 pub(in crate::plugins) struct ThemedButton;
@@ -28,7 +32,7 @@ pub(in crate::plugins) struct ActionButton;
 
 pub fn themed_button_plugin(app: &mut App) {
     app.add_observer(activate_on_primary_press)
-        .add_systems(Update, themed_button_interaction_system)
+        .add_systems(Update, update_button_backgrounds)
         .add_systems(
             PostUpdate,
             sync_button_accessible_labels.before(AccessibilitySystems::Update),
@@ -57,22 +61,47 @@ fn sync_button_accessible_labels(
 }
 
 #[allow(clippy::type_complexity)]
-fn themed_button_interaction_system(
+fn update_button_backgrounds(
     theme: Res<Theme>,
-    mut themed_button_query: Query<
-        (&mut BackgroundColor, &Interaction),
-        (
-            Changed<Interaction>,
-            (With<ThemedBackgroundColor>, With<ThemedButton>),
-        ),
+    pointers: Option<Res<PointerState>>,
+    hover_map: Option<Res<HoverMap>>,
+    window: Query<&Window, With<PrimaryWindow>>,
+    mut buttons: Query<
+        (Entity, &Hovered, &mut BackgroundColor),
+        (With<ThemedButton>, With<ThemedBackgroundColor>),
     >,
 ) {
-    for (mut background_color, interaction) in &mut themed_button_query {
-        *background_color = match *interaction {
-            Interaction::None => theme.button_normal_background,
-            Interaction::Hovered => theme.button_hovered_background,
-            Interaction::Pressed => theme.button_pressed_background,
+    // Picking can retain the mouse's last hit after the cursor leaves the window.
+    let mouse_in_window = window
+        .single()
+        .is_ok_and(|window| window.cursor_position().is_some());
+    for (entity, hovered, mut background) in &mut buttons {
+        // Use the original primary press target and that same pointer's current hit.
+        // Picking clears the press on release or cancel, even when it ends elsewhere.
+        let pressed = pointers
+            .as_ref()
+            .zip(hover_map.as_ref())
+            .is_some_and(|(pointers, hits)| {
+                pointers
+                    .pointer_buttons
+                    .iter()
+                    .any(|(&(pointer, button), state)| {
+                        button == PointerButton::Primary
+                            && (pointer != PointerId::Mouse || mouse_in_window)
+                            && state.pressing.contains_key(&entity)
+                            && hits
+                                .get(&pointer)
+                                .is_some_and(|hits| hits.contains_key(&entity))
+                    })
+            });
+        let color = if pressed {
+            theme.button_pressed_background
+        } else if hovered.get() && mouse_in_window {
+            theme.button_hovered_background
+        } else {
+            theme.button_normal_background
         };
+        background.set_if_neq(color);
     }
 }
 
@@ -97,7 +126,10 @@ fn activate_on_primary_press(
 mod tests {
     use super::*;
     use crate::plugins::{
-        common::{svg::icon_label, theme::focus::focus_plugin},
+        common::{
+            svg::icon_label,
+            theme::{focus::focus_plugin, node::themed_node_plugin},
+        },
         keyboard_navigation::keyboard_navigation_plugin,
         nav::nav_button_bundle,
     };
@@ -105,19 +137,122 @@ mod tests {
         input::{
             keyboard::{Key, KeyboardInput},
             mouse::MouseButtonInput,
+            touch::{TouchInput, TouchPhase},
             ButtonState, InputPlugin,
         },
         input_focus::{FocusCause, InputFocus, InputFocusPlugin},
         picking::{
             backend::{HitData, PointerHits},
-            pointer::PointerId,
             DefaultPickingPlugins,
         },
-        window::{PrimaryWindow, WindowEvent},
+        window::WindowEvent,
     };
 
     #[derive(Resource, Default)]
     struct ActivationCount(usize);
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn button_colors_follow_primary_pointer_and_theme() {
+        let light = Theme::light(default(), default());
+        let dark = Theme::dark(default(), default());
+        for (theme, next_theme) in [(&light, &dark), (&dark, &light)] {
+            let mut app = App::new();
+            app.add_plugins((
+                MinimalPlugins,
+                InputPlugin,
+                DefaultPickingPlugins,
+                themed_node_plugin,
+                themed_button_plugin,
+            ))
+            .add_message::<WindowEvent>()
+            .init_resource::<InputFocus>()
+            .insert_resource(theme.clone());
+            let world = app.world_mut();
+            let window = world.spawn((Window::default(), PrimaryWindow)).id();
+            let button = world.spawn((ThemedButton, ThemedBackgroundColor)).id();
+            let normal = theme.button_normal_background;
+            let hovered = theme.button_hovered_background;
+            let pressed = theme.button_pressed_background;
+            let assert_color = |app: &App, color| {
+                assert_eq!(*app.world().get::<BackgroundColor>(button).unwrap(), color);
+            };
+            let queue_hit = |world: &mut World, pointer| {
+                world.write_message(PointerHits::new(
+                    pointer,
+                    vec![(button, HitData::new(window, 0.0, None, None))],
+                    0.0,
+                ));
+            };
+            app.update();
+            assert_color(&app, normal);
+
+            let mouse_step = |app: &mut App, within_window: bool, hit, input, color| {
+                let world = app.world_mut();
+                world
+                    .get_mut::<Window>(window)
+                    .unwrap()
+                    .set_cursor_position(within_window.then_some(Vec2::ONE));
+                if hit {
+                    queue_hit(world, PointerId::Mouse);
+                }
+                if let Some((button, state)) = input {
+                    world.write_message(WindowEvent::MouseButtonInput(MouseButtonInput {
+                        button,
+                        state,
+                        window,
+                    }));
+                }
+                app.update();
+                assert_color(app, color);
+            };
+            let down = Some((MouseButton::Left, ButtonState::Pressed));
+            let up = Some((MouseButton::Left, ButtonState::Released));
+            let right_down = Some((MouseButton::Right, ButtonState::Pressed));
+            for (within_window, hit, input, color) in [
+                (true, true, None, hovered),
+                (true, true, right_down, hovered),
+                (true, true, down, pressed),
+                (true, true, up, hovered),
+                (true, true, down, pressed),
+                (true, false, None, normal),
+                (true, false, up, normal),
+                (true, true, None, hovered),
+                (true, true, down, pressed),
+                (false, true, None, normal),
+                (false, true, up, normal),
+            ] {
+                mouse_step(&mut app, within_window, hit, input, color);
+            }
+
+            for (phase, color) in [
+                (TouchPhase::Started, pressed),
+                (TouchPhase::Canceled, normal),
+            ] {
+                let world = app.world_mut();
+                queue_hit(world, PointerId::Touch(1));
+                world.write_message(WindowEvent::TouchInput(TouchInput {
+                    phase,
+                    position: Vec2::ONE,
+                    window,
+                    force: None,
+                    id: 1,
+                }));
+                app.update();
+                assert_color(&app, color);
+            }
+
+            mouse_step(&mut app, true, true, None, hovered);
+            app.insert_resource(next_theme.clone());
+            mouse_step(
+                &mut app,
+                true,
+                true,
+                None,
+                next_theme.button_hovered_background,
+            );
+        }
+    }
 
     #[cfg_attr(not(target_family = "wasm"), test)]
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]

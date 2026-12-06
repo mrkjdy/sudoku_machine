@@ -1,6 +1,6 @@
 use bevy::{input_focus::InputFocus, prelude::*};
 
-use super::{focus::FocusOutline, Theme};
+use super::{button::ThemedButton, focus::FocusOutline, Theme};
 
 #[derive(Component, Default)]
 pub struct ThemedBackgroundColor;
@@ -55,7 +55,10 @@ fn themed_icon_color_system(
 
 fn theme_changed_system(
     theme: Res<Theme>,
-    mut background_color_query: Query<&mut BackgroundColor, With<ThemedBackgroundColor>>,
+    mut background_color_query: Query<
+        &mut BackgroundColor,
+        (With<ThemedBackgroundColor>, Without<ThemedButton>),
+    >,
     mut node_query: ThemedBorderQuery,
 ) {
     for mut background_color in &mut background_color_query {
@@ -74,7 +77,10 @@ fn theme_changed_system(
 
 fn themed_background_color_added_system(
     theme: Res<Theme>,
-    mut background_color_query: Query<&mut BackgroundColor, Added<ThemedBackgroundColor>>,
+    mut background_color_query: Query<
+        &mut BackgroundColor,
+        (Added<ThemedBackgroundColor>, Without<ThemedButton>),
+    >,
 ) {
     for mut background_color in &mut background_color_query {
         *background_color = theme.button_normal_background;
