@@ -1,10 +1,10 @@
 use accesskit::{Node as AccessKitNode, Role};
 use bevy::{
     a11y::{AccessibilityNode, AccessibilitySystems},
-    ecs::message::Messages,
     picking::{events::PointerPress, pointer::PointerButton},
     prelude::*,
-    ui::FocusPolicy,
+    ui::{FocusPolicy, InteractionDisabled},
+    ui_widgets::Activate,
 };
 
 use super::{node::ThemedBackgroundColor, Theme};
@@ -22,8 +22,14 @@ use crate::plugins::common::Interaction;
 )]
 pub(in crate::plugins) struct ThemedButton;
 
+/// A control that activates on a primary pointer press or through keyboard navigation.
+#[derive(Component, Default)]
+#[require(ThemedButton)]
+pub(in crate::plugins) struct ActionButton;
+
 pub fn themed_button_plugin(app: &mut App) {
-    app.add_systems(Update, themed_button_interaction_system)
+    app.add_observer(activate_on_primary_press)
+        .add_systems(Update, themed_button_interaction_system)
         .add_systems(
             PostUpdate,
             sync_button_accessible_labels.before(AccessibilitySystems::Update),
@@ -75,18 +81,21 @@ fn themed_button_interaction_system(
     }
 }
 
-/// Bevy's widget also activates on secondary presses. Menu actions use the primary press.
-pub(crate) fn is_non_primary_activation(
-    entity: Entity,
-    presses: Option<&Messages<PointerPress>>,
-) -> bool {
-    // TODO(#219): Filter the originating pointer press before emitting Activate so mixed-button
-    // presses in one update can't suppress a valid primary activation.
-    presses.is_some_and(|presses| {
-        presses
-            .iter_current_update_messages()
-            .any(|press| press.entity == entity && press.button != PointerButton::Primary)
-    })
+fn activate_on_primary_press(
+    mut press: On<PointerPress>,
+    buttons: Query<Has<InteractionDisabled>, With<ActionButton>>,
+    mut commands: Commands,
+) {
+    let Ok(disabled) = buttons.get(press.entity) else {
+        return;
+    };
+    press.propagate(false);
+    // Picking maps both left mouse presses and touch starts to Primary.
+    if press.button == PointerButton::Primary && !disabled {
+        commands.trigger(Activate {
+            entity: press.entity,
+        });
+    }
 }
 
 #[cfg(test)]
@@ -96,10 +105,106 @@ mod tests {
         common::{
             bundles::puzzle_cell::{puzzle_cell_bundle, PuzzleCellBundleOptions},
             svg::icon_label,
+            theme::focus::focus_plugin,
         },
+        keyboard_navigation::keyboard_navigation_plugin,
         nav::nav_button_bundle,
     };
-    use bevy::ui_widgets::Button as WidgetButton;
+    use bevy::{
+        input::{
+            keyboard::{Key, KeyboardInput},
+            mouse::MouseButtonInput,
+            ButtonState, InputPlugin,
+        },
+        input_focus::{FocusCause, InputFocus, InputFocusPlugin},
+        picking::{
+            backend::{HitData, PointerHits},
+            pointer::PointerId,
+            DefaultPickingPlugins,
+        },
+        window::{PrimaryWindow, WindowEvent},
+    };
+
+    #[derive(Resource, Default)]
+    struct ActivationCount(usize);
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn button_activates_once_with_mixed_input_in_one_update() {
+        use MouseButton::{Left, Middle, Right};
+
+        let cases = [
+            (&[Right][..], None, false, 0),
+            (&[Middle][..], None, false, 0),
+            (&[Left, Right][..], None, false, 1),
+            (&[Right, Left][..], None, false, 1),
+            (&[Right][..], Some((KeyCode::Enter, Key::Enter)), false, 1),
+            (&[Right][..], Some((KeyCode::Space, Key::Space)), false, 1),
+            (&[Left][..], None, true, 0),
+        ];
+        for (mouse_buttons, key, disabled, expected) in cases {
+            let mut app = App::new();
+            app.add_plugins((
+                MinimalPlugins,
+                InputPlugin,
+                InputFocusPlugin,
+                DefaultPickingPlugins,
+                focus_plugin,
+                keyboard_navigation_plugin,
+                themed_button_plugin,
+            ))
+            .init_resource::<Theme>()
+            .init_resource::<ActivationCount>();
+            let world = app.world_mut();
+            let window = world.spawn((Window::default(), PrimaryWindow)).id();
+            let mut button = world.spawn(ActionButton);
+            if disabled {
+                button.insert(InteractionDisabled);
+            }
+            let button = button
+                .observe(|_: On<Activate>, mut count: ResMut<ActivationCount>| count.0 += 1)
+                .id();
+            app.update();
+
+            let world = app.world_mut();
+            world
+                .resource_mut::<InputFocus>()
+                .set(button, FocusCause::Navigated);
+            world.write_message(PointerHits::new(
+                PointerId::Mouse,
+                vec![(button, HitData::new(window, 0.0, None, None))],
+                0.0,
+            ));
+            for &button in mouse_buttons {
+                let press = MouseButtonInput {
+                    button,
+                    state: ButtonState::Pressed,
+                    window,
+                };
+                world.write_message(press);
+                world.write_message(WindowEvent::MouseButtonInput(press));
+            }
+            if let Some((key_code, logical_key)) = key.as_ref() {
+                let press = KeyboardInput {
+                    key_code: *key_code,
+                    logical_key: logical_key.clone(),
+                    state: ButtonState::Pressed,
+                    text: None,
+                    repeat: false,
+                    window,
+                };
+                world.write_message(press.clone());
+                world.write_message(WindowEvent::KeyboardInput(press));
+            }
+            app.update();
+
+            assert_eq!(
+                app.world().resource::<ActivationCount>().0,
+                expected,
+                "mouse buttons: {mouse_buttons:?}, key: {key:?}, disabled: {disabled}"
+            );
+        }
+    }
 
     #[cfg_attr(not(target_family = "wasm"), test)]
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
@@ -109,18 +214,14 @@ mod tests {
             .add_plugins(themed_button_plugin);
         let world = app.world_mut();
         let start = world
-            .spawn((ThemedButton, WidgetButton, children![Text::new("Start")]))
+            .spawn((ActionButton, children![Text::new("Start")]))
             .id();
         let back = world
-            .spawn((
-                WidgetButton,
-                nav_button_bundle(default(), "icons/back.svg", "Back"),
-            ))
+            .spawn(nav_button_bundle(default(), "icons/back.svg", "Back"))
             .id();
         let copy_seed = world
             .spawn((
-                ThemedButton,
-                WidgetButton,
+                ActionButton,
                 children![Text::new("example-seed"), icon_label("Copy seed")],
             ))
             .id();

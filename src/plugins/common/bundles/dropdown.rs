@@ -1,10 +1,10 @@
 use bevy::{
-    ecs::{message::Messages, spawn::SpawnIter, system::SystemParam},
+    ecs::{spawn::SpawnIter, system::SystemParam},
     input::keyboard::KeyboardInput,
     input_focus::{FocusCause, InputFocus},
-    picking::{events::PointerPress, Pickable},
+    picking::Pickable,
     prelude::*,
-    ui_widgets::{Activate, ActivateOnPress, Button as WidgetButton},
+    ui_widgets::Activate,
 };
 
 use crate::plugins::keyboard_navigation::MenuTarget;
@@ -12,7 +12,7 @@ use crate::plugins::keyboard_navigation::MenuTarget;
 use crate::plugins::common::{
     svg::SvgIcon,
     theme::{
-        button::{is_non_primary_activation, ThemedButton},
+        button::ActionButton,
         focus::FocusOutline,
         node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
         text::{ThemedFontWeight, ThemedTextColor},
@@ -42,9 +42,7 @@ pub struct DropdownContainer {
 
 #[derive(Component)]
 #[require(
-    ThemedButton,
-    WidgetButton,
-    ActivateOnPress,
+    ActionButton,
     MenuTarget::PuzzleType,
     ThemedBackgroundColor,
     ThemedBorderColor,
@@ -72,9 +70,7 @@ struct DropdownList;
 
 #[derive(Component)]
 #[require(
-    ThemedButton,
-    WidgetButton,
-    ActivateOnPress,
+    ActionButton,
     ThemedBackgroundColor,
     ThemedBorderRadius,
     ThemedBorderColor,
@@ -333,7 +329,6 @@ fn dropdown_button_icon_system(
 
 fn toggle_dropdown(
     activation: On<Activate>,
-    presses: Option<Res<Messages<PointerPress>>>,
     buttons: Query<&ChildOf, With<DropdownButton>>,
     containers: Query<(&DropdownContainer, &Children)>,
     mut lists: Query<(&Children, &mut Visibility), With<DropdownList>>,
@@ -342,9 +337,6 @@ fn toggle_dropdown(
     let Ok(parent) = buttons.get(activation.entity) else {
         return;
     };
-    if is_non_primary_activation(activation.entity, presses.as_deref()) {
-        return;
-    }
     let Ok((container, children)) = containers.get(parent.parent()) else {
         return;
     };
@@ -362,7 +354,6 @@ fn toggle_dropdown(
 
 fn select_dropdown_item(
     activation: On<Activate>,
-    presses: Option<Res<Messages<PointerPress>>>,
     items: Query<(&ChildOf, &DropdownListItem, &Children)>,
     mut lists: Query<(&ChildOf, &Children, &mut Visibility), With<DropdownList>>,
     mut containers: Query<(&mut DropdownContainer, &Children)>,
@@ -372,9 +363,6 @@ fn select_dropdown_item(
     let Ok((parent, item, item_children)) = items.get(activation.entity) else {
         return;
     };
-    if is_non_primary_activation(activation.entity, presses.as_deref()) {
-        return;
-    }
     let Ok((list_parent, list_items, mut visibility)) = lists.get_mut(parent.parent()) else {
         return;
     };
@@ -480,7 +468,10 @@ mod tests {
     use super::*;
     use crate::plugins::common::Interaction;
     use crate::plugins::{
-        common::{bundles::text_input::TextInput, theme::focus::focus_plugin},
+        common::{
+            bundles::text_input::TextInput,
+            theme::{button::themed_button_plugin, focus::focus_plugin, Theme},
+        },
         keyboard_navigation::keyboard_navigation_plugin,
         nav::nav_plugin,
         screens::ScreenState,
@@ -499,7 +490,6 @@ mod tests {
         },
         state::app::StatesPlugin,
         text::{EditableText, TextPlugin},
-        ui_widgets::ButtonPlugin,
         window::{PrimaryWindow, WindowRef},
     };
 
@@ -513,11 +503,12 @@ mod tests {
                 InputPlugin,
                 PickingPlugin,
                 InteractionPlugin,
-                ButtonPlugin,
+                themed_button_plugin,
                 focus_plugin,
                 dropdown_plugin,
                 keyboard_navigation_plugin,
             ))
+            .init_resource::<Theme>()
             .insert_resource(State::new(ScreenState::NewPuzzle));
             let world = app.world_mut();
             let window = world.spawn((Window::default(), PrimaryWindow)).id();
@@ -631,7 +622,6 @@ mod tests {
         app.add_plugins((
             InputPlugin,
             InputFocusPlugin,
-            ButtonPlugin,
             StatesPlugin,
             dropdown_plugin,
             nav_plugin,

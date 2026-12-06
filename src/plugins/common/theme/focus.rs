@@ -1,11 +1,17 @@
 use bevy::{
     input_focus::{FocusCause, InputFocus},
-    picking::events::pointer_events,
+    picking::{
+        events::pointer_events,
+        hover::{generate_hovermap, HoverMap},
+        pointer::PointerId,
+    },
     prelude::*,
     ui::UiSystems,
 };
 
 use crate::plugins::common::Interaction;
+
+use super::button::ActionButton;
 
 /// Escape was pressed with no focused control.
 #[derive(Message, Default)]
@@ -45,6 +51,7 @@ pub fn focus_plugin(app: &mut App) {
             PreUpdate,
             pointer_focus_system
                 .after(UiSystems::Focus)
+                .after(generate_hovermap)
                 .before(pointer_events),
         );
 }
@@ -52,6 +59,8 @@ pub fn focus_plugin(app: &mut App) {
 pub(in crate::plugins) fn pointer_focus_system(
     buttons: Res<ButtonInput<MouseButton>>,
     interaction_query: Query<(&Interaction, Entity), Changed<Interaction>>,
+    action_buttons: Query<(), With<ActionButton>>,
+    hover_map: Option<Res<HoverMap>>,
     mut input_focus: ResMut<InputFocus>,
 ) {
     let pressed = interaction_query
@@ -62,8 +71,23 @@ pub(in crate::plugins) fn pointer_focus_system(
         if input_focus.get() != Some(entity) {
             input_focus.set(entity, FocusCause::Pressed);
         }
-    } else if buttons.get_just_pressed().len() > 0 && input_focus.get().is_some() {
-        input_focus.clear();
+        return;
+    }
+
+    if let Some(focused) = input_focus
+        .get()
+        .filter(|_| buttons.get_just_pressed().len() > 0)
+    {
+        // A non-primary press over the focused button must leave it available to the keyboard.
+        let non_primary_press_over_focused_button = !buttons.just_pressed(MouseButton::Left)
+            && action_buttons.contains(focused)
+            && hover_map
+                .as_deref()
+                .and_then(|map| map.get(&PointerId::Mouse))
+                .is_some_and(|hits| hits.contains_key(&focused));
+        if !non_primary_press_over_focused_button {
+            input_focus.clear();
+        }
     }
 }
 

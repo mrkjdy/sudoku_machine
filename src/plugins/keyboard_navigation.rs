@@ -11,7 +11,7 @@ use bevy::{
     },
     prelude::*,
     ui::InteractionDisabled,
-    ui_widgets::{Activate, Button as WidgetButton, ImeSystems},
+    ui_widgets::{Activate, ImeSystems},
     window::{Ime, WindowEvent},
 };
 
@@ -25,7 +25,10 @@ use super::{
             },
             text_input::{route_ime, TextInputKeyboard},
         },
-        theme::focus::{pointer_focus_system, EscapeNavigation},
+        theme::{
+            button::ActionButton,
+            focus::{pointer_focus_system, EscapeNavigation},
+        },
     },
     nav::{PauseButton, SeedButton},
     screens::ScreenState,
@@ -175,7 +178,7 @@ fn prepare_window_input(
     }
 
     if let Some(index) = start_press {
-        // Bevy activates Start during picking. Route the prefix while the
+        // Start activates during picking. Route the prefix while the
         // preceding control still has focus, then let clicking Start submit it.
         let remaining = events.split_off(index);
         events = if route_window_events(world, events, &mut keys) {
@@ -305,7 +308,7 @@ struct KeyboardControls<'w, 's> {
     game: GameNavigation<'w, 's>,
     text: TextInputKeyboard<'w, 's>,
     cells: PuzzleCellKeyboard<'w, 's>,
-    widgets: Query<'w, 's, (), (With<WidgetButton>, Without<InteractionDisabled>)>,
+    buttons: Query<'w, 's, (), (With<ActionButton>, Without<InteractionDisabled>)>,
     windows: Query<'w, 's, (), With<Window>>,
 }
 
@@ -339,7 +342,7 @@ fn route_key(
 
     // Match Bevy's headless button keyboard behavior, using focus for this key.
     if !event.repeat && matches!(event.key_code, KeyCode::Enter | KeyCode::Space) {
-        if let Some(entity) = current.filter(|entity| controls.widgets.contains(*entity)) {
+        if let Some(entity) = current.filter(|entity| controls.buttons.contains(*entity)) {
             commands.trigger(Activate { entity });
             return false;
         }

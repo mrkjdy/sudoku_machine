@@ -3,7 +3,7 @@ use std::time::Duration;
 use bevy::{
     ecs::{message::Messages, schedule::common_conditions::resource_exists},
     input_focus::InputFocus,
-    picking::{events::PointerPress, Pickable},
+    picking::Pickable,
     prelude::*,
     ui_widgets::Activate,
 };
@@ -19,7 +19,6 @@ use crate::{
             clipboard::ClipboardResource,
             svg::{icon_label, SvgIcon},
             theme::{
-                button::{is_non_primary_activation, ThemedButton},
                 node::{
                     ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect,
                 },
@@ -208,7 +207,6 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
                             all(not(target_family = "wasm"), feature = "native-test-ui"),
                         ))]
                         super::super::test_ui::UiControl::CopySeed,
-                        ThemedButton,
                         ThemedBackgroundColor,
                         ThemedBorderColor,
                         ThemedBorderRadius,
@@ -403,16 +401,12 @@ fn game_timer_system(
 
 fn copy_seed(
     activation: On<Activate>,
-    presses: Option<Res<Messages<PointerPress>>>,
     buttons: Query<&Children, With<SeedButton>>,
     mut icon_query: Query<(Entity, &mut SvgIcon), With<SeedCopyIcon>>,
     clipboard: Option<ResMut<ClipboardResource>>,
     puzzle_settings: Res<PuzzleSettings>,
     mut commands: Commands,
 ) {
-    if is_non_primary_activation(activation.entity, presses.as_deref()) {
-        return;
-    }
     let (Ok(children), Some(mut clipboard)) = (buttons.get(activation.entity), clipboard) else {
         return;
     };
