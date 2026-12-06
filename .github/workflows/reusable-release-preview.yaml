@@ -1,19 +1,8 @@
 name: Release preview
-run-name: "${{ inputs.pr_number && format('Release preview for PR #{0}', inputs.pr_number) || 'Release preview' }}"
 
 on:
+  workflow_call:
   workflow_dispatch:
-    inputs:
-      source_sha:
-        description: Source commit to package
-        type: string
-      pr_number:
-        description: Pull request that requested this run
-        type: string
-
-concurrency:
-  group: release-preview-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.run_id }}
-  cancel-in-progress: ${{ inputs.pr_number != '' }}
 
 permissions:
   contents: read
@@ -24,7 +13,6 @@ jobs:
     uses: ./.github/workflows/reusable-platform-builds.yaml
     with:
       mode: package
-      source_sha: ${{ inputs.source_sha }}
 
   preview-release:
     name: Preview GitHub Release

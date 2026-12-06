@@ -1,20 +1,8 @@
 name: Bench
-run-name: "${{ inputs.pr_number && format('Benchmarks for PR #{0}', inputs.pr_number) || 'Benchmarks' }}"
 
 on:
   workflow_call:
   workflow_dispatch:
-    inputs:
-      source_sha:
-        description: Source commit to benchmark
-        type: string
-      pr_number:
-        description: Pull request that requested this run
-        type: string
-
-concurrency:
-  group: bench-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.run_id }}
-  cancel-in-progress: ${{ inputs.pr_number != '' }}
 
 permissions:
   contents: read
@@ -31,7 +19,6 @@ jobs:
       - name: Checkout sources
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.source_sha }}
           persist-credentials: false
       - name: Install Rust toolchain
         uses: ./.github/actions/install-rust-toolchain
@@ -43,7 +30,6 @@ jobs:
           cache-targets: false
           cache-bin: false
           cache-on-failure: true
-          save-if: ${{ inputs.source_sha == '' }}
       - name: Install Linux dependencies
         uses: ./.github/actions/install-linux-dependencies
       - name: Run bench

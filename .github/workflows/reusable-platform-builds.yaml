@@ -1,5 +1,4 @@
 name: Platform builds
-run-name: "${{ inputs.pr_number && format('Platform builds for PR #{0}', inputs.pr_number) || 'Platform builds' }}"
 
 on:
   workflow_dispatch:
@@ -9,12 +8,6 @@ on:
         type: choice
         options: [build, package]
         default: build
-      source_sha:
-        description: Source commit to build
-        type: string
-      pr_number:
-        description: Pull request that requested this run
-        type: string
   workflow_call:
     outputs:
       package_name:
@@ -28,9 +21,6 @@ on:
       ref:
         description: Source ref to build
         type: string
-      source_sha:
-        description: PR test merge commit to build
-        type: string
       sign:
         description: Sign macOS release packages
         type: boolean
@@ -42,10 +32,6 @@ on:
         required: false
       MACOS_KEYCHAIN_PASSWORD:
         required: false
-
-concurrency:
-  group: platform-builds-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.run_id }}
-  cancel-in-progress: ${{ inputs.pr_number != '' }}
 
 permissions:
   contents: read
@@ -66,8 +52,7 @@ jobs:
     with:
       target: ${{ matrix.target }}
       mode: ${{ inputs.mode }}
-      ref: ${{ inputs.source_sha || inputs.ref }}
-      save-cache: ${{ inputs.source_sha == '' }}
+      ref: ${{ inputs.ref }}
       sign: ${{ inputs.sign && github.event_name == 'push' && endsWith(matrix.target, '-apple-darwin') || false }}
     secrets:
       MACOS_BUILD_CERTIFICATE_BASE64: ${{ inputs.sign && github.event_name == 'push' && endsWith(matrix.target, '-apple-darwin') && secrets.MACOS_BUILD_CERTIFICATE_BASE64 || '' }}

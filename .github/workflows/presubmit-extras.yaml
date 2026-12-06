@@ -4,55 +4,73 @@ on:
   pull_request:
     types: [opened, reopened, synchronize, labeled]
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
-  dispatch:
-    name: Dispatch optional workflows
-    # GitHub downgrades write permissions for fork and Dependabot events.
+  route:
+    name: Select optional workflows
     if: >-
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.actor != 'dependabot[bot]' &&
-      (github.event.action == 'labeled' && startsWith(github.event.label.name, 'requires:') ||
-       github.event.action != 'labeled' && contains(join(github.event.pull_request.labels.*.name, ','), 'requires:'))
+      (github.event.action == 'labeled' && startsWith(github.event.label.name, 'requires:')) ||
+      (github.event.action != 'labeled' && contains(join(github.event.pull_request.labels.*.name, ','), 'requires:'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      actions: write
+    permissions: {}
+    outputs:
+      workflows: ${{ steps.select.outputs.workflows }}
     steps:
-      - name: Dispatch workflows for PR labels
+      - name: Read PR labels
+        id: select
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          labels="$(jq -r '
-            if .action == "labeled" then .label.name
-            else .pull_request.labels[].name
-            end | ascii_downcase
+          workflows="$(jq -c --arg base "$GITHUB_BASE_REF" --arg default "$DEFAULT_BRANCH" '
+            (if .action == "labeled" then [.label.name] else [.pull_request.labels[]?.name] end)
+            | map(ascii_downcase)
+            | if $base == $default then . else map(select(. == "requires:integration-tests")) end
+            | map({
+                "requires:bench": "reusable-bench.yaml",
+                "requires:build": "reusable-platform-builds.yaml",
+                "requires:integration-tests": "reusable-integration-tests.yaml",
+                "requires:release-dry-run": "reusable-release-preview.yaml"
+              }[.] // empty)
           ' "$GITHUB_EVENT_PATH")"
+          printf 'workflows=%s\n' "$workflows" >> "$GITHUB_OUTPUT"
+          printf 'Selected workflows: %s\n' "$workflows"
 
-          failed=0
-          while IFS= read -r label; do
-            case "$label" in
-              requires:bench) workflow=reusable-bench.yaml ;;
-              requires:build) workflow=reusable-platform-builds.yaml ;;
-              requires:integration-tests) workflow=reusable-integration-tests.yaml ;;
-              requires:release-dry-run) workflow=release-preview.yaml ;;
-              *) continue ;;
-            esac
-            if [[ "$GITHUB_BASE_REF" != "$DEFAULT_BRANCH" && "$workflow" != reusable-integration-tests.yaml ]]; then
-              continue
-            fi
+  benchmarks:
+    name: Benchmarks
+    needs: route
+    if: contains(fromJSON(needs.route.outputs.workflows || '[]'), 'reusable-bench.yaml')
+    concurrency:
+      group: bench-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    uses: ./.github/workflows/reusable-bench.yaml
 
-            if run_url="$(gh workflow run "$workflow" --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH" \
-                --raw-field "source_sha=$GITHUB_SHA" --raw-field "pr_number=$PR_NUMBER")"; then
-              printf -- '- [%s](%s)\n' "$label" "${run_url:-$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/$workflow}" \
-                >> "$GITHUB_STEP_SUMMARY"
-            else
-              echo "::error::Unable to dispatch $workflow for PR #$PR_NUMBER."
-              failed=1
-            fi
-          done <<< "$labels"
-          exit "$failed"
+  builds:
+    name: Platform builds
+    needs: route
+    if: contains(fromJSON(needs.route.outputs.workflows || '[]'), 'reusable-platform-builds.yaml')
+    concurrency:
+      group: platform-builds-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    uses: ./.github/workflows/reusable-platform-builds.yaml
+
+  integration-tests:
+    name: Integration tests
+    needs: route
+    if: contains(fromJSON(needs.route.outputs.workflows || '[]'), 'reusable-integration-tests.yaml')
+    concurrency:
+      group: integration-tests-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    uses: ./.github/workflows/reusable-integration-tests.yaml
+
+  release-preview:
+    name: Release preview
+    needs: route
+    if: contains(fromJSON(needs.route.outputs.workflows || '[]'), 'reusable-release-preview.yaml')
+    concurrency:
+      group: release-preview-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    uses: ./.github/workflows/reusable-release-preview.yaml
