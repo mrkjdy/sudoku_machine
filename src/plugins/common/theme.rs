@@ -69,7 +69,10 @@ impl Theme {
         self.button_normal_background.0
     }
 
-    #[cfg(all(target_family = "wasm", feature = "browser-test-ui"))]
+    #[cfg(any(
+        all(target_family = "wasm", feature = "browser-test-ui"),
+        all(not(target_family = "wasm"), feature = "native-test-ui"),
+    ))]
     pub(in crate::plugins) fn fonts_loaded(&self, fonts: &Assets<Font>) -> bool {
         fonts.contains(self.text_font_regular.id()) && fonts.contains(self.text_font_bold.id())
     }

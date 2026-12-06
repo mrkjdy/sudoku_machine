@@ -66,13 +66,14 @@ fn home_menu_setup(mut commands: Commands) {
             );
 
             (
-                #[cfg(all(target_family = "wasm", feature = "browser-test-ui"))]
+                #[cfg(any(
+                    all(target_family = "wasm", feature = "browser-test-ui"),
+                    all(not(target_family = "wasm"), feature = "native-test-ui"),
+                ))]
                 match home_menu_button {
-                    HomeMenuButton::Continue => super::super::browser_test_ui::UiControl::Continue,
-                    HomeMenuButton::NewPuzzle => {
-                        super::super::browser_test_ui::UiControl::NewPuzzle
-                    }
-                    HomeMenuButton::History => super::super::browser_test_ui::UiControl::History,
+                    HomeMenuButton::Continue => super::super::test_ui::UiControl::Continue,
+                    HomeMenuButton::NewPuzzle => super::super::test_ui::UiControl::NewPuzzle,
+                    HomeMenuButton::History => super::super::test_ui::UiControl::History,
                 },
                 home_menu_button,
                 MenuTarget::Home(order),

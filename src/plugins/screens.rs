@@ -24,7 +24,10 @@ pub fn screen_plugin(app: &mut App) {
 
 #[derive(Clone, Debug, Default, Eq, Hash, PartialEq, States)]
 #[cfg_attr(
-    all(target_family = "wasm", feature = "browser-test-ui"),
+    any(
+        all(target_family = "wasm", feature = "browser-test-ui"),
+        all(not(target_family = "wasm"), feature = "native-test-ui"),
+    ),
     derive(Reflect)
 )]
 pub enum ScreenState {
