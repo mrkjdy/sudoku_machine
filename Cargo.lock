@@ -7674,6 +7674,7 @@ dependencies = [
  "chrome-for-testing-manager",
  "clap",
  "cucumber",
+ "reqwest",
  "rootcause",
  "rustls",
  "semver",

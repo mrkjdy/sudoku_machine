@@ -1,3 +1,5 @@
+mod screenshots;
+
 use std::{collections::VecDeque, env, net::Ipv4Addr, num::NonZeroU16};
 
 use bevy::{
@@ -18,6 +20,8 @@ use bevy_remote::{
 };
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::Value;
+
+use crate::plugins::common::clipboard::ClipboardResource;
 
 pub fn test_window(mut window: Window) -> Window {
     window.mode = WindowMode::Windowed;
@@ -46,15 +50,22 @@ pub fn native_test_ui_plugin(app: &mut App) {
             .after(MessageUpdateSystems)
             .before(PickingSystems::Input),
     );
+    screenshots::install(app);
 
     let world = app.world_mut();
-    let input_methods = [
+    let test_methods = [
+        ("test.status", world.register_system(status)),
         ("test.click", world.register_system(click)),
         ("test.type_text", world.register_system(type_text)),
+        (
+            "test.set_clipboard_text",
+            world.register_system(set_clipboard_text),
+        ),
+        ("test.press_paste", world.register_system(press_paste)),
         ("test.press_escape", world.register_system(press_escape)),
     ];
     let mut methods = world.resource_mut::<RemoteMethods>();
-    for (name, handler) in input_methods {
+    for (name, handler) in test_methods {
         methods.insert(name, RemoteMethodSystemId::Instant(handler));
     }
 }
@@ -66,6 +77,7 @@ enum TestInput {
     MovePointer(Vec2),
     MouseButton(ButtonState),
     Text(String),
+    Paste,
     Escape,
 }
 
@@ -78,6 +90,10 @@ struct ClickParams {
 #[derive(Deserialize)]
 struct TextParams {
     text: String,
+}
+
+fn status(_: In<Option<Value>>) -> BrpResult {
+    Ok(serde_json::json!({ "pid": std::process::id() }))
 }
 
 fn params<T: DeserializeOwned>(value: Option<Value>) -> BrpResult<T> {
@@ -101,6 +117,20 @@ fn click(In(value): In<Option<Value>>, mut queue: ResMut<TestInputQueue>) -> Brp
 fn type_text(In(value): In<Option<Value>>, mut queue: ResMut<TestInputQueue>) -> BrpResult {
     let TextParams { text } = params(value)?;
     queue.0.push_back(TestInput::Text(text));
+    Ok(Value::Null)
+}
+
+fn set_clipboard_text(
+    In(value): In<Option<Value>>,
+    mut clipboard: ResMut<ClipboardResource>,
+) -> BrpResult {
+    let TextParams { text } = params(value)?;
+    clipboard.set_test_paste_text(text);
+    Ok(Value::Null)
+}
+
+fn press_paste(_: In<Option<Value>>, mut queue: ResMut<TestInputQueue>) -> BrpResult {
+    queue.0.push_back(TestInput::Paste);
     Ok(Value::Null)
 }
 
@@ -164,6 +194,42 @@ fn inject_input(
                 );
             }
         }
+        TestInput::Paste => {
+            let (key_code, logical_key) = if cfg!(target_os = "macos") {
+                (KeyCode::SuperLeft, Key::Super)
+            } else {
+                (KeyCode::ControlLeft, Key::Control)
+            };
+            let modifier = KeyboardInput {
+                window: entity,
+                key_code,
+                logical_key,
+                text: None,
+                state: ButtonState::Pressed,
+                repeat: false,
+            };
+            write_key_event(&mut keyboard, &mut window_events, modifier.clone());
+            write_key(
+                &mut keyboard,
+                &mut window_events,
+                KeyboardInput {
+                    window: entity,
+                    key_code: KeyCode::KeyV,
+                    logical_key: Key::Character("v".into()),
+                    text: None,
+                    state: ButtonState::Pressed,
+                    repeat: false,
+                },
+            );
+            write_key_event(
+                &mut keyboard,
+                &mut window_events,
+                KeyboardInput {
+                    state: ButtonState::Released,
+                    ..modifier
+                },
+            );
+        }
         TestInput::Escape => write_key(
             &mut keyboard,
             &mut window_events,
@@ -187,10 +253,17 @@ fn write_key(
     if let Key::Character(text) = &event.logical_key {
         event.text = Some(text.clone());
     }
-    keyboard.write(event.clone());
-    window_events.write(WindowEvent::KeyboardInput(event.clone()));
+    write_key_event(keyboard, window_events, event.clone());
     event.state = ButtonState::Released;
     event.text = None;
+    write_key_event(keyboard, window_events, event);
+}
+
+fn write_key_event(
+    keyboard: &mut MessageWriter<KeyboardInput>,
+    window_events: &mut MessageWriter<WindowEvent>,
+    event: KeyboardInput,
+) {
     keyboard.write(event.clone());
     window_events.write(WindowEvent::KeyboardInput(event));
 }
@@ -198,8 +271,25 @@ fn write_key(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::window::WindowResolution;
+    use bevy::{reflect::TypePath, window::WindowResolution};
+    use bevy_remote::builtin_methods::process_remote_query_request;
     use serde_json::json;
+
+    use crate::plugins::test_ui::{test_ui_plugin, GameSeedLabel};
+
+    #[test]
+    fn snapshot_can_query_a_component_before_its_screen_spawns() {
+        let mut app = App::new();
+        app.add_plugins(test_ui_plugin);
+
+        let params = json!({
+            "data": { "components": [Text::type_path()] },
+            "filter": { "with": [GameSeedLabel::type_path()] },
+            "strict": true,
+        });
+        let rows = process_remote_query_request(In(Some(params)), app.world_mut()).unwrap();
+        assert_eq!(rows, json!([]));
+    }
 
     fn frame_messages<M: Message>(app: &App) -> Vec<&M> {
         app.world()

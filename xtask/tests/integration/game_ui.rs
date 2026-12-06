@@ -4,18 +4,19 @@ use serde_json::{json, Value};
 use tokio::time::{sleep, Instant};
 use xtask::Result;
 
-const SCREEN: &str =
+pub(crate) const SCREEN: &str =
     "bevy_state::state::resources::State<sudoku_machine::plugins::screens::ScreenState>";
-const FOCUS: &str = "bevy_input_focus::InputFocus";
-const CONTROL: &str = "sudoku_machine::plugins::test_ui::UiControl";
+pub(crate) const FOCUS: &str = "bevy_input_focus::InputFocus";
+pub(crate) const CONTROL: &str = "sudoku_machine::plugins::test_ui::UiControl";
 const BOUNDS: &str = "sudoku_machine::plugins::test_ui::UiBounds";
-const SEED_INPUT_VALUE: &str = "sudoku_machine::plugins::test_ui::SeedInputValue";
-const GAME_SEED_LABEL: &str = "sudoku_machine::plugins::test_ui::GameSeedLabel";
-const CELL_POSITION: &str =
+pub(crate) const SEED_INPUT_VALUE: &str = "sudoku_machine::plugins::test_ui::SeedInputValue";
+pub(crate) const GAME_SEED_LABEL: &str = "sudoku_machine::plugins::test_ui::GameSeedLabel";
+pub(crate) const CELL_POSITION: &str =
     "sudoku_machine::plugins::common::bundles::puzzle_cell::PuzzleCellPosition";
-const CELL_VALUE: &str = "sudoku_machine::plugins::common::bundles::puzzle_cell::PuzzleCellValue";
-const CHILD_OF: &str = "bevy_ecs::hierarchy::ChildOf";
-const TEXT: &str = "bevy_ui::widget::text::Text";
+pub(crate) const CELL_VALUE: &str =
+    "sudoku_machine::plugins::common::bundles::puzzle_cell::PuzzleCellValue";
+pub(crate) const CHILD_OF: &str = "bevy_ecs::hierarchy::ChildOf";
+pub(crate) const TEXT: &str = "bevy_ui::widget::text::Text";
 pub(crate) const UI_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -28,6 +29,8 @@ pub(crate) struct TargetBounds {
 pub(crate) trait Game {
     async fn open(&self) -> Result<()>;
     async fn type_text(&self, text: &str) -> Result<()>;
+    async fn set_clipboard_text(&self, text: &str) -> Result<()>;
+    async fn press_paste(&self) -> Result<()>;
     async fn press_escape(&self) -> Result<()>;
     async fn capture_checkpoint(&self) -> Result<()>;
     async fn click_target(&self, label: &str, component: &str, value: Value) -> Result<()>;

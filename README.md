@@ -106,10 +106,11 @@ Choose the smallest test that covers the behavior you changed.
   platform input, and the full player flow. The [seeded gameplay scenario](xtask/tests/integration/features/seeded_gameplay.feature)
   starts a puzzle with a known seed, enters a digit, and returns Home with Escape.
 
-Run either kind of Gherkin scenario with the
-[packaged browser integration suite](#packaged-browser-integration-tests).
+Run Gherkin scenarios with the
+[packaged browser integration suite](#packaged-browser-integration-tests) or
+the [native desktop integration suite](#native-desktop-integration-tests).
 Assert observable UI state such as the current screen, field text, or focus.
-Use screenshots to diagnose failures.
+Use screenshots or UI snapshots to diagnose failures.
 
 ### Browser tests for Wasm
 
@@ -143,21 +144,30 @@ that a rejected write stays queued and is retried on the next pointer release.
 
 #### Packaged browser integration tests
 
-Run the Cucumber scenarios in headless Chrome with
+From the repository root, use the runner's default backend, currently `browser`.
 
 ```sh
-cargo test --locked -p xtask --test browser_integration --features browser-integration-tests
+cargo int
 ```
 
-Append `-- --headed` to watch the game in a visible Chrome window. The
-runner stages and serves the WebGPU release with `browser-test-ui` once per
-run. It uses the same Chrome for Testing setup and `CHROME_FOR_TESTING_VERSION`
-override as `cargo testww`, with a fresh browser session for each scenario.
+Use `cargo intb` to select the browser explicitly. Pass options directly to
+the alias.
+
+```sh
+cargo intb --headed
+cargo intb --tags '@browser'
+```
+
+The first command shows the Chrome window. The second runs only scenarios
+tagged `@browser`. The runner stages and serves the WebGPU release with
+`browser-test-ui` once per run. It uses the same Chrome for Testing setup and
+`CHROME_FOR_TESTING_VERSION` override as `cargo testww`, with a fresh browser
+session for each scenario.
 
 Use `@browser` for scenarios that require a browser and `@native` for
 scenarios that require the desktop game. Omit both platform tags for scenarios
-that work on either platform. The browser runner skips `@native` scenarios even
-when selecting scenarios with `--name` or `--tags`.
+that work on either platform. Each runner respects the platform tags when
+selecting scenarios with `--name` or `--tags`.
 
 Screenshots are saved under `target/browser-integration/`. The runner prints
 each checkpoint screenshot path and captures `failure.png` before closing
@@ -189,7 +199,7 @@ Feature: Open New Puzzle from Home
     Then the New Puzzle screen is shown
 EOF
 
-  cargo test --locked -p xtask --test browser_integration --features browser-integration-tests -- --input "$scenario_dir/*.feature"
+  cargo intb --input "$scenario_dir/*.feature"
 )
 ```
 
@@ -244,6 +254,34 @@ to WebDriver viewport coordinates by multiplying x by `rect.width / canvas.width
 and y by `rect.height / canvas.height`, then adding `rect.left` and `rect.top`.
 Recheck the bounds after moving the pointer and move again if the target shifted.
 
+### Native desktop integration tests
+
+Run the shared seed-field paste and seeded gameplay scenarios from a graphical
+desktop session.
+
+```sh
+cargo intn
+```
+
+`cargo int --backend native` selects the same backend. The runner builds the
+game with `native-test-ui` once and launches a fresh executable for each
+scenario. The window starts hidden. Run `cargo intn --headed` to show it.
+The runner waits for Bevy Remote Protocol on loopback and drives the game
+through Bevy's input systems.
+
+The runner saves the game log, `checkpoint.json`, and `checkpoint.png` under
+`target/native-integration/`. It renders screenshots offscreen when the
+window is hidden. On a failed step, Cucumber reports the step and any
+observed state from the assertion. The runner also attempts to save
+`failure.json` and `failure.png` before stopping the game. Use the
+[shared Rust steps](xtask/tests/integration/steps.rs) and a quoted
+`--input` glob to run an ad hoc scenario on desktop.
+
+GitHub Actions runs the native suite on PRs with the
+`requires:integration-tests` label. The job uses Xvfb and Mesa's software
+Vulkan renderer. On failure it uploads the game logs, JSON snapshots, and
+screenshots in a `native-integration-diagnostics-*` artifact.
+
 #### Reading and driving the live UI on desktop
 
 Start the native game with the test hook enabled.
@@ -272,11 +310,15 @@ curl http://127.0.0.1:15702/ --json '{
 }'
 ```
 
-| Native input method | Params |
+| Native method | Params |
 | --- | --- |
+| `test.status` | Omit `params` to get the game process ID. |
 | `test.click` | `{ "x": 100, "y": 200 }` in window-relative physical pixels. Use the center of the target's `UiBounds`. |
 | `test.type_text` | `{ "text": "test" }` to type into the focused control. |
+| `test.set_clipboard_text` | `{ "text": "test" }` to supply paste text for this game process. |
+| `test.press_paste` | Omit `params` to press Command+V on macOS or Ctrl+V elsewhere. |
 | `test.press_escape` | Omit `params` to press and release Escape. |
+| `test.screenshot` | `{ "name": "checkpoint" }` or `{ "name": "failure" }` to request a PNG in `SUDOKU_MACHINE_TEST_ARTIFACT_DIR` when that directory is configured. |
 
 Input calls queue Bevy window events. Poll the snapshot for the expected UI
 state after submitting input.

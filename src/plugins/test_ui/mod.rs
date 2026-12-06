@@ -1,4 +1,12 @@
-use bevy::{input_focus::InputFocus, prelude::*, text::EditableText, ui::UiGlobalTransform};
+#[cfg(all(target_family = "wasm", feature = "browser-test-ui"))]
+pub mod browser;
+#[cfg(all(not(target_family = "wasm"), feature = "native-test-ui"))]
+pub mod native;
+
+use bevy::{
+    input_focus::InputFocus, prelude::*, reflect::GetTypeRegistration, text::EditableText,
+    ui::UiGlobalTransform,
+};
 use bevy_remote::{
     builtin_methods::{BRP_GET_RESOURCE_METHOD, BRP_QUERY_METHOD},
     RemoteLast, RemoteMethods, RemotePlugin, RemoteSystems,
@@ -58,18 +66,26 @@ pub fn test_ui_plugin(app: &mut App) {
     app.insert_resource(methods)
         .register_type::<State<ScreenState>>()
         .register_type::<InputFocus>()
-        .register_type::<UiControl>()
-        .register_type::<UiBounds>()
-        .register_type::<SeedInputValue>()
-        .register_type::<GameSeedLabel>()
-        .register_type::<PuzzleCellPosition>()
-        .register_type::<PuzzleCellValue>()
-        .register_type::<ChildOf>()
-        .register_type::<Text>()
         .add_systems(
             RemoteLast,
             (publish_seed_input, publish_bounds).before(RemoteSystems::ProcessRequests),
         );
+
+    register_snapshot_component::<UiControl>(app);
+    register_snapshot_component::<UiBounds>(app);
+    register_snapshot_component::<SeedInputValue>(app);
+    register_snapshot_component::<GameSeedLabel>(app);
+    register_snapshot_component::<PuzzleCellPosition>(app);
+    register_snapshot_component::<PuzzleCellValue>(app);
+    register_snapshot_component::<ChildOf>(app);
+    register_snapshot_component::<Text>(app);
+}
+
+fn register_snapshot_component<T: Component + GetTypeRegistration>(app: &mut App) {
+    // Strict BRP queries also need an ECS component ID before a screen spawns it.
+    app.register_type::<T>()
+        .world_mut()
+        .register_component::<T>();
 }
 
 fn publish_seed_input(
