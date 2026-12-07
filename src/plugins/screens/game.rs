@@ -26,8 +26,11 @@ use crate::{
                 Theme,
             },
         },
-        nav::{go_back, nav_button_bundle, PauseButton, SeedButton},
-        puzzles::classic::{classic_puzzle_bundle, ClassicGridState},
+        nav::{
+            go_back, nav_button_bundle, PauseButton, SeedButton, NAV_BUTTON_HEIGHT,
+            NAV_BUTTON_INSET, NAV_BUTTON_WIDTH,
+        },
+        puzzles::classic::{classic_puzzle_bundle, fit_classic_digits, ClassicGridState},
     },
     puzzles::{
         classic::{
@@ -42,9 +45,6 @@ use super::{PuzzleSettings, ScreenState};
 
 #[cfg(target_family = "wasm")]
 mod browser_accessibility;
-
-#[derive(Component)]
-struct GamePuzzlePanel;
 
 #[derive(Component, Clone, Default)]
 struct GameTimerText;
@@ -79,6 +79,7 @@ struct GameTimer {
 const COPY_ICON: &str = "icons/copy.svg";
 const CHECK_ICON: &str = "icons/check.svg";
 const HEADER_COLUMN_GAP: f32 = 16.0;
+const MAX_BOARD_SIDE: Val = Val::Px(680.0);
 
 pub fn game_plugin(app: &mut App) {
     #[cfg(target_family = "wasm")]
@@ -99,6 +100,7 @@ pub fn game_plugin(app: &mut App) {
                     .run_if(resource_exists::<ClassicGridState>),
                 update_cell_backgrounds.run_if(in_state(ScreenState::Game)),
                 game_header_layout_system.run_if(in_state(ScreenState::Game)),
+                fit_classic_digits.run_if(in_state(ScreenState::Game)),
                 game_timer_system
                     .run_if(in_state(ScreenState::Game))
                     .run_if(resource_exists::<GameTimer>),
@@ -126,13 +128,13 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
         .spawn((
             DespawnOnExit(ScreenState::Game),
             Node {
-                width: Val::Percent(96.0),
-                height: Val::Percent(100.0),
+                width: vw(100.0),
+                height: vh(100.0),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::FlexStart,
-                padding: UiRect::vertical(Val::Px(24.0)),
-                row_gap: Val::Px(24.0),
+                padding: UiRect::all(px(NAV_BUTTON_INSET)),
+                row_gap: vh(2.0),
                 ..default()
             },
         ))
@@ -144,26 +146,21 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
         .apply_scene(game_header(seed));
 
     if let Some(grid) = classic_grid {
-        let puzzle_panel = commands
+        commands
             .spawn((
-                GamePuzzlePanel,
                 Node {
-                    width: Val::Percent(100.0),
+                    width: percent(100.0),
+                    max_width: MAX_BOARD_SIDE,
+                    flex_grow: 1.0,
+                    flex_basis: Val::ZERO,
+                    min_height: Val::ZERO,
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
-                    // Keep the board below the header when the panel is taller than the board.
-                    justify_content: JustifyContent::FlexStart,
                     ..default()
                 },
                 ChildOf(container_entity),
             ))
-            .id();
-
-        commands
-            .entity(puzzle_panel)
-            .with_children(|puzzle_parent| {
-                puzzle_parent.spawn(classic_puzzle_bundle(grid));
-            });
+            .with_child(classic_puzzle_bundle(grid));
     }
 }
 
@@ -180,6 +177,7 @@ fn game_header(seed: Option<String>) -> impl Scene {
             align_items: AlignItems::Center,
             justify_content: JustifyContent::FlexStart,
             flex_wrap: FlexWrap::Wrap,
+            flex_shrink: 0.0,
             row_gap: px(12.0),
             column_gap: px(HEADER_COLUMN_GAP),
         }
@@ -201,7 +199,7 @@ fn game_header(seed: Option<String>) -> impl Scene {
             Children [
                 GameTimerText
                 Text("0:00")
-                TextFont { font_size: FontSize::Px(28.0) }
+                TextFont { font_size: FontSize::Rem(1.4) }
                 TextLayout { justify: Justify::Right }
                 ThemedTextColor
                 ThemedFontWeight::Bold
@@ -216,8 +214,9 @@ fn pause_button() -> impl Scene {
             PauseButton,
             nav_button_bundle(
                 Node {
-                    width: px(80.0),
-                    height: px(60.0),
+                    width: px(NAV_BUTTON_WIDTH),
+                    height: px(NAV_BUTTON_HEIGHT),
+                    align_self: AlignSelf::FlexStart,
                     flex_shrink: 0.0,
                     ..default()
                 },
@@ -246,12 +245,14 @@ fn title_seed_group(seed: String) -> impl Scene {
         Node {
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
+            max_width: percent(100.0),
+            min_width: Val::ZERO,
             row_gap: px(8.0),
             margin: UiRect::horizontal(Val::Auto),
         }
         Children [
             Text(title)
-            TextFont { font_size: FontSize::Px(30.0) }
+            TextFont { font_size: FontSize::Rem(1.5) }
             TextLayout { justify: Justify::Center }
             ThemedFontWeight::Bold
             ThemedTextColor
@@ -263,16 +264,24 @@ fn title_seed_group(seed: String) -> impl Scene {
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::SpaceBetween,
                 column_gap: px(12.0),
-                min_width: px(220.0),
+                max_width: percent(100.0),
             }
             on(copy_seed)
             Children [
-                @seed_label
-                TextFont { font_size: FontSize::Px(20.0) }
-                TextLayout { justify: Justify::Left }
-                ThemedFontWeight::Regular
-                ThemedTextColor
+                Node {
+                    min_width: Val::ZERO,
+                    max_width: rem(12.0),
+                    overflow: Overflow::clip_x(),
+                }
                 ~{Pickable::IGNORE}
+                Children [
+                    @seed_label
+                    TextFont { font_size: FontSize::Rem(1.0) }
+                    TextLayout::no_wrap()
+                    ThemedFontWeight::Regular
+                    ThemedTextColor
+                    ~{Pickable::IGNORE}
+                ]
                 --
                 SeedCopyIcon
                 @{BundleScene(|| SvgIcon::new(COPY_ICON).with_preload(CHECK_ICON))}

@@ -38,8 +38,6 @@ pub enum ScreenState {
     Game,
 }
 
-// Measured the width of the character "0" on my mac when it was 16px tall.
-pub const PIXELS_PER_CH: f32 = 10.5;
 const MENU_CONTROL_MIN_HEIGHT: Val = Val::Px(44.0);
 
 #[cfg(test)]
