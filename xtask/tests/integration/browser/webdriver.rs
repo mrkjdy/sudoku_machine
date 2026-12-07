@@ -8,12 +8,20 @@ use thirtyfour::prelude::*;
 use tokio::time::{sleep, timeout};
 use xtask::{wasm::browser_integration::BrowserSessionConfig, Result};
 
-use crate::game_ui::{wait_for_ui, Game, TargetBounds, POLL_INTERVAL, UI_TIMEOUT};
+use crate::game_ui::{wait_for_ui, Game, TargetBounds, CONTROL, POLL_INTERVAL, UI_TIMEOUT};
 
 #[derive(PartialEq)]
 struct TargetLocation {
     layout: TargetBounds,
     viewport_center: (i64, i64),
+}
+
+#[derive(Debug)]
+struct Bounds {
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
 }
 
 #[derive(Debug)]
@@ -108,6 +116,80 @@ impl GameBrowser {
     pub(super) async fn send_keys(&self, keys: impl Into<TypingData>) -> Result<()> {
         self.driver.action_chain().send_keys(keys).perform().await?;
         Ok(())
+    }
+
+    pub(super) async fn resize_viewport(&self, width: u32, height: u32) -> Result<()> {
+        self.driver
+            .cdp()
+            .send_raw(
+                "Emulation.setDeviceMetricsOverride",
+                json!({ "width": width, "height": height, "deviceScaleFactor": 0, "mobile": false }),
+            )
+            .await?;
+        wait_for_ui("browser viewport", json!([width, height]), async || {
+            let size = self
+                .driver
+                .execute("return [innerWidth, innerHeight];", vec![])
+                .await?;
+            Ok(size.json().clone())
+        })
+        .await
+    }
+
+    async fn control_bounds(&self, control: &str) -> Result<Bounds> {
+        let target = self
+            .target_bounds(control, CONTROL, &json!(control))
+            .await?;
+        let [Some(left), Some(top), Some(right), Some(bottom)] =
+            ["left", "top", "right", "bottom"].map(|edge| target.bounds[edge].as_f64())
+        else {
+            return Err(format!("Invalid {control} bounds: {}", target.bounds).into());
+        };
+        Ok(Bounds {
+            left,
+            top,
+            right,
+            bottom,
+        })
+    }
+
+    pub(super) async fn wait_for_board_fit(&self, wrapped: bool) -> Result<()> {
+        wait_for_ui("board fits below the Game header", json!(true), async || {
+            let [canvas_width, canvas_height, scale]: [f64; 3] = self.driver.execute(
+                r#"
+                    const canvas = document.querySelector("canvas");
+                    return [canvas.width, canvas.height, canvas.width / canvas.getBoundingClientRect().width];
+                "#,
+                vec![],
+            ).await?.convert()?;
+            let pause = self.control_bounds("Pause").await?;
+            let seed = self.control_bounds("CopySeed").await?;
+            let board = self.control_bounds("PuzzleBoard").await?;
+
+            // Bounds use physical pixels. Pause's left inset is the game's gutter.
+            let gutter = pause.left;
+            let expected_side = (canvas_width - 2.0 * gutter)
+                .min(canvas_height - board.top - gutter)
+                .min(680.0 * scale);
+            let width = board.right - board.left;
+            let height = board.bottom - board.top;
+            if (seed.top >= pause.bottom) == wrapped
+                && board.top >= pause.bottom.max(seed.bottom)
+                && board.left >= gutter - 1.0
+                && board.right <= canvas_width - gutter + 1.0
+                && board.bottom <= canvas_height - gutter + 1.0
+                && (width - height).abs() <= 1.0
+                && (width - expected_side).abs() <= 1.0
+            {
+                Ok(json!(true))
+            } else {
+                Err(format!(
+                    "{width}×{height} board with bounds {board:?} in a {canvas_width}×{canvas_height} canvas, expected a {expected_side}px square below a {} header and within the {gutter}px gutter; Pause {pause:?}, Copy Seed {seed:?}",
+                    if wrapped { "wrapped" } else { "single-row" },
+                ).into())
+            }
+        })
+        .await
     }
 
     pub(super) async fn wait_for_accessible_grid(&self, rows: usize, cols: usize) -> Result<()> {

@@ -4,6 +4,22 @@ use xtask::Result;
 
 use crate::{game_ui::Game, steps::GameWorld};
 
+#[when(expr = "I resize the browser viewport to {int} by {int}")]
+async fn resize_viewport(world: &mut GameWorld, width: u32, height: u32) -> Result<()> {
+    world.game().browser()?.resize_viewport(width, height).await
+}
+
+#[then(
+    regex = r"^the square board fills the available space below the (wrapped|single-row) header$"
+)]
+async fn see_board_fit(world: &mut GameWorld, header: String) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .wait_for_board_fit(header == "wrapped")
+        .await
+}
+
 #[given("the browser rejects clipboard reads")]
 async fn reject_clipboard_reads(world: &mut GameWorld) -> Result<()> {
     world.game().browser()?.reject_clipboard_reads().await
