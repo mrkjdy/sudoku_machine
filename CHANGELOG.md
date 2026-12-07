@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 Game versions follow the [release versioning policy](README.md#release-versioning).
 
 
-## [0.4.0](https://github.com/mrkjdy/sudoku_machine/compare/sudoku_machine-v0.3.0...sudoku_machine-v0.4.0) - 2026-12-07
+## [0.4.0](https://github.com/mrkjdy/sudoku_machine/compare/v0.3.0...sudoku_machine-v0.4.0) - 2026-12-07
 
 ### Added
 
