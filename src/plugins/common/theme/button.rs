@@ -1,6 +1,7 @@
 use accesskit::{Node as AccessKitNode, Role};
 use bevy::{
     a11y::{AccessibilityNode, AccessibilitySystems},
+    ecs::entity::EntityHashSet,
     picking::{
         events::{PointerPress, PointerState},
         hover::{HoverMap, Hovered},
@@ -10,7 +11,7 @@ use bevy::{
     prelude::*,
     ui::InteractionDisabled,
     ui_widgets::Activate,
-    window::PrimaryWindow,
+    window::{PrimaryWindow, WindowEvent},
 };
 
 use super::{focus::PointerFocusable, node::ThemedBackgroundColor, Theme};
@@ -31,7 +32,8 @@ pub(in crate::plugins) struct ThemedButton;
 pub(in crate::plugins) struct ActionButton;
 
 pub fn themed_button_plugin(app: &mut App) {
-    app.add_observer(activate_on_primary_press)
+    app.add_message::<WindowEvent>()
+        .add_observer(activate_on_primary_press)
         .add_systems(Update, update_button_backgrounds)
         .add_systems(
             PostUpdate,
@@ -65,34 +67,56 @@ fn update_button_backgrounds(
     theme: Res<Theme>,
     pointers: Option<Res<PointerState>>,
     hover_map: Option<Res<HoverMap>>,
-    window: Query<&Window, With<PrimaryWindow>>,
+    window: Query<(Entity, &Window), With<PrimaryWindow>>,
+    mut window_events: MessageReader<WindowEvent>,
+    mut mouse_press_targets: Local<EntityHashSet>,
     mut buttons: Query<
         (Entity, &Hovered, &mut BackgroundColor),
         (With<ThemedButton>, With<ThemedBackgroundColor>),
     >,
 ) {
-    // Picking can retain the mouse's last hit after the cursor leaves the window.
-    let mouse_in_window = window
-        .single()
-        .is_ok_and(|window| window.cursor_position().is_some());
+    let window = window.single().ok();
+    let window_entity = window.map(|(entity, _)| entity);
+    let mouse_in_window = window.is_some_and(|(_, window)| window.cursor_position().is_some());
+    let hover_map = hover_map.as_deref();
+    // Keep only the latest mouse press targets for styling. Picking can retain an old
+    // press if the cursor leaves the window and the release happens outside it.
+    let mouse_press = window_events
+        .read()
+        .filter_map(|event| match event {
+            WindowEvent::CursorLeft(left) if Some(left.window) == window_entity => Some(false),
+            WindowEvent::MouseButtonInput(input)
+                if Some(input.window) == window_entity && input.button == MouseButton::Left =>
+            {
+                Some(input.state.is_pressed())
+            }
+            _ => None,
+        })
+        .last();
+    match (mouse_in_window, mouse_press) {
+        (false, _) | (_, Some(false)) => mouse_press_targets.clear(),
+        (true, Some(true)) => {
+            mouse_press_targets.clear();
+            if let Some(hits) = hover_map.and_then(|map| map.get(&PointerId::Mouse)) {
+                mouse_press_targets.extend(hits.keys().copied());
+            }
+        }
+        (true, None) => {}
+    }
+
     for (entity, hovered, mut background) in &mut buttons {
-        // Use the original primary press target and that same pointer's current hit.
-        // Picking clears the press on release or cancel, even when it ends elsewhere.
+        // Only current hits can be pressed. PointerState can retain entries for old touches.
         let pressed = pointers
-            .as_ref()
-            .zip(hover_map.as_ref())
+            .as_deref()
+            .zip(hover_map)
             .is_some_and(|(pointers, hits)| {
-                pointers
-                    .pointer_buttons
-                    .iter()
-                    .any(|(&(pointer, button), state)| {
-                        button == PointerButton::Primary
-                            && (pointer != PointerId::Mouse || mouse_in_window)
-                            && state.pressing.contains_key(&entity)
-                            && hits
-                                .get(&pointer)
-                                .is_some_and(|hits| hits.contains_key(&entity))
-                    })
+                hits.iter().any(|(&pointer, hits)| {
+                    hits.contains_key(&entity)
+                        && (pointer != PointerId::Mouse || mouse_press_targets.contains(&entity))
+                        && pointers
+                            .get(pointer, PointerButton::Primary)
+                            .is_some_and(|state| state.pressing.contains_key(&entity))
+                })
             });
         let color = if pressed {
             theme.button_pressed_background
@@ -145,7 +169,7 @@ mod tests {
             backend::{HitData, PointerHits},
             DefaultPickingPlugins,
         },
-        window::WindowEvent,
+        window::CursorLeft,
     };
 
     #[derive(Resource, Default)]
@@ -165,7 +189,6 @@ mod tests {
                 themed_node_plugin,
                 themed_button_plugin,
             ))
-            .add_message::<WindowEvent>()
             .init_resource::<InputFocus>()
             .insert_resource(theme.clone());
             let world = app.world_mut();
@@ -193,6 +216,9 @@ mod tests {
                     .get_mut::<Window>(window)
                     .unwrap()
                     .set_cursor_position(within_window.then_some(Vec2::ONE));
+                if !within_window {
+                    world.write_message(WindowEvent::CursorLeft(CursorLeft { window }));
+                }
                 if hit {
                     queue_hit(world, PointerId::Mouse);
                 }
@@ -220,17 +246,34 @@ mod tests {
                 (true, true, None, hovered),
                 (true, true, down, pressed),
                 (false, true, None, normal),
-                (false, true, up, normal),
+                (true, true, None, hovered),
+                (true, false, down, normal),
+                (true, true, None, hovered),
+                (true, true, up, hovered),
+                (true, true, down, pressed),
+                (true, true, up, hovered),
             ] {
                 mouse_step(&mut app, within_window, hit, input, color);
             }
+            // A leave and re-entry can arrive in the same update.
+            mouse_step(&mut app, true, true, down, pressed);
+            app.world_mut()
+                .write_message(WindowEvent::CursorLeft(CursorLeft { window }));
+            mouse_step(&mut app, true, true, None, hovered);
+            mouse_step(&mut app, true, true, up, hovered);
 
-            for (phase, color) in [
-                (TouchPhase::Started, pressed),
-                (TouchPhase::Canceled, normal),
+            mouse_step(&mut app, true, false, None, normal);
+            for (phase, hit, color) in [
+                (TouchPhase::Started, false, normal),
+                (TouchPhase::Moved, true, normal),
+                (TouchPhase::Ended, true, normal),
+                (TouchPhase::Started, true, pressed),
+                (TouchPhase::Canceled, true, normal),
             ] {
                 let world = app.world_mut();
-                queue_hit(world, PointerId::Touch(1));
+                if hit {
+                    queue_hit(world, PointerId::Touch(1));
+                }
                 world.write_message(WindowEvent::TouchInput(TouchInput {
                     phase,
                     position: Vec2::ONE,
