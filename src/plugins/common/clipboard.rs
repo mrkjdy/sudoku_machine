@@ -566,13 +566,18 @@ mod tests {
     async fn game_seed_copy_retries_on_pointer_up() {
         let restore_clipboard = reject_first_clipboard_write();
         let mut app = App::new();
-        app.add_plugins(StatesPlugin)
-            .insert_state(ScreenState::Game)
-            .add_plugins(screen_plugin)
-            .insert_resource(PuzzleSettings {
-                seed: "game-seed".into(),
-                ..default()
-            });
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::scene::ScenePlugin,
+            StatesPlugin,
+        ))
+        .insert_state(ScreenState::Game)
+        .add_plugins(screen_plugin)
+        .insert_resource(PuzzleSettings {
+            seed: "game-seed".into(),
+            ..default()
+        });
         let world = app.world_mut();
         world.run_schedule(StateTransition);
         let copy = world
