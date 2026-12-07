@@ -79,45 +79,58 @@ fn update_button_backgrounds(
     let window_entity = window.map(|(entity, _)| entity);
     let mouse_in_window = window.is_some_and(|(_, window)| window.cursor_position().is_some());
     let hover_map = hover_map.as_deref();
+    let mouse_hits = hover_map.and_then(|map| map.get(&PointerId::Mouse));
     // Keep only the latest mouse press targets for styling. Picking can retain an old
     // press if the cursor leaves the window and the release happens outside it.
-    let mouse_press = window_events
-        .read()
-        .filter_map(|event| match event {
-            WindowEvent::CursorLeft(left) if Some(left.window) == window_entity => Some(false),
+    let mut mouse_press = None;
+    let mut mouse_pressed_this_update = false;
+    for event in window_events.read() {
+        match event {
+            WindowEvent::CursorLeft(left) if Some(left.window) == window_entity => {
+                mouse_press = Some(false);
+                mouse_pressed_this_update = false;
+            }
             WindowEvent::MouseButtonInput(input)
                 if Some(input.window) == window_entity && input.button == MouseButton::Left =>
             {
-                Some(input.state.is_pressed())
+                let pressed = input.state.is_pressed();
+                mouse_press = Some(pressed);
+                mouse_pressed_this_update |= pressed;
             }
-            _ => None,
-        })
-        .last();
+            _ => {}
+        }
+    }
     match (mouse_in_window, mouse_press) {
         (false, _) | (_, Some(false)) => mouse_press_targets.clear(),
         (true, Some(true)) => {
             mouse_press_targets.clear();
-            if let Some(hits) = hover_map.and_then(|map| map.get(&PointerId::Mouse)) {
+            if let Some(hits) = mouse_hits {
                 mouse_press_targets.extend(hits.keys().copied());
             }
         }
         (true, None) => {}
     }
 
+    // Picking clears the held state on release. A click completed in this update
+    // still shows the pressed color for one frame, as legacy Interaction did.
+    let quick_click_hits = mouse_hits
+        .filter(|_| mouse_in_window && mouse_pressed_this_update && mouse_press == Some(false));
     for (entity, hovered, mut background) in &mut buttons {
         // Only current hits can be pressed. PointerState can retain entries for old touches.
-        let pressed = pointers
-            .as_deref()
-            .zip(hover_map)
-            .is_some_and(|(pointers, hits)| {
-                hits.iter().any(|(&pointer, hits)| {
-                    hits.contains_key(&entity)
-                        && (pointer != PointerId::Mouse || mouse_press_targets.contains(&entity))
-                        && pointers
-                            .get(pointer, PointerButton::Primary)
-                            .is_some_and(|state| state.pressing.contains_key(&entity))
-                })
-            });
+        let pressed = quick_click_hits.is_some_and(|hits| hits.contains_key(&entity))
+            || pointers
+                .as_deref()
+                .zip(hover_map)
+                .is_some_and(|(pointers, hits)| {
+                    hits.iter().any(|(&pointer, hits)| {
+                        hits.contains_key(&entity)
+                            && (pointer != PointerId::Mouse
+                                || mouse_press_targets.contains(&entity))
+                            && pointers
+                                .get(pointer, PointerButton::Primary)
+                                .is_some_and(|state| state.pressing.contains_key(&entity))
+                    })
+                });
         let color = if pressed {
             theme.button_pressed_background
         } else if hovered.get() && mouse_in_window {
@@ -207,10 +220,19 @@ mod tests {
                     0.0,
                 ));
             };
+            let queue_mouse_buttons = |world: &mut World, inputs: &[_]| {
+                for &(button, state) in inputs {
+                    world.write_message(WindowEvent::MouseButtonInput(MouseButtonInput {
+                        button,
+                        state,
+                        window,
+                    }));
+                }
+            };
             app.update();
             assert_color(&app, normal);
 
-            let mouse_step = |app: &mut App, within_window: bool, hit, input, color| {
+            let mouse_step = |app: &mut App, within_window: bool, hit, inputs: &[_], color| {
                 let world = app.world_mut();
                 world
                     .get_mut::<Window>(window)
@@ -222,50 +244,54 @@ mod tests {
                 if hit {
                     queue_hit(world, PointerId::Mouse);
                 }
-                if let Some((button, state)) = input {
-                    world.write_message(WindowEvent::MouseButtonInput(MouseButtonInput {
-                        button,
-                        state,
-                        window,
-                    }));
-                }
+                queue_mouse_buttons(world, inputs);
                 app.update();
                 assert_color(app, color);
             };
-            let down = Some((MouseButton::Left, ButtonState::Pressed));
-            let up = Some((MouseButton::Left, ButtonState::Released));
-            let right_down = Some((MouseButton::Right, ButtonState::Pressed));
+            let down = [(MouseButton::Left, ButtonState::Pressed)];
+            let up = [(MouseButton::Left, ButtonState::Released)];
+            let click = [down[0], up[0]];
+            let right_down = [(MouseButton::Right, ButtonState::Pressed)];
             for (within_window, hit, input, color) in [
-                (true, true, None, hovered),
-                (true, true, right_down, hovered),
-                (true, true, down, pressed),
-                (true, true, up, hovered),
-                (true, true, down, pressed),
-                (true, false, None, normal),
-                (true, false, up, normal),
-                (true, true, None, hovered),
-                (true, true, down, pressed),
-                (false, true, None, normal),
-                (true, true, None, hovered),
-                (true, false, down, normal),
-                (true, true, None, hovered),
-                (true, true, up, hovered),
-                (true, true, down, pressed),
-                (true, true, up, hovered),
+                (true, true, &[][..], hovered),
+                (true, true, &right_down[..], hovered),
+                (true, true, &click[..], pressed),
+                (true, true, &[], hovered),
+                (true, false, &click, normal),
+                (true, true, &down, pressed),
+                (true, true, &up, hovered),
+                (true, true, &down, pressed),
+                (true, false, &[], normal),
+                (true, false, &up, normal),
+                (true, true, &[], hovered),
+                (true, true, &down, pressed),
+                (false, true, &[], normal),
+                (true, true, &[], hovered),
+                (true, false, &down, normal),
+                (true, true, &[], hovered),
+                (true, true, &up, hovered),
+                (true, true, &down, pressed),
+                (true, true, &up, hovered),
             ] {
                 mouse_step(&mut app, within_window, hit, input, color);
             }
             // A leave and re-entry can arrive in the same update.
-            mouse_step(&mut app, true, true, down, pressed);
+            mouse_step(&mut app, true, true, &down, pressed);
             app.world_mut()
                 .write_message(WindowEvent::CursorLeft(CursorLeft { window }));
-            mouse_step(&mut app, true, true, None, hovered);
-            mouse_step(&mut app, true, true, up, hovered);
+            mouse_step(&mut app, true, true, &[], hovered);
+            mouse_step(&mut app, true, true, &up, hovered);
+            queue_mouse_buttons(app.world_mut(), &click);
+            app.world_mut()
+                .write_message(WindowEvent::CursorLeft(CursorLeft { window }));
+            mouse_step(&mut app, true, true, &[], hovered);
 
-            mouse_step(&mut app, true, false, None, normal);
+            mouse_step(&mut app, true, false, &[], normal);
             for (phase, hit, color) in [
                 (TouchPhase::Started, false, normal),
                 (TouchPhase::Moved, true, normal),
+                (TouchPhase::Ended, true, normal),
+                (TouchPhase::Started, true, pressed),
                 (TouchPhase::Ended, true, normal),
                 (TouchPhase::Started, true, pressed),
                 (TouchPhase::Canceled, true, normal),
@@ -274,24 +300,36 @@ mod tests {
                 if hit {
                     queue_hit(world, PointerId::Touch(1));
                 }
-                world.write_message(WindowEvent::TouchInput(TouchInput {
+                let touch = TouchInput {
                     phase,
-                    position: Vec2::ONE,
+                    position: if hit { Vec2::ONE } else { Vec2::ZERO },
                     window,
                     force: None,
                     id: 1,
-                }));
+                };
+                world.write_message(touch);
+                world.write_message(WindowEvent::TouchInput(touch));
                 app.update();
                 assert_color(&app, color);
+                let world = app.world_mut();
+                let active = world
+                    .query::<&PointerId>()
+                    .iter(world)
+                    .filter(|&&pointer| pointer == PointerId::Touch(touch.id))
+                    .count();
+                assert_eq!(
+                    active,
+                    usize::from(matches!(phase, TouchPhase::Started | TouchPhase::Moved))
+                );
             }
 
-            mouse_step(&mut app, true, true, None, hovered);
+            mouse_step(&mut app, true, true, &[], hovered);
             app.insert_resource(next_theme.clone());
             mouse_step(
                 &mut app,
                 true,
                 true,
-                None,
+                &[],
                 next_theme.button_hovered_background,
             );
         }
