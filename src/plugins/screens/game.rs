@@ -314,19 +314,21 @@ fn game_header_layout_system(
         return;
     };
 
-    let available_width = header_node.size().x;
+    // Flex wrapping uses unrounded physical pixels.
+    let available_width = header_node.unrounded_size().x;
     if available_width <= 0.0 {
         return;
     }
 
-    let nav_width = nav_node.size().x;
-    let title_width = title_node.size().x;
-    let timer_width = timer_node.size().x;
+    let nav_width = nav_node.unrounded_size().x;
+    let title_width = title_node.unrounded_size().x;
+    let timer_width = timer_node.unrounded_size().x;
     if nav_width <= 0.0 || title_width <= 0.0 || timer_width <= 0.0 {
         return;
     }
 
-    let total_required = nav_width + title_width + timer_width + (2.0 * HEADER_COLUMN_GAP);
+    let column_gap = HEADER_COLUMN_GAP / header_node.inverse_scale_factor();
+    let total_required = nav_width + title_width + timer_width + 2.0 * column_gap;
 
     let fits_one_row = total_required <= available_width;
     let desired_children: [Entity; 3] = if fits_one_row {
@@ -336,16 +338,7 @@ fn game_header_layout_system(
     };
 
     let current_children: &[Entity] = header_children;
-    let needs_reorder = if current_children.len() != desired_children.len() {
-        true
-    } else {
-        current_children
-            .iter()
-            .zip(desired_children.iter())
-            .any(|(current, desired)| current != desired)
-    };
-
-    if needs_reorder {
+    if current_children != desired_children {
         // Use auto margins to align each row without also distributing space via SpaceBetween.
         timer_style.margin.left = if fits_one_row { Val::ZERO } else { Val::Auto };
         commands
@@ -511,25 +504,31 @@ mod tests {
         assert!(world.get::<GameTitleSeedGroup>(title).is_some());
         assert!(world.get::<GameTimerContainer>(timer).is_some());
 
-        for (entity, width) in [(pause, 80.0), (title, 240.0), (timer, 60.0)] {
-            world.get_mut::<ComputedNode>(entity).unwrap().size.x = width;
-        }
+        for (scale, threshold) in [(1.0_f32, 412.0_f32), (2.0, 824.0)] {
+            let world = app.world_mut();
+            for (entity, logical_width) in [(pause, 80.0), (title, 240.0), (timer, 60.0)] {
+                let mut node = world.get_mut::<ComputedNode>(entity).unwrap();
+                node.inverse_scale_factor = scale.recip();
+                node.size.x = logical_width * scale;
+                node.unrounded_size.x = node.size.x;
+            }
 
-        for (width, order, timer_margin) in [
-            (411.0, [pause, timer, title], Val::Auto),
-            (412.0, [pause, title, timer], Val::ZERO),
-        ] {
-            app.world_mut()
-                .get_mut::<ComputedNode>(header)
-                .unwrap()
-                .size
-                .x = width;
-            app.update();
+            for (width, order, timer_margin) in [
+                (threshold - 1.0, [pause, timer, title], Val::Auto),
+                (threshold - 0.25, [pause, timer, title], Val::Auto),
+                (threshold, [pause, title, timer], Val::ZERO),
+            ] {
+                let mut node = app.world_mut().get_mut::<ComputedNode>(header).unwrap();
+                node.inverse_scale_factor = scale.recip();
+                node.size.x = width.round();
+                node.unrounded_size.x = width;
+                app.update();
 
-            let world = app.world();
-            let children: &[Entity] = world.get::<Children>(header).unwrap();
-            assert_eq!(children, order);
-            assert_eq!(world.get::<Node>(timer).unwrap().margin.left, timer_margin);
+                let world = app.world();
+                let children: &[Entity] = world.get::<Children>(header).unwrap();
+                assert_eq!(children, order, "{scale}× at {width} physical pixels");
+                assert_eq!(world.get::<Node>(timer).unwrap().margin.left, timer_margin);
+            }
         }
     }
 
