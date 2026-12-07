@@ -64,18 +64,29 @@ struct BlockedTextEdits(Vec<TextEdit>);
 #[derive(Component)]
 struct TextInputPlaceholder;
 
-pub fn text_input_bundle(placeholder: &str, font_size: f32, node: Node) -> impl Bundle {
+pub fn text_input_bundle(
+    placeholder: &str,
+    font_size: impl Into<FontSize>,
+    node: Node,
+) -> impl Bundle {
+    let font_size = font_size.into();
     let placeholder_node = Node {
         position_type: PositionType::Absolute,
         left: node.padding.left,
         top: node.padding.top,
         ..default()
     };
-    let font = TextFont::from_font_size(font_size);
+    let font = TextFont {
+        font_size,
+        ..default()
+    };
     (
         TextInput,
         EditableText {
-            cursor_width: 1.0 / font_size,
+            cursor_width: match font_size {
+                FontSize::Px(size) => size.recip(),
+                _ => 0.05,
+            },
             ..default()
         },
         EditableTextFilter::new(single_line_character),
@@ -88,7 +99,7 @@ pub fn text_input_bundle(placeholder: &str, font_size: f32, node: Node) -> impl 
             ..node
         },
         font.clone(),
-        LineHeight::Px(font_size),
+        LineHeight::RelativeToFont(1.0),
         TextLayout::no_wrap(),
         ThemedFontWeight::Regular,
         ThemedTextColor,
@@ -97,7 +108,7 @@ pub fn text_input_bundle(placeholder: &str, font_size: f32, node: Node) -> impl 
             Text::new(placeholder),
             placeholder_node,
             font,
-            LineHeight::Px(font_size),
+            LineHeight::RelativeToFont(1.0),
             TextLayout::no_wrap(),
             ThemedFontWeight::Regular,
             ThemedTextColor,

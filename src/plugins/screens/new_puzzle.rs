@@ -17,15 +17,15 @@ use crate::{
         },
     },
     plugins::keyboard_navigation::MenuTarget,
+    plugins::nav::{NAV_BUTTON_HEIGHT, NAV_BUTTON_INSET, NAV_BUTTON_WIDTH},
     puzzles::PuzzleType,
     utility::seed::SeedRng,
 };
 
-use super::{PuzzleSettings, ScreenState, PIXELS_PER_CH};
+use super::{PuzzleSettings, ScreenState, MENU_CONTROL_MIN_HEIGHT};
 
-const FORM_WIDTH: Val = Val::Percent(96.0);
-const FORM_MAX_WIDTH: Val = Val::Px(65.0 * PIXELS_PER_CH);
-const BODY_FONT_SIZE: f32 = 20.0;
+const FORM_MAX_WIDTH: Val = Val::Rem(34.0);
+const BODY_FONT_SIZE: FontSize = FontSize::Rem(1.0);
 
 pub fn new_puzzle_menu_plugin(app: &mut App) {
     app.add_systems(OnEnter(ScreenState::NewPuzzle), new_puzzle_menu_setup)
@@ -77,7 +77,7 @@ struct StartButton;
 
 fn new_puzzle_menu_setup(mut commands: Commands) {
     let puzzle_type = PuzzleType::default();
-    let description = puzzle_type.description();
+    let description = puzzle_type.description().trim_end();
 
     commands.spawn_scene(bsn! {
         ~{DespawnOnExit(ScreenState::NewPuzzle)}
@@ -87,30 +87,50 @@ fn new_puzzle_menu_setup(mut commands: Commands) {
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Start,
             flex_direction: FlexDirection::Column,
-            padding: UiRect::top(px(80.0)),
+            padding: UiRect::top(px(NAV_BUTTON_INSET)),
+            row_gap: vh(1.5),
         }
         Children [
-            Text("New Puzzle")
-            TextFont { font_size: FontSize::Px(36.0) }
-            Node { max_width: FORM_MAX_WIDTH, margin: UiRect::all(px(40.0)) }
-            ThemedFontWeight::Bold
+            Node {
+                width: percent(100.0),
+                min_height: px(NAV_BUTTON_HEIGHT),
+                // Leave room for Back while keeping the title centered.
+                padding: UiRect::horizontal(px(NAV_BUTTON_INSET + NAV_BUTTON_WIDTH + 4.0)),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+            }
+            Children [
+                Text("New Puzzle")
+                TextFont { font_size: FontSize::Rem(1.6) }
+                TextLayout::justify(Justify::Center)
+                ThemedFontWeight::Bold
+                ThemedTextColor
+            ]
             --
-            @section_heading("Type")
-            --
-            @puzzle_type_dropdown(puzzle_type)
-            --
-            @section_heading("Description")
-            --
-            PuzzleTypeDescriptionText
-            Text(description)
-            TextFont { font_size: FontSize::Px(BODY_FONT_SIZE) }
-            Node { width: FORM_WIDTH, max_width: FORM_MAX_WIDTH, flex_basis: Val::Vh(20.0) }
-            --
-            @section_heading("Seed")
-            --
-            @seed_input()
-            --
-            @start_button()
+            Node {
+                width: percent(92.0),
+                max_width: FORM_MAX_WIDTH,
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Stretch,
+                row_gap: vh(1.0),
+            }
+            Children [
+                @section_heading("Type")
+                --
+                @puzzle_type_dropdown(puzzle_type)
+                --
+                @section_heading("Description")
+                --
+                PuzzleTypeDescriptionText
+                Text(description)
+                TextFont { font_size: BODY_FONT_SIZE }
+                --
+                @section_heading("Seed")
+                --
+                @seed_input()
+                --
+                @start_button()
+            ]
         ]
     });
 }
@@ -118,12 +138,7 @@ fn new_puzzle_menu_setup(mut commands: Commands) {
 fn section_heading(label: &'static str) -> impl Scene {
     bsn! {
         Text(label)
-        TextFont { font_size: FontSize::Px(BODY_FONT_SIZE) }
-        Node {
-            width: FORM_WIDTH,
-            max_width: FORM_MAX_WIDTH,
-            margin: UiRect::bottom(px(10.0)),
-        }
+        TextFont { font_size: BODY_FONT_SIZE }
         ThemedFontWeight::Bold
         ThemedTextColor
     }
@@ -136,15 +151,13 @@ fn puzzle_type_dropdown(puzzle_type: PuzzleType) -> impl Scene {
             dropdown_bundle(DropdownBundleOptions {
                 selected: puzzle_type as usize,
                 options: PuzzleType::iter().map(|pt| pt.title().into()).collect(),
-                text_font: TextFont::from_font_size(BODY_FONT_SIZE),
-                container_node: Node {
-                    width: FORM_WIDTH,
-                    max_width: FORM_MAX_WIDTH,
-                    margin: UiRect::bottom(px(20.0)),
+                text_font: TextFont {
+                    font_size: BODY_FONT_SIZE,
                     ..default()
                 },
                 button_node: Node {
-                    padding: UiRect::all(px(5.0)),
+                    padding: UiRect::axes(rem(0.5), rem(0.25)),
+                    min_height: MENU_CONTROL_MIN_HEIGHT,
                     ..default()
                 },
                 ..default()
@@ -161,12 +174,8 @@ fn seed_input() -> impl Scene {
                 "Random...",
                 BODY_FONT_SIZE,
                 Node {
-                    margin: UiRect::bottom(px(40.0)),
-                    padding: UiRect::axes(px(5.0), px(8.0)),
-                    width: FORM_WIDTH,
-                    max_width: FORM_MAX_WIDTH,
-                    // The placeholder is overlaid and does not contribute to layout.
-                    height: px(40.0),
+                    padding: UiRect::axes(rem(0.5), rem(0.5)),
+                    min_height: MENU_CONTROL_MIN_HEIGHT,
                     ..default()
                 },
             ),
@@ -178,16 +187,15 @@ fn start_button() -> impl Scene {
     bsn! {
         StartButton
         Node {
-            width: FORM_WIDTH,
-            max_width: FORM_MAX_WIDTH,
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
-            padding: UiRect::all(px(5.0)),
+            padding: UiRect::axes(rem(0.5), rem(0.25)),
+            min_height: MENU_CONTROL_MIN_HEIGHT,
         }
         on(start_puzzle)
         Children [
             Text("Start")
-            TextFont { font_size: FontSize::Px(30.0) }
+            TextFont { font_size: FontSize::Rem(1.2) }
             ThemedFontWeight::Bold
             ThemedTextColor
             ~{Pickable::IGNORE}
@@ -207,6 +215,7 @@ fn description_system(
         description_text.0 = PuzzleType::try_from(dropdown.selected)
             .unwrap()
             .description()
+            .trim_end()
             .into();
     }
 }
@@ -335,7 +344,10 @@ mod tests {
             .query_filtered::<&Text, With<PuzzleTypeDescriptionText>>()
             .single(world)
             .unwrap();
-        assert_eq!(description.0, PuzzleType::FullKropki.description());
+        assert_eq!(
+            description.0,
+            PuzzleType::FullKropki.description().trim_end()
+        );
     }
 
     #[cfg_attr(not(target_family = "wasm"), test)]

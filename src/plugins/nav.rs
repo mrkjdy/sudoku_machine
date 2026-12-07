@@ -12,6 +12,10 @@ use super::common::{
     },
 };
 
+pub(super) const NAV_BUTTON_INSET: f32 = 20.0;
+pub(super) const NAV_BUTTON_WIDTH: f32 = 80.0;
+pub(super) const NAV_BUTTON_HEIGHT: f32 = 60.0;
+
 pub fn nav_plugin(app: &mut App) {
     keyboard_navigation_plugin(app);
     app.init_resource::<InputFocus>()
@@ -76,10 +80,10 @@ fn nav_setup(mut commands: Commands) {
             nav_button_bundle(
                 Node {
                     position_type: PositionType::Absolute,
-                    left: Val::Px(20.0),
-                    top: Val::Px(20.0),
-                    width: Val::Px(80.0),
-                    height: Val::Px(60.0),
+                    left: Val::Px(NAV_BUTTON_INSET),
+                    top: Val::Px(NAV_BUTTON_INSET),
+                    width: Val::Px(NAV_BUTTON_WIDTH),
+                    height: Val::Px(NAV_BUTTON_HEIGHT),
                     ..default()
                 },
                 "icons/back.svg",

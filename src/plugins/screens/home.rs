@@ -1,4 +1,4 @@
-use bevy::{picking::Pickable, prelude::*, ui_widgets::Activate};
+use bevy::{picking::Pickable, prelude::*, text::LineBreak, ui_widgets::Activate};
 use strum::IntoEnumIterator;
 use strum_macros::{Display, EnumIter};
 
@@ -12,7 +12,7 @@ use crate::{
     APP_TITLE,
 };
 
-use super::{ScreenState, PIXELS_PER_CH};
+use super::{ScreenState, MENU_CONTROL_MIN_HEIGHT};
 
 pub fn home_menu_plugin(app: &mut App) {
     app.add_systems(OnEnter(ScreenState::Home), home_menu_setup);
@@ -46,12 +46,14 @@ fn home_menu_setup(mut commands: Commands) {
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
             flex_direction: FlexDirection::Column,
-            row_gap: px(20.0),
+            padding: UiRect::axes(vw(4.0), vh(2.0)),
+            row_gap: vh(2.0),
         }
         Children [
             Text(APP_TITLE)
-            TextFont { font_size: FontSize::Px(80.0) }
-            Node { margin: UiRect::all(px(50.0)) }
+            TextFont { font_size: FontSize::Rem(3.25) }
+            TextLayout::new(Justify::Center, LineBreak::WordOrCharacter)
+            Node { max_width: percent(100.0), margin: UiRect::bottom(vh(1.5)) }
             ThemedFontWeight::Bold
             ThemedTextColor
             --
@@ -62,19 +64,20 @@ fn home_menu_setup(mut commands: Commands) {
 
 fn home_button(button: HomeMenuButton) -> impl Scene {
     let label = button.to_string();
-    let width = px(32.0 * PIXELS_PER_CH);
     let scene = bsn! {
         button
         Node {
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
-            padding: UiRect::vertical(px(5.0)),
-            width,
+            padding: UiRect::axes(rem(0.6), rem(0.35)),
+            width: percent(100.0),
+            max_width: rem(17.0),
+            min_height: MENU_CONTROL_MIN_HEIGHT,
         }
         on(activate_home_button)
         Children [
             Text(label)
-            TextFont { font_size: FontSize::Px(40.0) }
+            TextFont { font_size: FontSize::Rem(1.6) }
             ThemedFontWeight::Regular
             ThemedTextColor
             ~{Pickable::IGNORE}
