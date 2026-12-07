@@ -36,10 +36,30 @@ pub struct NavButton;
 pub(super) struct BackButton;
 
 #[derive(Component)]
+#[cfg_attr(
+    any(
+        all(target_family = "wasm", feature = "browser-test-ui"),
+        all(not(target_family = "wasm"), feature = "native-test-ui"),
+    ),
+    require(super::test_ui::UiControl::Pause)
+)]
 pub(super) struct PauseButton;
 
-#[derive(Component)]
-#[require(ActionButton)]
+#[derive(Component, Clone, Default)]
+#[require(
+    ActionButton,
+    ThemedBackgroundColor,
+    ThemedBorderColor,
+    ThemedBorderRadius,
+    ThemedBorderRect
+)]
+#[cfg_attr(
+    any(
+        all(target_family = "wasm", feature = "browser-test-ui"),
+        all(not(target_family = "wasm"), feature = "native-test-ui"),
+    ),
+    require(super::test_ui::UiControl::CopySeed)
+)]
 pub(super) struct SeedButton;
 
 fn nav_setup(mut commands: Commands) {

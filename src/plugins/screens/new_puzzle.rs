@@ -1,14 +1,4 @@
-use bevy::{
-    ecs::{
-        error::Result as BevyResult,
-        template::{Template, TemplateContext},
-    },
-    picking::Pickable,
-    prelude::*,
-    scene::{ResolveContext, ResolveSceneError, ResolvedScene},
-    text::EditableText,
-    ui_widgets::Activate,
-};
+use bevy::{picking::Pickable, prelude::*, text::EditableText, ui_widgets::Activate};
 use strum::IntoEnumIterator;
 
 use crate::{
@@ -17,6 +7,7 @@ use crate::{
             dropdown::{self, dropdown_bundle, DropdownBundleOptions, DropdownContainer},
             text_input::{text_input_bundle, text_input_plugin, TextInputEdits},
         },
+        scene::BundleScene,
         theme::{
             button::ActionButton,
             node::{
@@ -201,32 +192,6 @@ fn start_button() -> impl Scene {
             ThemedTextColor
             ~{Pickable::IGNORE}
         ]
-    }
-}
-
-/// Lets the scene build a fresh widget bundle and its children at the listed position.
-struct BundleScene<F>(F);
-
-impl<B: Bundle, F: Fn() -> B + Clone + Send + Sync + 'static> Scene for BundleScene<F> {
-    fn resolve(
-        self,
-        _: &mut ResolveContext,
-        scene: &mut ResolvedScene,
-    ) -> Result<(), ResolveSceneError> {
-        scene.push_bundle_template(self);
-        Ok(())
-    }
-}
-
-impl<B: Bundle, F: Fn() -> B + Clone> Template for BundleScene<F> {
-    type Output = B;
-
-    fn build_template(&self, _: &mut TemplateContext) -> BevyResult<B> {
-        Ok((self.0)())
-    }
-
-    fn clone_template(&self) -> Self {
-        Self(self.0.clone())
     }
 }
 

@@ -16,6 +16,7 @@ use crate::{
                 PuzzleCellKind, PuzzleCellPosition, PUZZLE_CELL_NEIGHBOR_HIGHLIGHT_COLOR,
             },
             clipboard::ClipboardResource,
+            scene::BundleScene,
             svg::{icon_label, SvgIcon},
             theme::{
                 node::{
@@ -45,22 +46,28 @@ mod browser_accessibility;
 #[derive(Component)]
 struct GamePuzzlePanel;
 
-#[derive(Component)]
+#[derive(Component, Clone, Default)]
 struct GameTimerText;
 
-#[derive(Component)]
+#[derive(Component, Clone, Default)]
 struct SeedCopyIcon;
 
 #[derive(Component)]
 struct SeedCopyFeedbackTimer(Timer);
 
-#[derive(Component)]
+#[derive(Component, Clone, Default)]
 struct GameHeader;
 
-#[derive(Component)]
+#[derive(Component, Clone, Default)]
 struct GameTitleSeedGroup;
 
-#[derive(Component)]
+#[derive(Component, Clone, Default)]
+#[require(
+    ThemedBackgroundColor,
+    ThemedBorderColor,
+    ThemedBorderRadius,
+    ThemedBorderRect
+)]
 struct GameTimerContainer;
 
 #[derive(Resource, Default)]
@@ -71,6 +78,7 @@ struct GameTimer {
 
 const COPY_ICON: &str = "icons/copy.svg";
 const CHECK_ICON: &str = "icons/check.svg";
+const HEADER_COLUMN_GAP: f32 = 16.0;
 
 pub fn game_plugin(app: &mut App) {
     #[cfg(target_family = "wasm")]
@@ -130,146 +138,10 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
         ))
         .id();
 
-    let header_entity = commands
-        .spawn((
-            GameHeader,
-            Node {
-                width: Val::Percent(100.0),
-                flex_direction: FlexDirection::Row,
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::FlexStart,
-                flex_wrap: FlexWrap::Wrap,
-                row_gap: Val::Px(12.0),
-                column_gap: Val::Px(16.0),
-                ..default()
-            },
-            ChildOf(container_entity),
-        ))
-        .id();
-
-    commands.entity(header_entity).with_children(|header| {
-        header
-            .spawn((
-                PauseButton,
-                #[cfg(any(
-                    all(target_family = "wasm", feature = "browser-test-ui"),
-                    all(not(target_family = "wasm"), feature = "native-test-ui"),
-                ))]
-                super::super::test_ui::UiControl::Pause,
-                nav_button_bundle(
-                    Node {
-                        width: Val::Px(80.0),
-                        height: Val::Px(60.0),
-                        flex_shrink: 0.0,
-                        ..default()
-                    },
-                    "icons/pause.svg",
-                    "Pause",
-                ),
-            ))
-            .observe(go_back);
-        if classic_grid.is_some() {
-            header
-                .spawn((
-                    GameTitleSeedGroup,
-                    Node {
-                        flex_direction: FlexDirection::Column,
-                        align_items: AlignItems::Center,
-                        row_gap: Val::Px(8.0),
-                        margin: UiRect::horizontal(Val::Auto),
-                        ..default()
-                    },
-                ))
-                .with_children(|info| {
-                    info.spawn((
-                        Text::new(ClassicPuzzle::title()),
-                        TextFont::from_font_size(30.0),
-                        ThemedFontWeight::Bold,
-                        ThemedTextColor,
-                        TextLayout::justify(Justify::Center),
-                    ));
-                    info.spawn((
-                        SeedButton,
-                        #[cfg(any(
-                            all(target_family = "wasm", feature = "browser-test-ui"),
-                            all(not(target_family = "wasm"), feature = "native-test-ui"),
-                        ))]
-                        super::super::test_ui::UiControl::CopySeed,
-                        ThemedBackgroundColor,
-                        ThemedBorderColor,
-                        ThemedBorderRadius,
-                        ThemedBorderRect,
-                        Node {
-                            padding: UiRect::horizontal(Val::Px(16.0)),
-                            height: Val::Px(44.0),
-                            align_items: AlignItems::Center,
-                            justify_content: JustifyContent::SpaceBetween,
-                            column_gap: Val::Px(12.0),
-                            min_width: Val::Px(220.0),
-                            ..default()
-                        },
-                        children![
-                            (
-                                #[cfg(any(
-                                    all(target_family = "wasm", feature = "browser-test-ui"),
-                                    all(not(target_family = "wasm"), feature = "native-test-ui"),
-                                ))]
-                                super::super::test_ui::GameSeedLabel,
-                                ThemedTextColor,
-                                ThemedFontWeight::Regular,
-                                Text::from(puzzle_settings.seed.clone()),
-                                Pickable::IGNORE,
-                                TextFont::from_font_size(20.0),
-                                TextLayout::justify(Justify::Left),
-                            ),
-                            (
-                                SeedCopyIcon,
-                                Pickable::IGNORE,
-                                SvgIcon::new(COPY_ICON).with_preload(CHECK_ICON),
-                                Node {
-                                    width: Val::Px(24.0),
-                                    height: Val::Px(24.0),
-                                    flex_shrink: 0.0,
-                                    ..default()
-                                },
-                            ),
-                            icon_label("Copy seed"),
-                        ],
-                    ))
-                    .observe(copy_seed);
-                });
-        }
-
-        header.spawn((
-            GameTimerContainer,
-            Node {
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::FlexEnd,
-                justify_content: JustifyContent::Center,
-                margin: UiRect::left(if classic_grid.is_some() {
-                    Val::ZERO
-                } else {
-                    Val::Auto
-                }),
-                padding: UiRect::all(Val::Px(12.0)),
-                row_gap: Val::Px(4.0),
-                flex_shrink: 0.0,
-                ..default()
-            },
-            ThemedBackgroundColor,
-            ThemedBorderColor,
-            ThemedBorderRadius,
-            ThemedBorderRect,
-            children![(
-                GameTimerText,
-                ThemedTextColor,
-                ThemedFontWeight::Bold,
-                Text::from("0:00"),
-                TextFont::from_font_size(28.0),
-                TextLayout::justify(Justify::Right),
-            )],
-        ));
-    });
+    let seed = classic_grid.as_ref().map(|_| puzzle_settings.seed.clone());
+    commands
+        .spawn(ChildOf(container_entity))
+        .apply_scene(game_header(seed));
 
     if let Some(grid) = classic_grid {
         let puzzle_panel = commands
@@ -292,6 +164,123 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
             .with_children(|puzzle_parent| {
                 puzzle_parent.spawn(classic_puzzle_bundle(grid));
             });
+    }
+}
+
+fn game_header(seed: Option<String>) -> impl Scene {
+    let timer_left_margin = if seed.is_some() { Val::ZERO } else { Val::Auto };
+    let timer_margin = UiRect::left(timer_left_margin);
+    let title = seed.map(|seed| bsn_list! { @title_seed_group(seed) });
+
+    bsn! {
+        GameHeader
+        Node {
+            width: percent(100.0),
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::FlexStart,
+            flex_wrap: FlexWrap::Wrap,
+            row_gap: px(12.0),
+            column_gap: px(HEADER_COLUMN_GAP),
+        }
+        Children [
+            @pause_button()
+            --
+            {title}
+            --
+            GameTimerContainer
+            Node {
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::FlexEnd,
+                justify_content: JustifyContent::Center,
+                margin: timer_margin,
+                padding: UiRect::all(px(12.0)),
+                row_gap: px(4.0),
+                flex_shrink: 0.0,
+            }
+            Children [
+                GameTimerText
+                Text("0:00")
+                TextFont { font_size: FontSize::Px(28.0) }
+                TextLayout { justify: Justify::Right }
+                ThemedTextColor
+                ThemedFontWeight::Bold
+            ]
+        ]
+    }
+}
+
+fn pause_button() -> impl Scene {
+    bsn! {
+        @{BundleScene(|| (
+            PauseButton,
+            nav_button_bundle(
+                Node {
+                    width: px(80.0),
+                    height: px(60.0),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                "icons/pause.svg",
+                "Pause",
+            ),
+        ))}
+        on(go_back)
+    }
+}
+
+fn title_seed_group(seed: String) -> impl Scene {
+    let title = ClassicPuzzle::title();
+    let seed_label = bsn! { Text(seed) };
+    #[cfg(any(
+        all(target_family = "wasm", feature = "browser-test-ui"),
+        all(not(target_family = "wasm"), feature = "native-test-ui"),
+    ))]
+    let seed_label = bsn! {
+        @seed_label
+        @{BundleScene(|| super::super::test_ui::GameSeedLabel)}
+    };
+
+    bsn! {
+        GameTitleSeedGroup
+        Node {
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: px(8.0),
+            margin: UiRect::horizontal(Val::Auto),
+        }
+        Children [
+            Text(title)
+            TextFont { font_size: FontSize::Px(30.0) }
+            TextLayout { justify: Justify::Center }
+            ThemedFontWeight::Bold
+            ThemedTextColor
+            --
+            SeedButton
+            Node {
+                padding: UiRect::horizontal(px(16.0)),
+                height: px(44.0),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::SpaceBetween,
+                column_gap: px(12.0),
+                min_width: px(220.0),
+            }
+            on(copy_seed)
+            Children [
+                @seed_label
+                TextFont { font_size: FontSize::Px(20.0) }
+                TextLayout { justify: Justify::Left }
+                ThemedFontWeight::Regular
+                ThemedTextColor
+                ~{Pickable::IGNORE}
+                --
+                SeedCopyIcon
+                @{BundleScene(|| SvgIcon::new(COPY_ICON).with_preload(CHECK_ICON))}
+                Node { width: px(24.0), height: px(24.0), flex_shrink: 0.0 }
+                --
+                @{BundleScene(|| icon_label("Copy seed"))}
+            ]
+        ]
     }
 }
 
@@ -337,7 +326,6 @@ fn game_header_layout_system(
         return;
     }
 
-    const HEADER_COLUMN_GAP: f32 = 16.0;
     let total_required = nav_width + title_width + timer_width + (2.0 * HEADER_COLUMN_GAP);
 
     let fits_one_row = total_required <= available_width;
@@ -489,6 +477,7 @@ mod tests {
     use accesskit::Role;
     use bevy::a11y::AccessibilityNode;
     use bevy::{
+        asset::AssetPlugin,
         input::{
             keyboard::{Key, KeyboardInput},
             mouse::MouseButtonInput,
@@ -500,9 +489,49 @@ mod tests {
             pointer::PointerId,
             DefaultPickingPlugins,
         },
+        scene::ScenePlugin,
         state::app::StatesPlugin,
         window::{PrimaryWindow, WindowEvent},
     };
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn header_wraps_and_restores_its_child_order() {
+        let mut app = game_app();
+        let world = app.world_mut();
+        let header = world
+            .query_filtered::<Entity, With<GameHeader>>()
+            .single(world)
+            .unwrap();
+        let children: &[Entity] = world.get::<Children>(header).unwrap();
+        let &[pause, title, timer] = children else {
+            panic!("expected Pause, title and seed, and timer in the header");
+        };
+        assert!(world.get::<PauseButton>(pause).is_some());
+        assert!(world.get::<GameTitleSeedGroup>(title).is_some());
+        assert!(world.get::<GameTimerContainer>(timer).is_some());
+
+        for (entity, width) in [(pause, 80.0), (title, 240.0), (timer, 60.0)] {
+            world.get_mut::<ComputedNode>(entity).unwrap().size.x = width;
+        }
+
+        for (width, order, timer_margin) in [
+            (411.0, [pause, timer, title], Val::Auto),
+            (412.0, [pause, title, timer], Val::ZERO),
+        ] {
+            app.world_mut()
+                .get_mut::<ComputedNode>(header)
+                .unwrap()
+                .size
+                .x = width;
+            app.update();
+
+            let world = app.world();
+            let children: &[Entity] = world.get::<Children>(header).unwrap();
+            assert_eq!(children, order);
+            assert_eq!(world.get::<Node>(timer).unwrap().margin.left, timer_margin);
+        }
+    }
 
     #[cfg_attr(not(target_family = "wasm"), test)]
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
@@ -894,11 +923,7 @@ mod tests {
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
     fn pending_edit_does_not_reach_the_board_recreated_by_continue() {
         let mut app = game_app();
-        app.add_plugins((
-            bevy::asset::AssetPlugin::default(),
-            bevy::scene::ScenePlugin,
-            super::super::home::home_menu_plugin,
-        ));
+        app.add_plugins(super::super::home::home_menu_plugin);
         let world = app.world_mut();
         let (cell, position, _) = world
             .query::<(Entity, &PuzzleCellPosition, &PuzzleCellKind)>()
@@ -940,6 +965,8 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
+            AssetPlugin::default(),
+            ScenePlugin,
             StatesPlugin,
             InputPlugin,
             InputFocusPlugin,
