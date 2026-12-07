@@ -894,7 +894,11 @@ mod tests {
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
     fn pending_edit_does_not_reach_the_board_recreated_by_continue() {
         let mut app = game_app();
-        app.add_plugins(super::super::home::home_menu_plugin);
+        app.add_plugins((
+            bevy::asset::AssetPlugin::default(),
+            bevy::scene::ScenePlugin,
+            super::super::home::home_menu_plugin,
+        ));
         let world = app.world_mut();
         let (cell, position, _) = world
             .query::<(Entity, &PuzzleCellPosition, &PuzzleCellKind)>()
