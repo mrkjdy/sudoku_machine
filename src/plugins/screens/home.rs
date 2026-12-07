@@ -1,4 +1,6 @@
 use bevy::{picking::Pickable, prelude::*, ui_widgets::Activate};
+use strum::IntoEnumIterator;
+use strum_macros::{Display, EnumIter};
 
 use crate::{
     plugins::common::theme::{
@@ -6,7 +8,7 @@ use crate::{
         node::{ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
         text::{ThemedFontWeight, ThemedTextColor},
     },
-    plugins::keyboard_navigation::MenuTarget,
+    plugins::keyboard_navigation::{HomeMenu, MenuTarget},
     APP_TITLE,
 };
 
@@ -16,9 +18,11 @@ pub fn home_menu_plugin(app: &mut App) {
     app.add_systems(OnEnter(ScreenState::Home), home_menu_setup);
 }
 
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Display, EnumIter)]
+#[strum(serialize_all = "title_case")]
 #[require(
     ActionButton,
+    MenuTarget::Home,
     ThemedBackgroundColor,
     ThemedBorderColor,
     ThemedBorderRadius,
@@ -31,7 +35,10 @@ enum HomeMenuButton {
 }
 
 fn home_menu_setup(mut commands: Commands) {
+    let buttons: Vec<_> = HomeMenuButton::iter().map(home_button).collect();
+
     commands.spawn_scene(bsn! {
+        HomeMenu
         ~{DespawnOnExit(ScreenState::Home)}
         Node {
             width: percent(100.0),
@@ -48,20 +55,16 @@ fn home_menu_setup(mut commands: Commands) {
             ThemedFontWeight::Bold
             ThemedTextColor
             --
-            @home_button(HomeMenuButton::Continue, 0, "Continue")
-            --
-            @home_button(HomeMenuButton::NewPuzzle, 1, "New Puzzle")
-            --
-            @home_button(HomeMenuButton::History, 2, "History")
+            {buttons}
         ]
     });
 }
 
-fn home_button(button: HomeMenuButton, order: usize, label: &'static str) -> impl Scene {
+fn home_button(button: HomeMenuButton) -> impl Scene {
+    let label = button.to_string();
     let width = px(32.0 * PIXELS_PER_CH);
     let scene = bsn! {
         button
-        ~{MenuTarget::Home(order)}
         Node {
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
@@ -122,7 +125,7 @@ mod tests {
             keyboard::{Key, KeyboardInput},
             ButtonState, InputPlugin,
         },
-        input_focus::InputFocusPlugin,
+        input_focus::{InputFocus, InputFocusPlugin},
         scene::ScenePlugin,
         state::app::StatesPlugin,
         text::TextPlugin,
@@ -154,6 +157,38 @@ mod tests {
             ],
             ScreenState::History,
         );
+    }
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn keyboard_focus_follows_home_child_order() {
+        let (mut app, window) = home_app();
+        app.update();
+
+        let world = app.world_mut();
+        let (root, children) = world
+            .query_filtered::<(Entity, &Children), With<HomeMenu>>()
+            .single(world)
+            .unwrap();
+        let mut reordered: Vec<_> = children.iter().collect();
+        reordered.swap(2, 3);
+        world.entity_mut(root).replace_children(&reordered);
+        world.write_message(KeyboardInput {
+            key_code: KeyCode::ArrowDown,
+            logical_key: Key::ArrowDown,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window,
+        });
+        app.update();
+
+        let world = app.world();
+        let focused = world.resource::<InputFocus>().get().unwrap();
+        assert!(matches!(
+            world.get::<HomeMenuButton>(focused),
+            Some(HomeMenuButton::History)
+        ));
     }
 
     #[cfg_attr(not(target_family = "wasm"), test)]
