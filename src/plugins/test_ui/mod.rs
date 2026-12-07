@@ -33,6 +33,7 @@ pub(super) enum UiControl {
     Start,
     Pause,
     CopySeed,
+    PuzzleBoard,
 }
 
 #[derive(Component, Default, PartialEq, Reflect)]

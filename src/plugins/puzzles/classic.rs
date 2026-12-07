@@ -159,6 +159,11 @@ pub fn classic_puzzle_bundle(grid: ClassicGrid) -> impl Bundle {
             ..default()
         },
         AccessibilityNode(accessible),
+        #[cfg(any(
+            all(target_family = "wasm", feature = "browser-test-ui"),
+            all(not(target_family = "wasm"), feature = "native-test-ui"),
+        ))]
+        crate::plugins::test_ui::UiControl::PuzzleBoard,
         ThemedBackgroundColor,
         ThemedBorderColor,
         ThemedBorderRadius,
@@ -196,6 +201,56 @@ pub(in crate::plugins) fn fit_classic_digits(
     for mut font in &mut values {
         if font.font_size != font_size {
             font.font_size = font_size;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn digits_fit_the_smallest_cell_at_either_display_scale() {
+        for scale in [1.0_f32, 2.0] {
+            let mut app = App::new();
+            app.insert_resource(RemSize(25.0))
+                .add_systems(Update, fit_classic_digits);
+
+            // Give the smaller cell a 2px border per side. Its usable width
+            // starts just below the 60 logical pixels needed for 1.8rem text.
+            let mut smaller = ComputedNode {
+                size: Vec2::new(63.0, 68.0) * scale,
+                inverse_scale_factor: scale.recip(),
+                ..default()
+            };
+            smaller.border.min_inset = Vec2::splat(2.0 * scale);
+            smaller.border.max_inset = smaller.border.min_inset;
+            let larger = ComputedNode {
+                size: Vec2::splat(72.0 * scale),
+                ..smaller
+            };
+            let world = app.world_mut();
+            let small_cell = world.spawn((PuzzleCell, smaller)).id();
+            world.spawn((PuzzleCell, larger));
+            world.spawn(PuzzleCell);
+            let values = [
+                world.spawn(PuzzleCellValue).id(),
+                world.spawn(PuzzleCellValue).id(),
+            ];
+
+            for (width, expected) in [(63.0, FontSize::Px(44.0)), (64.0, FontSize::Rem(1.8))] {
+                app.world_mut()
+                    .get_mut::<ComputedNode>(small_cell)
+                    .unwrap()
+                    .size
+                    .x = width * scale;
+                app.update();
+
+                for value in values {
+                    let font = app.world().get::<TextFont>(value).unwrap();
+                    assert_eq!(font.font_size, expected, "{width}px at {scale}×");
+                }
+            }
         }
     }
 }
