@@ -405,7 +405,7 @@ mod tests {
     async fn delayed_paste_preserves_edit_order_and_blocks_early_start() {
         let read = delay_clipboard_read();
         let mut app = clipboard_test_app();
-        app.add_plugins(StatesPlugin)
+        app.add_plugins((bevy::scene::ScenePlugin, StatesPlugin))
             .insert_state(ScreenState::NewPuzzle)
             .init_resource::<Theme>()
             .add_plugins(screen_plugin);
