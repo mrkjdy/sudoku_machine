@@ -1,4 +1,14 @@
-use bevy::{picking::Pickable, prelude::*, text::EditableText, ui_widgets::Activate};
+use bevy::{
+    ecs::{
+        error::Result as BevyResult,
+        template::{Template, TemplateContext},
+    },
+    picking::Pickable,
+    prelude::*,
+    scene::{ResolveContext, ResolveSceneError, ResolvedScene},
+    text::EditableText,
+    ui_widgets::Activate,
+};
 use strum::IntoEnumIterator;
 
 use crate::{
@@ -22,6 +32,10 @@ use crate::{
 
 use super::{PuzzleSettings, ScreenState, PIXELS_PER_CH};
 
+const FORM_WIDTH: Val = Val::Percent(96.0);
+const FORM_MAX_WIDTH: Val = Val::Px(65.0 * PIXELS_PER_CH);
+const BODY_FONT_SIZE: f32 = 20.0;
+
 pub fn new_puzzle_menu_plugin(app: &mut App) {
     app.add_systems(OnEnter(ScreenState::NewPuzzle), new_puzzle_menu_setup)
         .add_plugins((dropdown::dropdown_plugin, text_input_plugin))
@@ -34,15 +48,25 @@ pub fn new_puzzle_menu_plugin(app: &mut App) {
 #[derive(Component)]
 struct PuzzleTypeDropdown;
 
-#[derive(Component)]
+#[derive(Component, Clone, Default)]
 #[require(Text, ThemedFontWeight::Regular, ThemedTextColor)]
 struct PuzzleTypeDescriptionText;
 
 #[derive(Component)]
 #[require(MenuTarget::Seed)]
+#[cfg_attr(
+    any(
+        all(target_family = "wasm", feature = "browser-test-ui"),
+        all(not(target_family = "wasm"), feature = "native-test-ui"),
+    ),
+    require(
+        super::super::test_ui::UiControl::SeedInput,
+        super::super::test_ui::SeedInputValue
+    )
+)]
 struct SeedTextInput;
 
-#[derive(Component)]
+#[derive(Component, Clone, Default)]
 #[require(
     ActionButton,
     MenuTarget::Start,
@@ -51,152 +75,159 @@ struct SeedTextInput;
     ThemedBorderRadius,
     ThemedBorderRect
 )]
+#[cfg_attr(
+    any(
+        all(target_family = "wasm", feature = "browser-test-ui"),
+        all(not(target_family = "wasm"), feature = "native-test-ui"),
+    ),
+    require(super::super::test_ui::UiControl::Start)
+)]
 struct StartButton;
 
 fn new_puzzle_menu_setup(mut commands: Commands) {
-    // Common node values
-    let width = Val::Percent(96.0);
-    let max_width = Val::Px(65.0 * PIXELS_PER_CH);
-    let margin = UiRect::bottom(Val::Px(20.0));
-    let body_font_size = 20.0;
+    let puzzle_type = PuzzleType::default();
+    let description = puzzle_type.description();
 
-    let title_bundle = (
-        Text::new("New Puzzle"),
-        TextFont::from_font_size(36.0),
+    commands.spawn_scene(bsn! {
+        ~{DespawnOnExit(ScreenState::NewPuzzle)}
         Node {
-            max_width,
-            margin: UiRect::all(Val::Px(40.0)),
-            ..default()
-        },
-        ThemedFontWeight::Bold,
-    );
+            width: percent(100.0),
+            height: percent(100.0),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Start,
+            flex_direction: FlexDirection::Column,
+            padding: UiRect::top(px(80.0)),
+        }
+        Children [
+            Text("New Puzzle")
+            TextFont { font_size: FontSize::Px(36.0) }
+            Node { max_width: FORM_MAX_WIDTH, margin: UiRect::all(px(40.0)) }
+            ThemedFontWeight::Bold
+            --
+            @section_heading("Type")
+            --
+            @puzzle_type_dropdown(puzzle_type)
+            --
+            @section_heading("Description")
+            --
+            PuzzleTypeDescriptionText
+            Text(description)
+            TextFont { font_size: FontSize::Px(BODY_FONT_SIZE) }
+            Node { width: FORM_WIDTH, max_width: FORM_MAX_WIDTH, flex_basis: Val::Vh(20.0) }
+            --
+            @section_heading("Seed")
+            --
+            @seed_input()
+            --
+            @start_button()
+        ]
+    });
+}
 
-    let base_heading_bundle = (
-        TextFont::from_font_size(body_font_size),
+fn section_heading(label: &'static str) -> impl Scene {
+    bsn! {
+        Text(label)
+        TextFont { font_size: FontSize::Px(BODY_FONT_SIZE) }
         Node {
-            width,
-            max_width,
-            margin: UiRect::bottom(Val::Px(10.0)),
-            ..default()
-        },
-        ThemedFontWeight::Bold,
-        ThemedTextColor,
-    );
+            width: FORM_WIDTH,
+            max_width: FORM_MAX_WIDTH,
+            margin: UiRect::bottom(px(10.0)),
+        }
+        ThemedFontWeight::Bold
+        ThemedTextColor
+    }
+}
 
-    let initial_selected_type = PuzzleType::default();
-
-    let type_input_heading_bundle = (Text::new("Type"), base_heading_bundle.clone());
-
-    let type_dropdown_bundle = (
-        PuzzleTypeDropdown,
-        dropdown_bundle(DropdownBundleOptions {
-            selected: initial_selected_type as usize,
-            options: PuzzleType::iter().map(|pt| pt.title().into()).collect(),
-            text_font: TextFont::from_font_size(body_font_size),
-            container_node: Node {
-                width,
-                max_width,
-                margin,
-                ..default()
-            },
-            button_node: Node {
-                padding: UiRect::all(Val::Px(5.0)),
-                ..default()
-            },
-            ..Default::default()
-        }),
-    );
-
-    let description_heading_bundle = (Text::new("Description"), base_heading_bundle.clone());
-
-    let description_bundle = (
-        PuzzleTypeDescriptionText,
-        Text::new(initial_selected_type.description()),
-        TextFont::from_font_size(body_font_size),
-        Node {
-            width,
-            max_width,
-            flex_basis: Val::Vh(20.0),
-            ..default()
-        },
-    );
-
-    let seed_input_heading_bundle = (Text::new("Seed"), base_heading_bundle);
-
-    let seed_text_input_bundle = (
-        SeedTextInput,
-        #[cfg(any(
-            all(target_family = "wasm", feature = "browser-test-ui"),
-            all(not(target_family = "wasm"), feature = "native-test-ui"),
-        ))]
+fn puzzle_type_dropdown(puzzle_type: PuzzleType) -> impl Scene {
+    BundleScene(move || {
         (
-            super::super::test_ui::UiControl::SeedInput,
-            super::super::test_ui::SeedInputValue::default(),
-        ),
-        text_input_bundle(
-            "Random...",
-            body_font_size,
-            Node {
-                margin: UiRect::bottom(Val::Px(40.0)),
-                padding: UiRect::axes(Val::Px(5.0), Val::Px(8.0)),
-                width,
-                max_width,
-                // The placeholder is overlaid and does not contribute to layout.
-                height: Val::Px(40.0),
+            PuzzleTypeDropdown,
+            dropdown_bundle(DropdownBundleOptions {
+                selected: puzzle_type as usize,
+                options: PuzzleType::iter().map(|pt| pt.title().into()).collect(),
+                text_font: TextFont::from_font_size(BODY_FONT_SIZE),
+                container_node: Node {
+                    width: FORM_WIDTH,
+                    max_width: FORM_MAX_WIDTH,
+                    margin: UiRect::bottom(px(20.0)),
+                    ..default()
+                },
+                button_node: Node {
+                    padding: UiRect::all(px(5.0)),
+                    ..default()
+                },
                 ..default()
-            },
-        ),
-    );
+            }),
+        )
+    })
+}
 
-    let start_button_bundle = (
-        StartButton,
-        #[cfg(any(
-            all(target_family = "wasm", feature = "browser-test-ui"),
-            all(not(target_family = "wasm"), feature = "native-test-ui"),
-        ))]
-        super::super::test_ui::UiControl::Start,
+fn seed_input() -> impl Scene {
+    BundleScene(|| {
+        (
+            SeedTextInput,
+            text_input_bundle(
+                "Random...",
+                BODY_FONT_SIZE,
+                Node {
+                    margin: UiRect::bottom(px(40.0)),
+                    padding: UiRect::axes(px(5.0), px(8.0)),
+                    width: FORM_WIDTH,
+                    max_width: FORM_MAX_WIDTH,
+                    // The placeholder is overlaid and does not contribute to layout.
+                    height: px(40.0),
+                    ..default()
+                },
+            ),
+        )
+    })
+}
+
+fn start_button() -> impl Scene {
+    bsn! {
+        StartButton
         Node {
-            width,
-            max_width,
+            width: FORM_WIDTH,
+            max_width: FORM_MAX_WIDTH,
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
-            padding: UiRect::all(Val::Px(5.0)),
-            ..default()
-        },
-        children![(
-            Text::new("Start"),
-            Pickable::IGNORE,
-            TextFont::from_font_size(30.0),
-            ThemedFontWeight::Bold,
+            padding: UiRect::all(px(5.0)),
+        }
+        on(start_puzzle)
+        Children [
+            Text("Start")
+            TextFont { font_size: FontSize::Px(30.0) }
+            ThemedFontWeight::Bold
             ThemedTextColor
-        )],
-    );
+            ~{Pickable::IGNORE}
+        ]
+    }
+}
 
-    commands
-        .spawn((
-            DespawnOnExit(ScreenState::NewPuzzle),
-            Node {
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Start,
-                flex_direction: FlexDirection::Column,
-                padding: UiRect::top(Val::Px(80.0)),
-                ..default()
-            },
-            children![
-                title_bundle,
-                type_input_heading_bundle,
-                type_dropdown_bundle,
-                description_heading_bundle,
-                description_bundle,
-                seed_input_heading_bundle,
-                seed_text_input_bundle
-            ],
-        ))
-        .with_children(|parent| {
-            parent.spawn(start_button_bundle).observe(start_puzzle);
-        });
+/// Lets the scene build a fresh widget bundle and its children at the listed position.
+struct BundleScene<F>(F);
+
+impl<B: Bundle, F: Fn() -> B + Clone + Send + Sync + 'static> Scene for BundleScene<F> {
+    fn resolve(
+        self,
+        _: &mut ResolveContext,
+        scene: &mut ResolvedScene,
+    ) -> Result<(), ResolveSceneError> {
+        scene.push_bundle_template(self);
+        Ok(())
+    }
+}
+
+impl<B: Bundle, F: Fn() -> B + Clone> Template for BundleScene<F> {
+    type Output = B;
+
+    fn build_template(&self, _: &mut TemplateContext) -> BevyResult<B> {
+        Ok((self.0)())
+    }
+
+    fn clone_template(&self) -> Self {
+        Self(self.0.clone())
+    }
 }
 
 fn description_system(
@@ -258,6 +289,7 @@ mod tests {
             pointer::PointerId,
             DefaultPickingPlugins,
         },
+        scene::ScenePlugin,
         state::app::StatesPlugin,
         text::{EditableTextSystems, TextPlugin},
         ui::{widget::update_editable_text_styles, UiScale},
@@ -270,6 +302,7 @@ mod tests {
         app.add_plugins((
             MinimalPlugins,
             AssetPlugin::default(),
+            ScenePlugin,
             TextPlugin,
             InputPlugin,
             InputFocusPlugin,
@@ -303,6 +336,41 @@ mod tests {
             .resource_mut::<InputFocus>()
             .set(seed, FocusCause::Navigated);
         (app, window, seed)
+    }
+
+    #[cfg(debug_assertions)]
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn selecting_a_puzzle_type_updates_the_description() {
+        let (mut app, window, _) = focused_seed_app();
+        for (key_code, logical_key) in [
+            (KeyCode::ArrowUp, Key::ArrowUp),
+            (KeyCode::Enter, Key::Enter),
+            (KeyCode::ArrowDown, Key::ArrowDown),
+            (KeyCode::Enter, Key::Enter),
+        ] {
+            app.world_mut().write_message(KeyboardInput {
+                key_code,
+                logical_key,
+                window,
+                state: ButtonState::Pressed,
+                text: None,
+                repeat: false,
+            });
+            app.update();
+        }
+
+        let world = app.world_mut();
+        let dropdown = world
+            .query_filtered::<&DropdownContainer, With<PuzzleTypeDropdown>>()
+            .single(world)
+            .unwrap();
+        assert_eq!(dropdown.selected, PuzzleType::FullKropki as usize);
+        let description = world
+            .query_filtered::<&Text, With<PuzzleTypeDescriptionText>>()
+            .single(world)
+            .unwrap();
+        assert_eq!(description.0, PuzzleType::FullKropki.description());
     }
 
     #[cfg_attr(not(target_family = "wasm"), test)]
