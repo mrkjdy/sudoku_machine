@@ -34,9 +34,12 @@ use super::{
     screens::ScreenState,
 };
 
+#[derive(Component, Clone, Default)]
+pub(super) struct HomeMenu;
+
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub(super) enum MenuTarget {
-    Home(usize),
+    Home,
     Back,
     PuzzleType,
     Seed,
@@ -46,7 +49,6 @@ pub(super) enum MenuTarget {
 impl MenuTarget {
     fn order_on(self, screen: &ScreenState) -> Option<usize> {
         match (screen, self) {
-            (ScreenState::Home, Self::Home(order)) => Some(order),
             (ScreenState::History | ScreenState::NewPuzzle, Self::Back) => Some(0),
             (ScreenState::NewPuzzle, Self::PuzzleType) => Some(1),
             (ScreenState::NewPuzzle, Self::Seed) => Some(2),
@@ -302,6 +304,7 @@ fn route_window_events(
 
 #[derive(SystemParam)]
 struct KeyboardControls<'w, 's> {
+    home_menu: Query<'w, 's, &'static Children, With<HomeMenu>>,
     menu: Query<'w, 's, (Entity, &'static MenuTarget)>,
     dropdown: DropdownNavigation<'w, 's>,
     game: GameNavigation<'w, 's>,
@@ -377,7 +380,7 @@ fn route_key(
                 .target(event, current, control_pressed || key.alt, key.shift)
         }
         Some(screen) if !event.repeat => {
-            menu_target(&controls.menu, screen, event.key_code, current, key.shift)
+            menu_target(&controls, screen, event.key_code, current, key.shift)
         }
         _ => None,
     };
@@ -409,7 +412,7 @@ fn route_key(
 }
 
 fn menu_target(
-    menu: &Query<(Entity, &MenuTarget)>,
+    controls: &KeyboardControls,
     screen: &ScreenState,
     key: KeyCode,
     current: Option<Entity>,
@@ -422,15 +425,27 @@ fn menu_target(
         KeyCode::Tab if cfg!(not(target_family = "wasm")) => (backward, true),
         _ => return None,
     };
-    let mut targets: Vec<_> = menu
-        .iter()
-        .filter_map(|(entity, target)| Some((target.order_on(screen)?, entity, *target)))
-        .collect();
-    targets.sort_unstable_by_key(|(order, _, _)| *order);
+    let targets: Vec<_> = if *screen == ScreenState::Home {
+        controls
+            .home_menu
+            .single()
+            .ok()?
+            .iter()
+            .filter_map(|child| controls.menu.get(child).ok())
+            .collect()
+    } else {
+        let mut targets: Vec<_> = controls
+            .menu
+            .iter()
+            .filter(|(_, target)| target.order_on(screen).is_some())
+            .collect();
+        targets.sort_unstable_by_key(|(_, target)| target.order_on(screen));
+        targets
+    };
     let last = targets.len().checked_sub(1)?;
     let index = match targets
         .iter()
-        .position(|(_, entity, _)| Some(*entity) == current)
+        .position(|(entity, _)| Some(*entity) == current)
     {
         Some(index) if tab || *screen == ScreenState::Home => {
             if previous {
@@ -448,13 +463,13 @@ fn menu_target(
         {
             targets
                 .iter()
-                .position(|(_, _, target)| *target == MenuTarget::Seed)
+                .position(|(_, target)| **target == MenuTarget::Seed)
                 .unwrap_or(0)
         }
         None if *screen == ScreenState::NewPuzzle => last,
         None => 0,
     };
-    Some(targets[index].1)
+    Some(targets[index].0)
 }
 
 #[derive(SystemParam)]

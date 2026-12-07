@@ -20,7 +20,7 @@ use super::{
     screens::ScreenState,
 };
 
-#[derive(Component, Reflect)]
+#[derive(Component, Clone, Reflect)]
 #[reflect(Component)]
 pub(super) enum UiControl {
     Continue,

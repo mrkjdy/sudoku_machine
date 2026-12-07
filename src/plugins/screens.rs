@@ -58,6 +58,7 @@ mod tests {
             ButtonState, InputPlugin,
         },
         input_focus::{InputFocus, InputFocusPlugin},
+        scene::ScenePlugin,
         state::app::StatesPlugin,
         text::TextPlugin,
         window::PrimaryWindow,
@@ -75,7 +76,15 @@ mod tests {
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn screen_transitions_clean_up_ui_and_keep_navigation() {
         let mut app = App::new();
-        app.add_plugins((StatesPlugin, focus_plugin, screen_plugin, nav_plugin));
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            ScenePlugin,
+            StatesPlugin,
+            focus_plugin,
+            screen_plugin,
+            nav_plugin,
+        ));
         let world = app.world_mut();
         world.run_schedule(Startup);
         world.run_schedule(StateTransition);
@@ -144,6 +153,7 @@ mod tests {
         app.add_plugins((
             MinimalPlugins,
             AssetPlugin::default(),
+            ScenePlugin,
             TextPlugin,
             StatesPlugin,
             InputPlugin,
