@@ -15,7 +15,7 @@ browser-test-ui = ["dep:async-channel", "dep:bevy_remote", "dep:js-sys", "dep:se
 native-test-ui = ["dep:bevy_remote", "dep:serde", "dep:serde_json"]
 
 [dependencies]
-accesskit = "0.24"
+accesskit = "0.25"
 arrayvec = "0.7.6"
 bevy = { version = "0.20", default-features = false, features = ["ui"] }
 dark-light = "3.0"
