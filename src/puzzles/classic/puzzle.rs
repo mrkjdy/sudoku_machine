@@ -693,17 +693,21 @@ impl ClassicPuzzle {
         }
     }
 
+    /// Clears up to `n` distinct givens and rebuilds the solver state for the remaining clues.
     pub fn remove_n_random_filled_cells<T: Rng>(&mut self, rng: &mut T, n: usize) {
-        let filled_cell_pairs = self.get_all_filled_cell_pairs();
-        for _ in 0..n {
-            let pair_index = rng.random_range(0..filled_cell_pairs.len());
-            let (cell_index, _) = filled_cell_pairs[pair_index];
-            let cell_coords = Self::get_cell_coords(cell_index);
-            self.delete(cell_coords);
-            let possibilities = self.get_element_set(cell_coords);
-            self.empty_cell_queue
-                .insert_unsafe((cell_index as usize, possibilities));
+        let mut filled_cell_pairs = self.get_all_filled_cell_pairs();
+        let num_to_remove = n.min(filled_cell_pairs.len());
+        if num_to_remove == 0 {
+            return;
         }
+
+        for _ in 0..num_to_remove {
+            let pair_index = rng.random_range(0..filled_cell_pairs.len());
+            let (cell_index, _) = filled_cell_pairs.swap_remove(pair_index);
+            self.grid.set(Self::get_row_col(cell_index), None);
+        }
+
+        *self = Self::from(self.grid);
     }
 
     /// Creates and sets up a puzzle given some string seed
@@ -808,7 +812,9 @@ mod tests {
             . . . | 6 . 1 | . 5 .
             . . 5 | . . . | . . .
         "};
-        assert_eq!(ClassicPuzzle::from_seed(SEED).to_string(), expected);
+        let puzzle = ClassicPuzzle::from_seed(SEED);
+        assert_eq!(puzzle.to_string(), expected);
+        assert!(puzzle.is_well_posed());
     }
 
     const SEED_PUZZLE_SOLUTION_STR: &str = indoc! {"
@@ -1194,6 +1200,43 @@ mod tests {
             puzzle_str.replace("\n", "    \n"),
             SEED_PUZZLE_MINIMUM_STR.replace("\n", "    \n")
         );
+    }
+
+    #[test]
+    fn removes_four_distinct_clues_and_keeps_the_puzzle_solvable() {
+        use rand::{rngs::StdRng, SeedableRng};
+
+        let mut puzzle = ClassicPuzzle::from_seed(SEED);
+        let original_clue_count = puzzle.num_clues();
+        let mut rng = StdRng::seed_from_u64(1);
+        puzzle.remove_n_random_filled_cells(&mut rng, 4);
+        assert_eq!(puzzle.num_clues(), original_clue_count - 4);
+
+        for (index, value) in puzzle.grid.iter_all().enumerate() {
+            if value.is_none() {
+                let coords = ClassicPuzzle::get_cell_coords(index as CellIndex);
+                assert_eq!(
+                    puzzle.empty_cell_queue.get_priority_unsafe(index),
+                    Some(&puzzle.get_element_set(coords)),
+                );
+            }
+        }
+
+        let solutions = ClassicPuzzle::find_solutions_recursive(puzzle);
+        assert!(solutions.contains(&ClassicGrid::from(SEED_PUZZLE_SOLUTION_STR)));
+    }
+
+    #[test]
+    fn removes_at_most_the_available_clues() {
+        let mut puzzle = ClassicPuzzle::from("5........");
+        let mut rng: SipRng = SipHasher::from(SEED).into_rng();
+        puzzle.remove_n_random_filled_cells(&mut rng, 0);
+        assert_eq!(puzzle.num_clues(), 1);
+
+        puzzle.remove_n_random_filled_cells(&mut rng, 2);
+        assert_eq!(puzzle.num_clues(), 0);
+        puzzle.remove_n_random_filled_cells(&mut rng, 1);
+        assert_eq!(puzzle.num_clues(), 0);
     }
 
     #[test]
