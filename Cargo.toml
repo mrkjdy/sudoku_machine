@@ -87,5 +87,6 @@ opt-level = "s"
 strip = "debuginfo"
 
 [[bench]]
-name = "classic_bench"
+name = "puzzles"
+path = "benches/main.rs"
 harness = false
