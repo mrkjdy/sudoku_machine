@@ -36,6 +36,8 @@ async fn main() -> Result<()> {
         }
         Backend::Native => {
             // Reqwest shares the rustls build used by the Chrome tooling.
+            // TODO(#255): Migrate xtask TLS to AWS-LC and remove the explicit provider setup.
+            #[allow(deprecated)]
             let _ = rustls::crypto::ring::default_provider().install_default();
             cli.runner.concurrency.get_or_insert(1);
             let suite = Suite::new("native", "browser", repo)?;

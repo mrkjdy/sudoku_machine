@@ -218,7 +218,8 @@ fn chrome_version_request() -> Result<VersionRequest> {
 
 async fn resolve_chrome(repo: &Path) -> Result<(ChromeForTestingManager, SelectedVersion)> {
     let request = chrome_version_request()?;
-    // Use ring for HTTPS without adding CMake to the toolchain.
+    // TODO(#255): Migrate xtask TLS to AWS-LC and remove the explicit provider setup.
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let manager = ChromeForTestingManager::new_with_config(
         ChromeForTestingManagerConfig::builder()
