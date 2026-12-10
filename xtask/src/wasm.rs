@@ -218,7 +218,8 @@ fn chrome_version_request() -> Result<VersionRequest> {
 
 async fn resolve_chrome(repo: &Path) -> Result<(ChromeForTestingManager, SelectedVersion)> {
     let request = chrome_version_request()?;
-    // Use ring for HTTPS without adding CMake to the toolchain.
+    // Use ring for HTTPS without adding CMake, accepting its lack of post-quantum support.
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let manager = ChromeForTestingManager::new_with_config(
         ChromeForTestingManagerConfig::builder()
