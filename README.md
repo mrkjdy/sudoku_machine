@@ -112,6 +112,29 @@ the [native desktop integration suite](#native-desktop-integration-tests).
 Assert observable UI state such as the current screen, field text, or focus.
 Use screenshots or UI snapshots to diagnose failures.
 
+### Benchmarking puzzles
+
+Run `cargo bench --locked --bench puzzles` on each revision you want to compare,
+using the same machine and Rust toolchain. The `classic::fixed_duration` groups run
+fixed-board and generation benchmarks with a 10-second minimum per case.
+The `classic::fixed_samples::corpus` solver cases each measure one solve on each
+of the same 10,000 boards from [the Classic solver fixture](benches/fixtures/classic_solver_corpus.txt).
+The file stores one board per line in row order, with `0` for empty cells.
+The solver cases load the same boards across revisions and copy their inputs
+outside the timed solves. If the fixture is missing or malformed, the first
+corpus case rebuilds it from the same deterministic seed sequence before
+timing begins. The generation benchmarks use fixed seed strings and time
+generation itself.
+
+To run each benchmark case once as a smoke check, use the following command.
+
+```sh
+cargo test --locked --bench puzzles -- --test
+```
+
+The smoke check also loads the fixture. To refresh it with the current
+generator, remove the file and run the smoke check.
+
 ### Browser tests for Wasm
 
 Follow the [Rust toolchain setup](#rust-toolchain) to install the Wasm target,
