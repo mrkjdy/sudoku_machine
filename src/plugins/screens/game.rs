@@ -115,7 +115,7 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
     let classic_grid = match puzzle_settings.puzzle_type {
         PuzzleType::Classic => {
             let puzzle = ClassicPuzzle::from_seed(&puzzle_settings.seed);
-            let grid = puzzle.grid;
+            let grid = *puzzle.grid();
             commands.insert_resource(ClassicGridState::new(grid));
             commands.insert_resource(PuzzleCellBoard::new(NUM_ROWS, NUM_COLS));
             Some(grid)

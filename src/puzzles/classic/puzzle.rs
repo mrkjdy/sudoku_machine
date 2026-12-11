@@ -5,10 +5,16 @@ use rand::{
     Rng, RngExt,
 };
 use rand_seeder::{SipHasher, SipRng};
-use std::fmt::Display;
+use std::{
+    fmt::{self, Display},
+    str::FromStr,
+};
 
 use crate::{
-    puzzles::{classic::grid::ClassicGrid, CellCoords, CellIndex, CellValue, PuzzleMeta},
+    puzzles::{
+        classic::grid::{ClassicGrid, ClassicGridParseError, NUM_COLS, NUM_ROWS},
+        CellCoords, CellIndex, CellValue, PuzzleMeta,
+    },
     utility::{element_set::ElementSet, priority_queue::ArrayPriorityQueue},
 };
 
@@ -17,10 +23,57 @@ const BOARD_SIZE: usize = 9 * 9;
 /// The number of cells in a "group" (row, column, and box) without repeats.
 const GROUP_SIZE: usize = 9 + 8 + 4;
 
-#[derive(Clone)]
+#[derive(Clone, Debug, Default)]
 pub struct ClassicPuzzle {
-    /// The actual Sudoku grid
-    pub grid: ClassicGrid,
+    grid: ClassicGrid,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClassicPuzzleError {
+    MalformedGrid(ClassicGridParseError),
+    InvalidCoordinates(CellCoords),
+    InvalidDigit { row: u8, col: u8, digit: u8 },
+    ConflictingDigit { row: u8, col: u8, digit: u8 },
+}
+
+impl Display for ClassicPuzzleError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::MalformedGrid(error) => error.fmt(f),
+            Self::InvalidCoordinates(coords) => write!(f, "Invalid cell coordinates {coords:?}"),
+            Self::InvalidDigit { row, col, digit } => {
+                write!(
+                    f,
+                    "Invalid digit {digit} at row {}, column {}",
+                    usize::from(row) + 1,
+                    usize::from(col) + 1
+                )
+            }
+            Self::ConflictingDigit { row, col, digit } => {
+                write!(
+                    f,
+                    "Conflicting digit {digit} at row {}, column {}",
+                    usize::from(row) + 1,
+                    usize::from(col) + 1
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for ClassicPuzzleError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::MalformedGrid(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+/// Mutable candidate and backtracking state for one solve or generation.
+#[derive(Clone)]
+struct ClassicSearch {
+    grid: ClassicGrid,
     /// The remaining numbers that need to be placed for each row
     row_sets: [ElementSet; 9],
     /// The remaining numbers that need to be placed for each column
@@ -44,25 +97,17 @@ impl PuzzleMeta for ClassicPuzzle {
     }
 }
 
-impl Default for ClassicPuzzle {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl ClassicPuzzle {
-    /// Creates a new, blank, classic 9x9 Sudoku board
+    /// Creates a new, blank Classic Sudoku puzzle.
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            grid: ClassicGrid::default(),
-            row_sets: std::array::from_fn(|_| ElementSet::CLASSIC),
-            col_sets: std::array::from_fn(|_| ElementSet::CLASSIC),
-            box_sets: std::array::from_fn(|_| ElementSet::CLASSIC),
-            empty_cell_queue: ArrayPriorityQueue::from_iter_unsafe(
-                (0..BOARD_SIZE).map(|k| (k, ElementSet::CLASSIC)),
-            ),
-        }
+        Self::default()
+    }
+
+    /// Returns the current board.
+    #[must_use]
+    pub fn grid(&self) -> &ClassicGrid {
+        &self.grid
     }
 
     /// Calculates and returns the "cell index" for some row and column indexes (0 to 8)
@@ -88,9 +133,88 @@ impl ClassicPuzzle {
         (row, col, box_index)
     }
 
+    /// Sets or replaces a given. Invalid coordinates, digits, and conflicts leave the board unchanged.
+    pub fn set(&mut self, coords: CellCoords, digit: u8) -> Result<(), ClassicPuzzleError> {
+        Self::check_coords(coords)?;
+        let (row, col, _) = coords;
+        if !(1..=9).contains(&digit) {
+            return Err(ClassicPuzzleError::InvalidDigit { row, col, digit });
+        }
+        if self
+            .grid
+            .iter_neighbors(row as usize, col as usize)
+            .any(|(_, value)| *value == Some(digit))
+        {
+            return Err(ClassicPuzzleError::ConflictingDigit { row, col, digit });
+        }
+        self.grid.set((row, col), Some(digit));
+        Ok(())
+    }
+
+    /// Clears a given. Invalid coordinates leave the board unchanged.
+    pub fn delete(&mut self, coords: CellCoords) -> Result<(), ClassicPuzzleError> {
+        Self::check_coords(coords)?;
+        self.grid.set((coords.0, coords.1), None);
+        Ok(())
+    }
+
+    fn check_coords(coords: CellCoords) -> Result<(), ClassicPuzzleError> {
+        let (row, col, box_index) = coords;
+        if row as usize >= NUM_ROWS
+            || col as usize >= NUM_COLS
+            || box_index != Self::get_box_index((row, col))
+        {
+            return Err(ClassicPuzzleError::InvalidCoordinates(coords));
+        }
+        Ok(())
+    }
+}
+
+impl ClassicSearch {
+    fn blank() -> Self {
+        Self {
+            grid: ClassicGrid::default(),
+            row_sets: std::array::from_fn(|_| ElementSet::CLASSIC),
+            col_sets: std::array::from_fn(|_| ElementSet::CLASSIC),
+            box_sets: std::array::from_fn(|_| ElementSet::CLASSIC),
+            empty_cell_queue: ArrayPriorityQueue::from_iter_unsafe(
+                (0..BOARD_SIZE).map(|k| (k, ElementSet::CLASSIC)),
+            ),
+        }
+    }
+
+    fn from_grid(grid: ClassicGrid) -> Self {
+        let mut search = Self {
+            grid,
+            row_sets: [ElementSet::CLASSIC; NUM_ROWS],
+            col_sets: [ElementSet::CLASSIC; NUM_COLS],
+            box_sets: [ElementSet::CLASSIC; NUM_ROWS],
+            empty_cell_queue: ArrayPriorityQueue::new(),
+        };
+
+        for (index, &value) in grid.iter_all().enumerate() {
+            if let Some(digit) = value {
+                let (row, col, box_index) = ClassicPuzzle::get_cell_coords(index as CellIndex);
+                search.row_sets[row as usize].remove(digit);
+                search.col_sets[col as usize].remove(digit);
+                search.box_sets[box_index as usize].remove(digit);
+            }
+        }
+
+        search.empty_cell_queue.init_map_none(BOARD_SIZE);
+        for (index, value) in grid.iter_all().enumerate() {
+            if value.is_none() {
+                let coords = ClassicPuzzle::get_cell_coords(index as CellIndex);
+                let candidates = search.get_element_set(coords);
+                search.empty_cell_queue.insert_unsafe((index, candidates));
+            }
+        }
+        search
+    }
+
     /// Sets a cell in the grid and removes the value from the corresponding sets
-    pub fn set(&mut self, (row, col, box_index): CellCoords, val: u8) {
-        debug_assert_eq!(box_index, Self::get_box_index((row, col)));
+    fn set(&mut self, (row, col, box_index): CellCoords, val: u8) {
+        debug_assert_eq!(box_index, ClassicPuzzle::get_box_index((row, col)));
         // Update the sets
         self.row_sets[row as usize].remove(val);
         self.col_sets[col as usize].remove(val);
@@ -100,8 +224,8 @@ impl ClassicPuzzle {
     }
 
     /// Clears a cell in the grid and adds the value to the corresponding sets
-    pub fn delete(&mut self, (row, col, box_index): CellCoords) {
-        debug_assert_eq!(box_index, Self::get_box_index((row, col)));
+    fn delete(&mut self, (row, col, box_index): CellCoords) {
+        debug_assert_eq!(box_index, ClassicPuzzle::get_box_index((row, col)));
         // Get the current value
         if let Some(value) = self.grid.get_by_row_col((row, col)) {
             // Update the sets
@@ -121,15 +245,6 @@ impl ClassicPuzzle {
             .intersection(&self.box_sets[box_index as usize])
     }
 
-    /// Returns a vector of pairs (cell index, value) for all filled cells in the grid.
-    fn get_all_filled_cell_pairs(&self) -> Vec<(CellIndex, u8)> {
-        self.grid
-            .iter_all()
-            .enumerate()
-            .filter_map(|(i, &val)| val.map(|v| (i as u8, v)))
-            .collect()
-    }
-
     // Collect empty neighbors in the same row, column, and box as the given coordinates
     fn collect_empty_neighbors_for(&self, coords: CellCoords) -> ArrayVec<CellIndex, GROUP_SIZE> {
         let (cell_row, cell_col, cell_box) = coords;
@@ -138,14 +253,14 @@ impl ClassicPuzzle {
         // Collect empty neighbors in the same row
         for col in 0..9 {
             if self.grid.get_by_row_col((cell_row, col)).is_none() {
-                out.push(Self::get_cell_index((cell_row, col)));
+                out.push(ClassicPuzzle::get_cell_index((cell_row, col)));
             }
         }
 
         // Collect empty neighbors in the same column
         for row in 0..9 {
             if row != cell_row && self.grid.get_by_row_col((row, cell_col)).is_none() {
-                out.push(Self::get_cell_index((row, cell_col)));
+                out.push(ClassicPuzzle::get_cell_index((row, cell_col)));
             }
         }
 
@@ -157,7 +272,7 @@ impl ClassicPuzzle {
             let col = tl_box_col + (off % 3);
             if row != cell_row && col != cell_col && self.grid.get_by_row_col((row, col)).is_none()
             {
-                out.push(Self::get_cell_index((row, col)));
+                out.push(ClassicPuzzle::get_cell_index((row, col)));
             }
         }
         out
@@ -174,7 +289,7 @@ impl ClassicPuzzle {
     ) -> bool {
         // Collect neighbors once
         let neighbors = self.collect_empty_neighbors_for(coords);
-        let current_index = Self::get_cell_index((coords.0, coords.1));
+        let current_index = ClassicPuzzle::get_cell_index((coords.0, coords.1));
 
         // First pass (single pass actually): detect immediate contradiction and gather updates
         let mut to_update: ArrayVec<(CellIndex, ElementSet), GROUP_SIZE> = ArrayVec::new();
@@ -221,7 +336,7 @@ impl ClassicPuzzle {
 
     /// Fills the board with random values, ensuring that each row, column, and box contains all
     /// numbers from 1 to 9.
-    pub fn fill_from_rng<T: Rng>(&mut self, mut rng: &mut T) {
+    fn fill_from_rng<T: Rng>(&mut self, mut rng: &mut T) {
         #[derive(Clone)]
         struct GenFrame {
             cell_index: CellIndex,
@@ -253,7 +368,7 @@ impl ClassicPuzzle {
         // Fill the board
         while let Some(cell) = self.empty_cell_queue.pop() {
             let (current_cell_index, mut current_possibilities) = (cell.0 as u8, cell.1);
-            let current_cell_coords = Self::get_cell_coords(current_cell_index);
+            let current_cell_coords = ClassicPuzzle::get_cell_coords(current_cell_index);
 
             // Try choosing a random possibility
             if let Some(num) = current_possibilities.iter().choose(&mut rng) {
@@ -291,7 +406,7 @@ impl ClassicPuzzle {
                     undo,
                 } = stack.pop().unwrap();
 
-                let previous_cell_coords = Self::get_cell_coords(previous_cell);
+                let previous_cell_coords = ClassicPuzzle::get_cell_coords(previous_cell);
 
                 // Remove the filled number from the board first so restored sets are valid
                 self.delete(previous_cell_coords);
@@ -330,7 +445,7 @@ impl ClassicPuzzle {
 
         // Collect the empty neighbors once and prefetch their ElementSets
         let neighbors = self.collect_empty_neighbors_for(coords);
-        let current_index = Self::get_cell_index((coords.0, coords.1));
+        let current_index = ClassicPuzzle::get_cell_index((coords.0, coords.1));
 
         let mut neigh_sets: ArrayVec<ElementSet, GROUP_SIZE> = ArrayVec::new();
         let mut neigh_idx: ArrayVec<CellIndex, GROUP_SIZE> = ArrayVec::new();
@@ -369,11 +484,11 @@ impl ClassicPuzzle {
 
     /// Visit all solutions recursively. Stops when the passed function returns false or all
     /// solutions have been visited.
-    pub fn visit_solutions_recursive<F>(mut puzzle: ClassicPuzzle, mut visit: F)
+    fn visit_solutions_recursive<F>(mut self, mut visit: F)
     where
         F: FnMut(&ClassicGrid) -> bool,
     {
-        fn dfs<F>(puzzle: &mut ClassicPuzzle, visit: &mut F) -> bool
+        fn dfs<F>(puzzle: &mut ClassicSearch, visit: &mut F) -> bool
         where
             F: FnMut(&ClassicGrid) -> bool,
         {
@@ -434,7 +549,165 @@ impl ClassicPuzzle {
             true
         }
 
-        dfs(&mut puzzle, &mut visit);
+        dfs(&mut self, &mut visit);
+    }
+
+    /// Visit solutions iteratively. Stops when the passed function returns false or when all
+    /// solutions have been visited.
+    fn visit_solutions_iterative<F>(mut self, mut visit: F)
+    where
+        F: FnMut(&ClassicGrid) -> bool,
+    {
+        #[derive(Clone)]
+        struct Frame {
+            cell_index: CellIndex,
+            order: ArrayVec<u8, 9>, // LCV-order values to try
+            next_ix: u8,            // next index into `order` to try
+            chosen: CellValue,      // currently chosen value (if any)
+            undo: ArrayVec<(CellIndex, ElementSet), GROUP_SIZE>,
+        }
+
+        // Already solved
+        if self.empty_cell_queue.is_empty() {
+            let _ = visit(&self.grid);
+            return;
+        }
+
+        // Initialize the stack with MRV cell
+        let (first_index, first_poss) = self.empty_cell_queue.pop().unwrap();
+        let first_cell_coords = ClassicPuzzle::get_cell_coords(first_index as u8);
+        let mut stack: ArrayVec<Frame, BOARD_SIZE> = ArrayVec::new();
+        stack.push(Frame {
+            cell_index: first_index as u8,
+            order: self.order_values_lcv(first_cell_coords, first_poss),
+            next_ix: 0,
+            chosen: None,
+            undo: ArrayVec::new(),
+        });
+
+        // Main loop
+        'outer: while let Some(frame) = stack.last_mut() {
+            let coords = ClassicPuzzle::get_cell_coords(frame.cell_index);
+
+            // If we had chosen a value previously at this depth, revert now
+            if frame.chosen.is_some() {
+                for &(ci, old_set) in frame.undo.iter().rev() {
+                    self.empty_cell_queue.insert_unsafe((ci as usize, old_set));
+                }
+                frame.undo.clear();
+                self.delete(coords);
+                frame.chosen = None;
+            }
+
+            // Try next possibility at this depth
+            if (frame.next_ix as usize) < frame.order.len() {
+                let num = frame.order[frame.next_ix as usize];
+                frame.next_ix += 1;
+
+                self.set(coords, num);
+                frame.undo.clear();
+
+                // Apply choice to neighbors (or detect contradiction early)
+                let dead_end = self.propagate_choice(coords, num, &mut frame.undo);
+
+                // Propagate choice and check for dead end, undoing if necessary
+                if dead_end {
+                    // No updates were applied, so nothing to restore
+                    self.delete(coords);
+                    continue;
+                }
+
+                // Record chosen value
+                frame.chosen = Some(num);
+
+                // Found a solution: yield and optionally stop
+                if self.empty_cell_queue.is_empty() {
+                    if !visit(&self.grid) {
+                        break 'outer;
+                    }
+                    // leave state; loop will revert on next iteration
+                    continue;
+                }
+
+                // Go deeper with next MRV
+                let (next_index, next_poss) = self.empty_cell_queue.pop().unwrap();
+                let next_coords = ClassicPuzzle::get_cell_coords(next_index as u8);
+                stack.push(Frame {
+                    cell_index: next_index as u8,
+                    order: self.order_values_lcv(next_coords, next_poss),
+                    next_ix: 0,
+                    chosen: None,
+                    undo: ArrayVec::new(),
+                });
+            } else {
+                // Exhausted this cell: reinsert it and backtrack
+                let es = self.get_element_set(coords);
+                self.empty_cell_queue
+                    .insert_unsafe((frame.cell_index as usize, es));
+                stack.pop();
+            }
+        }
+    }
+
+    /// Checks if the puzzle has exactly one solution.
+    fn is_well_posed(&self) -> bool {
+        let mut count = 0;
+        self.clone().visit_solutions_recursive(|_| {
+            count += 1;
+            count < 2
+        });
+        count == 1
+    }
+
+    /// Clears cells from the puzzle until it has exactly one solution.
+    fn minimize_from_rng<T: Rng>(&mut self, mut rng: &mut T) {
+        // Create a list of pairs (cell index, value) for all filled cells in the grid
+        let mut unattempted_filled_cell_pairs = filled_cell_pairs(&self.grid);
+
+        // Shuffle the cells
+        unattempted_filled_cell_pairs.shuffle(&mut rng);
+
+        // Loop until there are no cells left to attempt
+        while let Some((current_cell_index, cell_value)) = unattempted_filled_cell_pairs.pop() {
+            let cell_coords = ClassicPuzzle::get_cell_coords(current_cell_index);
+
+            // Try to remove the value from this cell
+            self.delete(cell_coords);
+
+            // Make a clone of the cell queue to reset it later. It's efficient to just clone the
+            // queue if it needs to be reset because it also keeps track of the neighbors in the
+            // same group.
+            let original_empty_cell_queue = self.empty_cell_queue.clone();
+
+            // Add this cell to the empty cell queue and update the possibilities for all of the
+            // empty cells in its group.
+            let buf = self.collect_empty_neighbors_for(cell_coords);
+            for ci in &buf {
+                let coords = ClassicPuzzle::get_cell_coords(*ci);
+                let es = self.get_element_set(coords);
+                self.empty_cell_queue.insert_unsafe((*ci as usize, es));
+            }
+
+            // If the board is not well-posed, then put the value back and reset the queue.
+            if !self.is_well_posed() {
+                // Put the value back if the puzzle is no longer well-posed
+                self.set(cell_coords, cell_value);
+
+                // Need to remove this cell from the queue and reset the possibilities for cells in
+                // its group.
+                self.empty_cell_queue = original_empty_cell_queue;
+            }
+        }
+    }
+}
+
+impl ClassicPuzzle {
+    /// Visits solutions recursively until the visitor returns false or search is exhausted.
+    pub fn visit_solutions_recursive<F>(puzzle: ClassicPuzzle, visit: F)
+    where
+        F: FnMut(&ClassicGrid) -> bool,
+    {
+        ClassicSearch::from_grid(puzzle.grid).visit_solutions_recursive(visit);
     }
 
     /// Find all solutions recursively.
@@ -492,104 +765,12 @@ impl ClassicPuzzle {
         count
     }
 
-    /// Visit solutions iteratively. Stops when the passed function returns false or when all
-    /// solutions have been visited.
-    pub fn visit_solutions_iterative<F>(mut puzzle: ClassicPuzzle, mut visit: F)
+    /// Visits solutions iteratively until the visitor returns false or search is exhausted.
+    pub fn visit_solutions_iterative<F>(puzzle: ClassicPuzzle, visit: F)
     where
         F: FnMut(&ClassicGrid) -> bool,
     {
-        #[derive(Clone)]
-        struct Frame {
-            cell_index: CellIndex,
-            order: ArrayVec<u8, 9>, // LCV-order values to try
-            next_ix: u8,            // next index into `order` to try
-            chosen: CellValue,      // currently chosen value (if any)
-            undo: ArrayVec<(CellIndex, ElementSet), GROUP_SIZE>,
-        }
-
-        // Already solved
-        if puzzle.empty_cell_queue.is_empty() {
-            let _ = visit(&puzzle.grid);
-            return;
-        }
-
-        // Initialize the stack with MRV cell
-        let (first_index, first_poss) = puzzle.empty_cell_queue.pop().unwrap();
-        let first_cell_coords = Self::get_cell_coords(first_index as u8);
-        let mut stack: ArrayVec<Frame, BOARD_SIZE> = ArrayVec::new();
-        stack.push(Frame {
-            cell_index: first_index as u8,
-            order: puzzle.order_values_lcv(first_cell_coords, first_poss),
-            next_ix: 0,
-            chosen: None,
-            undo: ArrayVec::new(),
-        });
-
-        // Main loop
-        'outer: while let Some(frame) = stack.last_mut() {
-            let coords = Self::get_cell_coords(frame.cell_index);
-
-            // If we had chosen a value previously at this depth, revert now
-            if frame.chosen.is_some() {
-                for &(ci, old_set) in frame.undo.iter().rev() {
-                    puzzle
-                        .empty_cell_queue
-                        .insert_unsafe((ci as usize, old_set));
-                }
-                frame.undo.clear();
-                puzzle.delete(coords);
-                frame.chosen = None;
-            }
-
-            // Try next possibility at this depth
-            if (frame.next_ix as usize) < frame.order.len() {
-                let num = frame.order[frame.next_ix as usize];
-                frame.next_ix += 1;
-
-                puzzle.set(coords, num);
-                frame.undo.clear();
-
-                // Apply choice to neighbors (or detect contradiction early)
-                let dead_end = puzzle.propagate_choice(coords, num, &mut frame.undo);
-
-                // Propagate choice and check for dead end, undoing if necessary
-                if dead_end {
-                    // No updates were applied, so nothing to restore
-                    puzzle.delete(coords);
-                    continue;
-                }
-
-                // Record chosen value
-                frame.chosen = Some(num);
-
-                // Found a solution: yield and optionally stop
-                if puzzle.empty_cell_queue.is_empty() {
-                    if !visit(&puzzle.grid) {
-                        break 'outer;
-                    }
-                    // leave state; loop will revert on next iteration
-                    continue;
-                }
-
-                // Go deeper with next MRV
-                let (next_index, next_poss) = puzzle.empty_cell_queue.pop().unwrap();
-                let next_coords = Self::get_cell_coords(next_index as u8);
-                stack.push(Frame {
-                    cell_index: next_index as u8,
-                    order: puzzle.order_values_lcv(next_coords, next_poss),
-                    next_ix: 0,
-                    chosen: None,
-                    undo: ArrayVec::new(),
-                });
-            } else {
-                // Exhausted this cell: reinsert it and backtrack
-                let es = puzzle.get_element_set(coords);
-                puzzle
-                    .empty_cell_queue
-                    .insert_unsafe((frame.cell_index as usize, es));
-                stack.pop();
-            }
-        }
+        ClassicSearch::from_grid(puzzle.grid).visit_solutions_iterative(visit);
     }
 
     /// Find all solutions iteratively.
@@ -647,55 +828,23 @@ impl ClassicPuzzle {
         count
     }
 
-    /// Checks if the puzzle has exactly one solution.
-    fn is_well_posed(&self) -> bool {
-        Self::count_solutions_bounded_recursive(self.clone(), 2) == 1
+    /// Replaces the current board with a complete solution generated from the RNG.
+    pub fn fill_from_rng<T: Rng>(&mut self, rng: &mut T) {
+        let mut search = ClassicSearch::blank();
+        search.fill_from_rng(rng);
+        self.grid = search.grid;
     }
 
-    /// Clears cells from the puzzle until it has exactly one solution.
-    pub fn minimize_from_rng<T: Rng>(&mut self, mut rng: &mut T) {
-        // Create a list of pairs (cell index, value) for all filled cells in the grid
-        let mut unattempted_filled_cell_pairs = self.get_all_filled_cell_pairs();
-
-        // Shuffle the cells
-        unattempted_filled_cell_pairs.shuffle(&mut rng);
-
-        // Loop until there are no cells left to attempt
-        while let Some((current_cell_index, cell_value)) = unattempted_filled_cell_pairs.pop() {
-            let cell_coords = Self::get_cell_coords(current_cell_index);
-
-            // Try to remove the value from this cell
-            self.delete(cell_coords);
-
-            // Make a clone of the cell queue to reset it later. It's efficient to just clone the
-            // queue if it needs to be reset because it also keeps track of the neighbors in the
-            // same group.
-            let original_empty_cell_queue = self.empty_cell_queue.clone();
-
-            // Add this cell to the empty cell queue and update the possibilities for all of the
-            // empty cells in its group.
-            let buf = self.collect_empty_neighbors_for(cell_coords);
-            for ci in &buf {
-                let coords = Self::get_cell_coords(*ci);
-                let es = self.get_element_set(coords);
-                self.empty_cell_queue.insert_unsafe((*ci as usize, es));
-            }
-
-            // If the board is not well-posed, then put the value back and reset the queue.
-            if !self.is_well_posed() {
-                // Put the value back if the puzzle is no longer well-posed
-                self.set(cell_coords, cell_value);
-
-                // Need to remove this cell from the queue and reset the possibilities for cells in
-                // its group.
-                self.empty_cell_queue = original_empty_cell_queue;
-            }
-        }
+    /// Removes givens while retaining a unique solution.
+    pub fn minimize_from_rng<T: Rng>(&mut self, rng: &mut T) {
+        let mut search = ClassicSearch::from_grid(self.grid);
+        search.minimize_from_rng(rng);
+        self.grid = search.grid;
     }
 
-    /// Clears up to `n` distinct givens and rebuilds the solver state for the remaining clues.
+    /// Clears up to `n` distinct givens.
     pub fn remove_n_random_filled_cells<T: Rng>(&mut self, rng: &mut T, n: usize) {
-        let mut filled_cell_pairs = self.get_all_filled_cell_pairs();
+        let mut filled_cell_pairs = filled_cell_pairs(&self.grid);
         let num_to_remove = n.min(filled_cell_pairs.len());
         if num_to_remove == 0 {
             return;
@@ -706,30 +855,29 @@ impl ClassicPuzzle {
             let (cell_index, _) = filled_cell_pairs.swap_remove(pair_index);
             self.grid.set(Self::get_row_col(cell_index), None);
         }
-
-        *self = Self::from(self.grid);
     }
 
     /// Creates and sets up a puzzle given some string seed
     #[must_use]
     pub fn from_seed(seed: &str) -> Self {
-        let mut puzzle = ClassicPuzzle::new();
-
         let mut rng: SipRng = SipHasher::from(seed).into_rng();
-
-        // Fill the board
-        puzzle.fill_from_rng(&mut rng);
-
-        // Remove numbers
-        puzzle.minimize_from_rng(&mut rng);
-
-        puzzle
+        let mut search = ClassicSearch::blank();
+        search.fill_from_rng(&mut rng);
+        search.minimize_from_rng(&mut rng);
+        Self { grid: search.grid }
     }
 
     #[must_use]
     pub fn num_clues(&self) -> u8 {
-        (0..9).fold(0, |acc: u8, row| acc + (9 - self.row_sets[row].len()))
+        self.grid.iter_all().flatten().count() as u8
     }
+}
+
+fn filled_cell_pairs(grid: &ClassicGrid) -> Vec<(CellIndex, u8)> {
+    grid.iter_all()
+        .enumerate()
+        .filter_map(|(index, &value)| value.map(|digit| (index as CellIndex, digit)))
+        .collect()
 }
 
 impl Display for ClassicPuzzle {
@@ -739,50 +887,28 @@ impl Display for ClassicPuzzle {
     }
 }
 
-impl From<ClassicGrid> for ClassicPuzzle {
-    /// Creates a new `ClassicPuzzle` from a `ClassicGrid`
-    fn from(grid: ClassicGrid) -> Self {
-        fn set_from_iter<'a, I: Iterator<Item = &'a Option<u8>>>(iter: I) -> ElementSet {
-            let mut element_set = ElementSet::CLASSIC;
-            iter.for_each(|o| {
-                if let Some(num) = o {
-                    element_set.remove(*num);
-                }
-            });
-            element_set
-        }
-        let row_sets = std::array::from_fn(|i| set_from_iter(grid.iter_row(i as u8)));
-        let col_sets = std::array::from_fn(|i| set_from_iter(grid.iter_col(i as u8)));
-        let box_sets = std::array::from_fn(|i| set_from_iter(grid.iter_box(i as u8)));
+impl TryFrom<ClassicGrid> for ClassicPuzzle {
+    type Error = ClassicPuzzleError;
 
-        let mut empty_cell_queue = ArrayPriorityQueue::new();
-        empty_cell_queue.init_map_none(BOARD_SIZE);
-        empty_cell_queue.fill_from_iter_unsafe((0..BOARD_SIZE).filter_map(|cell_index| {
-            let (row_index, col_index, box_index) = Self::get_cell_coords(cell_index as u8);
-            if grid.get_by_row_col((row_index, col_index)).is_none() {
-                let element_set = row_sets[row_index as usize]
-                    .intersection(&col_sets[col_index as usize])
-                    .intersection(&box_sets[box_index as usize]);
-                Some((cell_index, element_set))
-            } else {
-                None
+    fn try_from(grid: ClassicGrid) -> Result<Self, Self::Error> {
+        let mut puzzle = Self::new();
+        for (index, &value) in grid.iter_all().enumerate() {
+            if let Some(digit) = value {
+                puzzle.set(Self::get_cell_coords(index as CellIndex), digit)?;
             }
-        }));
-
-        Self {
-            grid,
-            row_sets,
-            col_sets,
-            box_sets,
-            empty_cell_queue,
         }
+        Ok(puzzle)
     }
 }
 
-impl From<&str> for ClassicPuzzle {
-    /// Creates a new `ClassicPuzzle` from a grid string
-    fn from(s: &str) -> Self {
-        Self::from(ClassicGrid::from(s))
+impl FromStr for ClassicPuzzle {
+    type Err = ClassicPuzzleError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let grid = s
+            .parse::<ClassicGrid>()
+            .map_err(ClassicPuzzleError::MalformedGrid)?;
+        Self::try_from(grid)
     }
 }
 
@@ -814,7 +940,10 @@ mod tests {
         "};
         let puzzle = ClassicPuzzle::from_seed(SEED);
         assert_eq!(puzzle.to_string(), expected);
-        assert!(puzzle.is_well_posed());
+        assert_eq!(
+            ClassicPuzzle::count_solutions_bounded_recursive(puzzle, 2),
+            1
+        );
     }
 
     const SEED_PUZZLE_SOLUTION_STR: &str = indoc! {"
@@ -879,10 +1008,78 @@ mod tests {
     #[test]
     fn set_and_delete() {
         let mut puzzle = ClassicPuzzle::new();
-        puzzle.set((0, 0, 0), 1);
+        puzzle.set((0, 0, 0), 1).unwrap();
         assert_eq!(puzzle.grid.get_by_row_col((0, 0)), Some(1));
-        puzzle.delete((0, 0, 0));
+        puzzle.set((0, 0, 0), 1).unwrap();
+        puzzle.set((0, 0, 0), 2).unwrap();
+        assert_eq!(puzzle.grid.get_by_row_col((0, 0)), Some(2));
+        puzzle.delete((0, 0, 0)).unwrap();
         assert_eq!(puzzle.grid.get_by_row_col((0, 0)), None);
+    }
+
+    #[test]
+    fn rejects_invalid_edits_without_changing_the_board() {
+        let mut puzzle = ClassicPuzzle::new();
+        puzzle.set((0, 0, 0), 1).unwrap();
+        let original = *puzzle.grid();
+
+        for coords in [(9, 0, 0), (0, 9, 0), (0, 0, 1)] {
+            let error = Err(ClassicPuzzleError::InvalidCoordinates(coords));
+            assert_eq!(puzzle.set(coords, 2), error);
+            assert_eq!(puzzle.delete(coords), error);
+        }
+        assert_eq!(
+            puzzle.set((0, 0, 0), 0),
+            Err(ClassicPuzzleError::InvalidDigit {
+                row: 0,
+                col: 0,
+                digit: 0
+            })
+        );
+        assert_eq!(
+            puzzle.set((1, 1, 0), 1),
+            Err(ClassicPuzzleError::ConflictingDigit {
+                row: 1,
+                col: 1,
+                digit: 1
+            })
+        );
+        assert_eq!(puzzle.grid(), &original);
+    }
+
+    #[test]
+    fn rejects_invalid_givens_on_construction() {
+        for (row, col) in [(0, 3), (3, 0), (1, 1)] {
+            let mut grid = ClassicGrid::default();
+            grid.set((0, 0), Some(1));
+            grid.set((row, col), Some(1));
+            assert_eq!(
+                ClassicPuzzle::try_from(grid).unwrap_err(),
+                ClassicPuzzleError::ConflictingDigit { row, col, digit: 1 }
+            );
+        }
+
+        let mut grid = ClassicGrid::default();
+        grid.set((0, 0), Some(255));
+        assert_eq!(
+            ClassicPuzzle::try_from(grid).unwrap_err(),
+            ClassicPuzzleError::InvalidDigit {
+                row: 0,
+                col: 0,
+                digit: 255
+            }
+        );
+        let invalid_filled = HARD_PUZZLE_SOLUTION_STR.replacen("7 4", "4 4", 1);
+        assert!(matches!(
+            invalid_filled.parse::<ClassicPuzzle>(),
+            Err(ClassicPuzzleError::ConflictingDigit { .. })
+        ));
+        assert!(matches!(
+            "..........".parse::<ClassicPuzzle>(),
+            Err(ClassicPuzzleError::MalformedGrid(
+                ClassicGridParseError::ColumnCount { row: 1 }
+            ))
+        ));
     }
 
     /// Test that getting the cell index given a row and column works correctly.
@@ -917,7 +1114,7 @@ mod tests {
     #[test]
     fn from_grid_empty() {
         let grid = ClassicGrid::default();
-        let puzzle = ClassicPuzzle::from(grid);
+        let puzzle = ClassicSearch::from_grid(grid);
         assert_eq!(puzzle.grid, grid);
         assert!(puzzle
             .row_sets
@@ -937,8 +1134,8 @@ mod tests {
     /// Test that loading a filled puzzle from a string sets the fields in the puzzle correctly.
     #[test]
     fn from_grid_filled() {
-        let grid = ClassicGrid::from(SEED_PUZZLE_SOLUTION_STR);
-        let puzzle = ClassicPuzzle::from(grid);
+        let grid = SEED_PUZZLE_SOLUTION_STR.parse::<ClassicGrid>().unwrap();
+        let puzzle = ClassicSearch::from_grid(grid);
         assert_eq!(puzzle.grid, grid);
         assert!(puzzle.row_sets.iter().all(|row_set| row_set.is_empty()));
         assert!(puzzle.col_sets.iter().all(|col_set| col_set.is_empty()));
@@ -949,8 +1146,8 @@ mod tests {
     /// Test that loading a puzzle from a string sets the fields in the puzzle correctly.
     #[test]
     fn from_grid_minimum() {
-        let grid = ClassicGrid::from(SEED_PUZZLE_MINIMUM_STR);
-        let puzzle = ClassicPuzzle::from(grid);
+        let grid = SEED_PUZZLE_MINIMUM_STR.parse::<ClassicGrid>().unwrap();
+        let puzzle = ClassicSearch::from_grid(grid);
         let expected_row_set_lens = [5, 7, 5, 6, 7, 8, 6, 4, 7];
         let expected_col_set_lens = [6, 7, 6, 5, 5, 6, 7, 8, 5];
         let expected_box_set_lens = [7, 5, 5, 8, 4, 9, 4, 7, 6];
@@ -972,7 +1169,7 @@ mod tests {
     /// Test that loading a puzzle from a string and back produces the original string.
     #[test]
     fn display() {
-        let puzzle = ClassicPuzzle::from(SEED_PUZZLE_SOLUTION_STR);
+        let puzzle = SEED_PUZZLE_SOLUTION_STR.parse::<ClassicPuzzle>().unwrap();
         assert_eq!(puzzle.to_string(), SEED_PUZZLE_SOLUTION_STR);
     }
 
@@ -1007,8 +1204,8 @@ mod tests {
     /// Test that filling from RNG produces exactly one solution even when the puzzle is filled.
     #[test]
     fn find_solutions_filled_recursive() {
-        let puzzle = ClassicPuzzle::from(HARD_PUZZLE_SOLUTION_STR);
-        let solutions = ClassicPuzzle::find_solutions_recursive(puzzle.clone());
+        let puzzle = HARD_PUZZLE_SOLUTION_STR.parse::<ClassicPuzzle>().unwrap();
+        let solutions = ClassicPuzzle::find_solutions_recursive(puzzle);
         assert_eq!(solutions.len(), 1);
         assert_eq!(solutions[0].to_string(), HARD_PUZZLE_SOLUTION_STR);
     }
@@ -1016,15 +1213,11 @@ mod tests {
     /// Test that filling from RNG produces exactly one solution when one cell is empty.
     #[test]
     fn find_solutions_one_missing_recursive() {
-        let mut puzzle = ClassicPuzzle::from(HARD_PUZZLE_SOLUTION_STR);
+        let mut puzzle = HARD_PUZZLE_SOLUTION_STR.parse::<ClassicPuzzle>().unwrap();
         let cell_index = 7;
         let cell_coords = ClassicPuzzle::get_cell_coords(cell_index);
-        puzzle.delete(cell_coords);
-        let possibilities = puzzle.get_element_set(cell_coords);
-        puzzle
-            .empty_cell_queue
-            .insert_unsafe((cell_index as usize, possibilities));
-        let solutions = ClassicPuzzle::find_solutions_recursive(puzzle.clone());
+        puzzle.delete(cell_coords).unwrap();
+        let solutions = ClassicPuzzle::find_solutions_recursive(puzzle);
         assert_eq!(solutions.len(), 1);
         assert_eq!(solutions[0].to_string(), HARD_PUZZLE_SOLUTION_STR);
     }
@@ -1032,27 +1225,13 @@ mod tests {
     /// Test that filling from RNG produces exactly one solution when one row is empty.
     #[test]
     fn find_solutions_row_missing_recursive() {
-        let mut puzzle = ClassicPuzzle::from(HARD_PUZZLE_SOLUTION_STR);
+        let mut puzzle = HARD_PUZZLE_SOLUTION_STR.parse::<ClassicPuzzle>().unwrap();
 
-        // Delete the entire first row (row = 0) with correct coords
-        let mut row_cell_indexes = Vec::with_capacity(9);
         for col in 0..9 {
-            let cell_index = ClassicPuzzle::get_cell_index((0, col));
-            let cell_coords = ClassicPuzzle::get_cell_coords(cell_index);
-            puzzle.delete(cell_coords);
-            row_cell_indexes.push(cell_index);
+            puzzle.delete((0, col, col / 3)).unwrap();
         }
 
-        // Insert the empty cells into the queue with up-to-date possibilities
-        for cell_index in row_cell_indexes {
-            let cell_coords = ClassicPuzzle::get_cell_coords(cell_index);
-            let possibilities = puzzle.get_element_set(cell_coords);
-            puzzle
-                .empty_cell_queue
-                .insert_unsafe((cell_index as usize, possibilities));
-        }
-
-        let solutions = ClassicPuzzle::find_solutions_recursive(puzzle.clone());
+        let solutions = ClassicPuzzle::find_solutions_recursive(puzzle);
         assert_eq!(solutions.len(), 1);
         assert_eq!(solutions[0].to_string(), HARD_PUZZLE_SOLUTION_STR);
     }
@@ -1061,8 +1240,8 @@ mod tests {
     /// puzzle.
     #[test]
     fn find_solutions_minimum_recursive() {
-        let puzzle = ClassicPuzzle::from(HARD_PUZZLE_MINIMUM_STR);
-        let solutions = ClassicPuzzle::find_solutions_recursive(puzzle.clone());
+        let puzzle = HARD_PUZZLE_MINIMUM_STR.parse::<ClassicPuzzle>().unwrap();
+        let solutions = ClassicPuzzle::find_solutions_recursive(puzzle);
         assert_eq!(solutions.len(), 1);
         assert_eq!(solutions[0].to_string(), HARD_PUZZLE_SOLUTION_STR);
     }
@@ -1071,23 +1250,19 @@ mod tests {
     /// puzzle that has had one cell cleared.
     #[test]
     fn find_solutions_multiple_recursive() {
-        let mut puzzle = ClassicPuzzle::from(HARD_PUZZLE_MINIMUM_STR);
+        let mut puzzle = HARD_PUZZLE_MINIMUM_STR.parse::<ClassicPuzzle>().unwrap();
         let cell_index = 7;
         let cell_coords = ClassicPuzzle::get_cell_coords(cell_index);
-        puzzle.delete(cell_coords);
-        let possibilities = puzzle.get_element_set(cell_coords);
-        puzzle
-            .empty_cell_queue
-            .insert_unsafe((cell_index as usize, possibilities));
-        let solutions = ClassicPuzzle::find_solutions_recursive(puzzle.clone());
+        puzzle.delete(cell_coords).unwrap();
+        let solutions = ClassicPuzzle::find_solutions_recursive(puzzle);
         assert!(solutions.len() > 1);
     }
 
     /// Test that filling from RNG produces exactly one solution even when the puzzle is filled.
     #[test]
     fn find_solutions_filled_iterative() {
-        let puzzle = ClassicPuzzle::from(HARD_PUZZLE_SOLUTION_STR);
-        let solutions = ClassicPuzzle::find_solutions_iterative(puzzle.clone());
+        let puzzle = HARD_PUZZLE_SOLUTION_STR.parse::<ClassicPuzzle>().unwrap();
+        let solutions = ClassicPuzzle::find_solutions_iterative(puzzle);
         assert_eq!(solutions.len(), 1);
         assert_eq!(solutions[0].to_string(), HARD_PUZZLE_SOLUTION_STR);
     }
@@ -1095,15 +1270,11 @@ mod tests {
     /// Test that filling from RNG produces exactly one solution when one cell is empty.
     #[test]
     fn find_solutions_one_missing_iterative() {
-        let mut puzzle = ClassicPuzzle::from(HARD_PUZZLE_SOLUTION_STR);
+        let mut puzzle = HARD_PUZZLE_SOLUTION_STR.parse::<ClassicPuzzle>().unwrap();
         let cell_index = 7;
         let cell_coords = ClassicPuzzle::get_cell_coords(cell_index);
-        puzzle.delete(cell_coords);
-        let possibilities = puzzle.get_element_set(cell_coords);
-        puzzle
-            .empty_cell_queue
-            .insert_unsafe((cell_index as usize, possibilities));
-        let solutions = ClassicPuzzle::find_solutions_iterative(puzzle.clone());
+        puzzle.delete(cell_coords).unwrap();
+        let solutions = ClassicPuzzle::find_solutions_iterative(puzzle);
         assert_eq!(solutions.len(), 1);
         assert_eq!(solutions[0].to_string(), HARD_PUZZLE_SOLUTION_STR);
     }
@@ -1111,39 +1282,23 @@ mod tests {
     /// Test that filling from RNG produces exactly one solution when one row is empty.
     #[test]
     fn find_solutions_row_missing_iterative() {
-        let mut puzzle = ClassicPuzzle::from(HARD_PUZZLE_SOLUTION_STR);
+        let mut puzzle = HARD_PUZZLE_SOLUTION_STR.parse::<ClassicPuzzle>().unwrap();
 
-        // Delete the entire first row (row = 0) with correct coords
-        let mut row_cell_indexes = Vec::with_capacity(9);
         for col in 0..9 {
-            let cell_index = ClassicPuzzle::get_cell_index((0, col));
-            let cell_coords = ClassicPuzzle::get_cell_coords(cell_index);
-            puzzle.delete(cell_coords);
-            row_cell_indexes.push(cell_index);
+            puzzle.delete((0, col, col / 3)).unwrap();
         }
 
-        // Insert the empty cells into the queue with up-to-date possibilities
-        for cell_index in row_cell_indexes {
-            let cell_coords = ClassicPuzzle::get_cell_coords(cell_index);
-            let possibilities = puzzle.get_element_set(cell_coords);
-            puzzle
-                .empty_cell_queue
-                .insert_unsafe((cell_index as usize, possibilities));
-        }
-
-        let solutions = ClassicPuzzle::find_solutions_iterative(puzzle.clone());
+        let solutions = ClassicPuzzle::find_solutions_iterative(puzzle);
         assert_eq!(solutions.len(), 1);
         assert_eq!(solutions[0].to_string(), HARD_PUZZLE_SOLUTION_STR);
     }
 
-    // FIXME - The iterative solution finding algorithm is not working correctly. After it's fixed,
-    // benchmark it against the recursive solution finding algorithm.
     /// Test that filling from RNG produces exactly one solution when initialized with a minimum
     /// puzzle.
     #[test]
     fn find_solutions_minimum_iterative() {
-        let puzzle = ClassicPuzzle::from(HARD_PUZZLE_MINIMUM_STR);
-        let solutions = ClassicPuzzle::find_solutions_iterative(puzzle.clone());
+        let puzzle = HARD_PUZZLE_MINIMUM_STR.parse::<ClassicPuzzle>().unwrap();
+        let solutions = ClassicPuzzle::find_solutions_iterative(puzzle);
         assert_eq!(solutions.len(), 1);
         assert_eq!(solutions[0].to_string(), HARD_PUZZLE_SOLUTION_STR);
     }
@@ -1152,44 +1307,95 @@ mod tests {
     /// puzzle that has had one cell cleared.
     #[test]
     fn find_solutions_multiple_iterative() {
-        let mut puzzle = ClassicPuzzle::from(HARD_PUZZLE_MINIMUM_STR);
+        let mut puzzle = HARD_PUZZLE_MINIMUM_STR.parse::<ClassicPuzzle>().unwrap();
         let cell_index = 7;
         let cell_coords = ClassicPuzzle::get_cell_coords(cell_index);
-        puzzle.delete(cell_coords);
-        let possibilities = puzzle.get_element_set(cell_coords);
-        puzzle
-            .empty_cell_queue
-            .insert_unsafe((cell_index as usize, possibilities));
-        let solutions = ClassicPuzzle::find_solutions_iterative(puzzle.clone());
+        puzzle.delete(cell_coords).unwrap();
+        let solutions = ClassicPuzzle::find_solutions_iterative(puzzle);
         assert!(solutions.len() > 1);
     }
 
     /// Test that a puzzle with the minimum number of clues is well-posed.
     #[test]
     fn is_well_posed() {
-        let puzzle = ClassicPuzzle::from(HARD_PUZZLE_MINIMUM_STR);
-        assert!(puzzle.is_well_posed());
+        let puzzle = HARD_PUZZLE_MINIMUM_STR.parse::<ClassicPuzzle>().unwrap();
+        assert_eq!(
+            ClassicPuzzle::count_solutions_bounded_recursive(puzzle, 2),
+            1
+        );
     }
 
     /// Test that a puzzle that has too few clues is not well-posed.
     #[test]
     fn is_not_well_posed() {
-        let mut puzzle = ClassicPuzzle::from(HARD_PUZZLE_MINIMUM_STR);
+        let mut puzzle = HARD_PUZZLE_MINIMUM_STR.parse::<ClassicPuzzle>().unwrap();
         let cell_index = 7;
         let cell_coords = ClassicPuzzle::get_cell_coords(cell_index);
-        puzzle.delete(cell_coords);
-        let possibilities = puzzle.get_element_set(cell_coords);
-        puzzle
-            .empty_cell_queue
-            .insert_unsafe((cell_index as usize, possibilities));
-        assert!(!puzzle.is_well_posed());
+        puzzle.delete(cell_coords).unwrap();
+        assert_eq!(
+            ClassicPuzzle::count_solutions_bounded_recursive(puzzle, 2),
+            2
+        );
+    }
+
+    #[test]
+    fn bounded_search_after_an_edit() {
+        let mut puzzle = HARD_PUZZLE_MINIMUM_STR.parse::<ClassicPuzzle>().unwrap();
+        puzzle.delete((0, 7, 2)).unwrap();
+
+        for limit in [0, 1, 2] {
+            assert_eq!(
+                ClassicPuzzle::count_solutions_bounded_recursive(puzzle.clone(), limit),
+                limit
+            );
+            assert_eq!(
+                ClassicPuzzle::count_solutions_bounded_iterative(puzzle.clone(), limit),
+                limit
+            );
+            assert_eq!(
+                ClassicPuzzle::find_solutions_bounded_recursive(puzzle.clone(), limit).len(),
+                limit
+            );
+            assert_eq!(
+                ClassicPuzzle::find_solutions_bounded_iterative(puzzle.clone(), limit).len(),
+                limit
+            );
+        }
+
+        puzzle.set((0, 7, 2), 1).unwrap();
+        assert_eq!(
+            ClassicPuzzle::count_solutions_bounded_recursive(puzzle.clone(), 2),
+            1
+        );
+        assert_eq!(
+            ClassicPuzzle::count_solutions_bounded_iterative(puzzle, 2),
+            1
+        );
+    }
+
+    #[test]
+    fn consistent_givens_can_have_no_solution() {
+        let mut puzzle = ClassicPuzzle::new();
+        for col in 0..8 {
+            puzzle.set((0, col, col / 3), col + 1).unwrap();
+        }
+        puzzle.set((1, 8, 2), 9).unwrap();
+
+        assert_eq!(
+            ClassicPuzzle::count_solutions_bounded_recursive(puzzle.clone(), 2),
+            0
+        );
+        assert_eq!(
+            ClassicPuzzle::count_solutions_bounded_iterative(puzzle, 2),
+            0
+        );
     }
 
     /// Test that minimizing a puzzle from a random number generator produces the expected minimum
     /// puzzle.
     #[test]
     fn minimize_from_rng_determinism() {
-        let mut puzzle = ClassicPuzzle::from(SEED_PUZZLE_SOLUTION_STR);
+        let mut puzzle = SEED_PUZZLE_SOLUTION_STR.parse::<ClassicPuzzle>().unwrap();
         let mut rng: SipRng = SipHasher::from(SEED).into_rng();
         puzzle.minimize_from_rng(&mut rng);
         let puzzle_str = puzzle.to_string();
@@ -1212,23 +1418,14 @@ mod tests {
         puzzle.remove_n_random_filled_cells(&mut rng, 4);
         assert_eq!(puzzle.num_clues(), original_clue_count - 4);
 
-        for (index, value) in puzzle.grid.iter_all().enumerate() {
-            if value.is_none() {
-                let coords = ClassicPuzzle::get_cell_coords(index as CellIndex);
-                assert_eq!(
-                    puzzle.empty_cell_queue.get_priority_unsafe(index),
-                    Some(&puzzle.get_element_set(coords)),
-                );
-            }
-        }
-
         let solutions = ClassicPuzzle::find_solutions_recursive(puzzle);
-        assert!(solutions.contains(&ClassicGrid::from(SEED_PUZZLE_SOLUTION_STR)));
+        assert!(solutions.contains(&SEED_PUZZLE_SOLUTION_STR.parse::<ClassicGrid>().unwrap()));
     }
 
     #[test]
     fn removes_at_most_the_available_clues() {
-        let mut puzzle = ClassicPuzzle::from("5........");
+        let mut puzzle = ClassicPuzzle::new();
+        puzzle.set((0, 0, 0), 5).unwrap();
         let mut rng: SipRng = SipHasher::from(SEED).into_rng();
         puzzle.remove_n_random_filled_cells(&mut rng, 0);
         assert_eq!(puzzle.num_clues(), 1);
@@ -1241,7 +1438,7 @@ mod tests {
 
     #[test]
     fn ill_posed_puzzle_has_more_than_one_solution_recursive() {
-        let mut puzzle = ClassicPuzzle::from(HARD_PUZZLE_MINIMUM_STR);
+        let mut puzzle = HARD_PUZZLE_MINIMUM_STR.parse::<ClassicPuzzle>().unwrap();
         let mut rng: SipRng = SipHasher::from(SEED).into_rng();
         puzzle.remove_n_random_filled_cells(&mut rng, 1);
         let num_solutions = ClassicPuzzle::count_solutions_recursive(puzzle);
@@ -1250,7 +1447,7 @@ mod tests {
 
     #[test]
     fn ill_posed_puzzle_has_more_than_one_solution_iterative() {
-        let mut puzzle = ClassicPuzzle::from(HARD_PUZZLE_MINIMUM_STR);
+        let mut puzzle = HARD_PUZZLE_MINIMUM_STR.parse::<ClassicPuzzle>().unwrap();
         let mut rng: SipRng = SipHasher::from(SEED).into_rng();
         puzzle.remove_n_random_filled_cells(&mut rng, 1);
         let num_solutions = ClassicPuzzle::count_solutions_iterative(puzzle);

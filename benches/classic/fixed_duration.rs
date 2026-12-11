@@ -32,7 +32,9 @@ mod fixed_boards {
     "};
 
     fn bench_board<T>(bencher: Bencher, board: &str, solve: impl Fn(ClassicPuzzle) -> T + Sync) {
-        let puzzle = ClassicPuzzle::from(board);
+        let puzzle = board
+            .parse::<ClassicPuzzle>()
+            .expect("valid benchmark board");
         bencher.with_inputs(|| puzzle.clone()).bench_values(solve);
     }
 
