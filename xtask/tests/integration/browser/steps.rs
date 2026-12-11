@@ -1,8 +1,52 @@
 use cucumber::{given, then, when};
+use serde_json::json;
 use thirtyfour::prelude::Key;
 use xtask::Result;
 
-use crate::{game_ui::Game, steps::GameWorld};
+use crate::{
+    game_ui::{wait_for_ui, Game},
+    steps::GameWorld,
+};
+
+#[when("I close and reopen the game")]
+async fn reopen_game(world: &mut GameWorld) -> Result<()> {
+    world.game().browser()?.reopen_game().await
+}
+
+#[when("the browser save is corrupted")]
+async fn corrupt_save(world: &mut GameWorld) -> Result<()> {
+    world.game().browser()?.corrupt_save().await
+}
+
+#[then("Continue is disabled")]
+async fn see_disabled_continue(world: &mut GameWorld) -> Result<()> {
+    world.game().browser()?.wait_for_continue_disabled().await
+}
+
+#[when(expr = "the game timer reaches {int} seconds")]
+async fn wait_for_timer(world: &mut GameWorld, expected: u64) -> Result<()> {
+    let browser = world.game().browser()?;
+    wait_for_ui("game timer", json!(true), async || {
+        let seconds = browser.game_time().await?;
+        if seconds < expected {
+            return Err(format!("Timer shows {seconds}s, waiting for {expected}s").into());
+        }
+        Ok(json!(true))
+    })
+    .await
+}
+
+#[then(expr = "the game timer already shows at least {int} seconds")]
+async fn see_restored_timer(world: &mut GameWorld, expected: u64) -> Result<()> {
+    let seconds = world.game().browser()?.game_time().await?;
+    if seconds < expected {
+        return Err(format!(
+            "Expected the resumed timer to show at least {expected}s, got {seconds}s"
+        )
+        .into());
+    }
+    Ok(())
+}
 
 #[when(expr = "I resize the browser viewport to {int} by {int}")]
 async fn resize_viewport(world: &mut GameWorld, width: u32, height: u32) -> Result<()> {

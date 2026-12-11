@@ -56,6 +56,8 @@ fn main() {
             svg::svg_plugin,
             screens::screen_plugin,
             nav::nav_plugin,
+            #[cfg(target_family = "wasm")]
+            sudoku_machine::plugins::puzzles::browser_save_plugin,
             #[cfg(any(
                 all(target_family = "wasm", feature = "browser-test-ui"),
                 all(not(target_family = "wasm"), feature = "native-test-ui"),
