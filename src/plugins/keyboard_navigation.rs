@@ -32,7 +32,7 @@ use super::{
         },
     },
     nav::{PauseButton, SeedButton},
-    puzzles::GamePuzzle,
+    puzzles::ActiveGame,
     screens::ScreenState,
 };
 
@@ -153,7 +153,7 @@ fn prepare_window_input(
             ime_cursor.read(ime_messages).cloned().map(WindowEvent::Ime),
         );
     }
-    let start_press = start_press_boundary(world, &events, &mut pointer_cursor);
+    let screen_press = screen_press_boundary(world, &events, &mut pointer_cursor);
     if events.is_empty() || screen_transition_pending(world) {
         return;
     }
@@ -179,9 +179,9 @@ fn prepare_window_input(
         }
     }
 
-    if let Some(index) = start_press {
-        // Start activates during picking. Route the prefix while the
-        // preceding control still has focus, then let clicking Start submit it.
+    if let Some(index) = screen_press {
+        // Start and Pause activate during picking. Apply preceding input while
+        // its original controls still have focus, before the screen changes.
         let remaining = events.split_off(index);
         events = if route_window_events(world, events, &mut keys) {
             Vec::new()
@@ -206,14 +206,14 @@ fn primary_pointer_press(event: &WindowEvent) -> Option<(PointerId, Entity)> {
     }
 }
 
-fn start_press_boundary(
+fn screen_press_boundary(
     world: &World,
     events: &[WindowEvent],
     pointer_cursor: &mut MessageCursor<PointerInput>,
 ) -> Option<usize> {
     let hovered = world.get_resource::<HoverMap>()?;
     let pointer_inputs = world.get_resource::<Messages<PointerInput>>()?;
-    let start_pointers: Vec<_> = pointer_cursor
+    let screen_pointers: Vec<_> = pointer_cursor
         .read(pointer_inputs)
         .filter(|input| input.button_just_pressed(PointerButton::Primary))
         .filter_map(|input| {
@@ -222,11 +222,14 @@ fn start_press_boundary(
             };
             let hits = hovered.0.get(&input.pointer_id)?;
             hits.keys()
-                .any(|entity| world.get::<MenuTarget>(*entity) == Some(&MenuTarget::Start))
+                .any(|entity| {
+                    world.get::<MenuTarget>(*entity) == Some(&MenuTarget::Start)
+                        || world.get::<PauseButton>(*entity).is_some()
+                })
                 .then_some((input.pointer_id, window.entity()))
         })
         .collect();
-    if start_pointers.is_empty() {
+    if screen_pointers.is_empty() {
         return None;
     }
     // Synthetic picking input may have no matching window event. Treat the
@@ -235,7 +238,7 @@ fn start_press_boundary(
         events
             .iter()
             .position(|event| {
-                primary_pointer_press(event).is_some_and(|press| start_pointers.contains(&press))
+                primary_pointer_press(event).is_some_and(|press| screen_pointers.contains(&press))
             })
             .unwrap_or(events.len()),
     )
@@ -478,7 +481,7 @@ struct GameNavigation<'w, 's> {
     seed: Option<Single<'w, 's, Entity, With<SeedButton>>>,
     cells: Query<'w, 's, (Entity, &'static PuzzleCellPosition), With<PuzzleCell>>,
     board: Option<ResMut<'w, PuzzleCellBoard>>,
-    puzzle: Option<ResMut<'w, GamePuzzle>>,
+    session: Option<ResMut<'w, ActiveGame>>,
 }
 
 impl GameNavigation<'_, '_> {
@@ -494,11 +497,12 @@ impl GameNavigation<'_, '_> {
             Key::Backspace | Key::Delete => None,
             _ => return false,
         };
-        let (Some(puzzle), Ok((_, position))) = (self.puzzle.as_deref_mut(), self.cells.get(cell))
+        let (Some(session), Ok((_, position))) =
+            (self.session.as_deref_mut(), self.cells.get(cell))
         else {
             return false;
         };
-        puzzle.set_entry(position.row, position.col, value)
+        session.set_entry(position.row, position.col, value)
     }
 
     fn target(

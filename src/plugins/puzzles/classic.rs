@@ -18,11 +18,9 @@ use crate::{
     },
     puzzles::{
         classic::grid::{BOX_SIZE, NUM_COLS},
-        Row,
+        ClassicDefinition, GameSession, Row,
     },
 };
-
-use super::ClassicDefinition;
 
 const THIN_LINE: f32 = 1.0;
 const THICK_LINE: f32 = 3.0;
@@ -50,9 +48,14 @@ fn cell_border(row: usize, col: usize, side: usize) -> UiRect {
     }
 }
 
-fn row_bundle(cells: Row<NUM_COLS>, row: usize, side: usize) -> impl Bundle {
-    let cell_bundles = cells.into_iter().enumerate().map(move |(col, cell)| {
-        let given = cell.is_some();
+fn row_bundle(
+    givens: Row<NUM_COLS>,
+    values: Row<NUM_COLS>,
+    row: usize,
+    side: usize,
+) -> impl Bundle {
+    let cell_bundles = values.into_iter().enumerate().map(move |(col, cell)| {
+        let given = givens[col].is_some();
         let label = cell.map(|value| value.to_string()).unwrap_or_default();
         let cell_options = PuzzleCellBundleOptions {
             label,
@@ -104,17 +107,24 @@ fn row_bundle(cells: Row<NUM_COLS>, row: usize, side: usize) -> impl Bundle {
 }
 
 #[must_use]
-pub(in crate::plugins) fn classic_puzzle_bundle(puzzle: &ClassicDefinition) -> impl Bundle {
+pub(in crate::plugins) fn classic_puzzle_bundle(
+    puzzle: &ClassicDefinition,
+    session: &GameSession,
+) -> impl Bundle {
     let side = puzzle.side();
     let mut accessible = AccessKitNode::new(Role::Grid);
     accessible.set_label(PUZZLE_BOARD_LABEL);
     accessible.set_row_count(side);
     accessible.set_column_count(side);
 
+    let values = std::array::from_fn::<_, NUM_COLS, _>(|row| {
+        std::array::from_fn(|col| session.value(row, col))
+    });
     let row_bundles = (*puzzle.givens())
         .into_iter()
+        .zip(values)
         .enumerate()
-        .map(move |(row, cells)| row_bundle(cells, row, side));
+        .map(move |(row, (givens, values))| row_bundle(givens, values, row, side));
 
     (
         Node {

@@ -9,6 +9,8 @@ use crate::{
         text::{ThemedFontWeight, ThemedTextColor},
     },
     plugins::keyboard_navigation::{HomeMenu, MenuTarget},
+    plugins::puzzles::ActiveGame,
+    puzzles::{GameSession, PuzzleType},
     APP_TITLE,
 };
 
@@ -105,10 +107,23 @@ fn home_button(button: HomeMenuButton) -> impl Scene {
 fn activate_home_button(
     activation: On<Activate>,
     buttons: Query<&HomeMenuButton>,
+    active_game: Option<Res<ActiveGame>>,
     mut screen_state: ResMut<NextState<ScreenState>>,
+    mut commands: Commands,
 ) {
+    if !matches!(*screen_state, NextState::Unchanged) {
+        return;
+    }
     match buttons.get(activation.entity) {
-        Ok(HomeMenuButton::Continue) => screen_state.set(ScreenState::Game),
+        Ok(HomeMenuButton::Continue) => {
+            if active_game.is_none() {
+                commands.insert_resource(ActiveGame(GameSession::from_seed(
+                    PuzzleType::default(),
+                    String::new(),
+                )));
+            }
+            screen_state.set(ScreenState::Game);
+        }
         Ok(HomeMenuButton::NewPuzzle) => screen_state.set(ScreenState::NewPuzzle),
         Ok(HomeMenuButton::History) => screen_state.set(ScreenState::History),
         _ => {}

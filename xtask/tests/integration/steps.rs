@@ -60,6 +60,11 @@ async fn choose_start(world: &mut GameWorld) -> Result<()> {
     world.game().click_control("Start").await
 }
 
+#[when(regex = r"^I choose (Pause|Continue)$")]
+async fn choose_game_control(world: &mut GameWorld, control: String) -> Result<()> {
+    world.game().click_control(&control).await
+}
+
 #[then(regex = r"^the (Game|Home) screen is shown$")]
 async fn see_screen(world: &mut GameWorld, screen: String) -> Result<()> {
     world.game().wait_for_screen(&screen).await

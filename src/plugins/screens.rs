@@ -1,25 +1,15 @@
 use bevy::prelude::*;
 
-use crate::puzzles::PuzzleType;
-
 mod game;
 mod home;
 mod new_puzzle;
 
-#[derive(Default, Resource)]
-pub struct PuzzleSettings {
-    pub puzzle_type: PuzzleType,
-    pub seed: String,
-}
-
 pub fn screen_plugin(app: &mut App) {
-    app.init_state::<ScreenState>()
-        .init_resource::<PuzzleSettings>()
-        .add_plugins((
-            home::home_menu_plugin,
-            new_puzzle::new_puzzle_menu_plugin,
-            game::game_plugin,
-        ));
+    app.init_state::<ScreenState>().add_plugins((
+        home::home_menu_plugin,
+        new_puzzle::new_puzzle_menu_plugin,
+        game::game_plugin,
+    ));
 }
 
 #[derive(Clone, Debug, Default, Eq, Hash, PartialEq, States)]
@@ -49,6 +39,7 @@ mod tests {
             theme::{focus::focus_plugin, Theme},
         },
         nav::nav_plugin,
+        puzzles::ActiveGame,
     };
     use bevy::{
         asset::AssetPlugin,
@@ -65,7 +56,8 @@ mod tests {
 
     #[cfg(target_family = "wasm")]
     use crate::plugins::{
-        common::bundles::puzzle_cell::PuzzleCell, nav::NavButton, puzzles::GamePuzzle,
+        common::bundles::puzzle_cell::{PuzzleCell, PuzzleCellBoard},
+        nav::NavButton,
     };
     #[cfg(target_family = "wasm")]
     use bevy::input_focus::FocusCause;
@@ -99,6 +91,14 @@ mod tests {
         for screen in [ScreenState::NewPuzzle, ScreenState::Game, ScreenState::Home] {
             let old_root = screen_roots.single(world).unwrap();
             let old_child = world.get::<Children>(old_root).unwrap()[0];
+            if screen == ScreenState::Game {
+                use crate::puzzles::{GameSession, PuzzleType};
+
+                world.insert_resource(ActiveGame(GameSession::from_seed(
+                    PuzzleType::Classic,
+                    "test".into(),
+                )));
+            }
             world
                 .resource_mut::<NextState<ScreenState>>()
                 .set(screen.clone());
@@ -118,7 +118,7 @@ mod tests {
                     world.get::<ChildOf>(header).unwrap().parent(),
                     screen_roots.single(world).unwrap()
                 );
-                assert!(world.contains_resource::<GamePuzzle>());
+                assert!(world.contains_resource::<PuzzleCellBoard>());
                 let cell = world
                     .query_filtered::<Entity, With<PuzzleCell>>()
                     .iter(world)
@@ -129,8 +129,12 @@ mod tests {
                     .set(cell, FocusCause::Navigated);
             } else {
                 assert!(game_nav.iter(world).next().is_none());
-                assert!(!world.contains_resource::<GamePuzzle>());
+                assert!(!world.contains_resource::<PuzzleCellBoard>());
             }
+            assert_eq!(
+                world.contains_resource::<ActiveGame>(),
+                screen != ScreenState::NewPuzzle
+            );
             if screen == ScreenState::NewPuzzle {
                 let seed = world
                     .query_filtered::<Entity, With<TextInput>>()
@@ -207,7 +211,7 @@ mod tests {
         let world = press(&mut app, window, &enter);
         assert_screen(world, ScreenState::Game);
         assert_eq!(world.resource::<InputFocus>().get(), None);
-        assert_eq!(world.resource::<PuzzleSettings>().seed, "q");
+        assert_eq!(world.resource::<ActiveGame>().seed(), "q");
 
         assert_focused_label(press(&mut app, window, &left), "Pause");
         assert_focused_label(press(&mut app, window, &right), "Copy seed");

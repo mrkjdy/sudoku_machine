@@ -32,19 +32,21 @@ use crate::{
         },
         puzzles::{
             classic::{classic_puzzle_bundle, fit_classic_digits},
-            GamePuzzle,
+            ActiveGame,
         },
     },
-    puzzles::{classic::ClassicRules, Puzzle, PuzzleType},
+    puzzles::classic::grid::NUM_ROWS,
 };
 
-use super::{PuzzleSettings, ScreenState};
+use super::ScreenState;
 
 #[cfg(target_family = "wasm")]
 mod browser_accessibility;
 
 #[derive(Component, Clone, Default)]
-struct GameTimerText;
+struct GameTimerText {
+    displayed_seconds: u64,
+}
 
 #[derive(Component, Clone, Default)]
 struct SeedCopyIcon;
@@ -67,12 +69,6 @@ struct GameTitleSeedGroup;
 )]
 struct GameTimerContainer;
 
-#[derive(Resource, Default)]
-struct GameTimer {
-    elapsed: Duration,
-    last_displayed_seconds: u64,
-}
-
 const COPY_ICON: &str = "icons/copy.svg";
 const CHECK_ICON: &str = "icons/check.svg";
 const HEADER_COLUMN_GAP: f32 = 16.0;
@@ -83,9 +79,11 @@ pub fn game_plugin(app: &mut App) {
     app.add_systems(PostUpdate, browser_accessibility::sync_board);
 
     app.add_systems(OnEnter(ScreenState::Game), game_setup)
+        .add_systems(OnExit(ScreenState::Game), clear_game_board)
+        // PreUpdate still has the screen that was active during the elapsed frame.
         .add_systems(
-            OnExit(ScreenState::Game),
-            (clear_game_board, clear_game_timer),
+            PreUpdate,
+            advance_game_time.run_if(in_state(ScreenState::Game)),
         )
         .add_systems(
             Update,
@@ -93,32 +91,21 @@ pub fn game_plugin(app: &mut App) {
                 remember_focused_cell,
                 sync_puzzle_cell_values
                     .run_if(in_state(ScreenState::Game))
-                    .run_if(resource_exists_and_changed::<GamePuzzle>),
+                    .run_if(resource_exists_and_changed::<ActiveGame>),
                 update_cell_backgrounds
                     .run_if(in_state(ScreenState::Game))
-                    .run_if(resource_exists::<GamePuzzle>),
+                    .run_if(resource_exists::<ActiveGame>),
                 game_header_layout_system.run_if(in_state(ScreenState::Game)),
                 fit_classic_digits.run_if(in_state(ScreenState::Game)),
                 game_timer_system
                     .run_if(in_state(ScreenState::Game))
-                    .run_if(resource_exists::<GameTimer>),
+                    .run_if(resource_exists::<ActiveGame>),
                 seed_copy_feedback_system.run_if(in_state(ScreenState::Game)),
             ),
         );
 }
 
-fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
-    commands.insert_resource(GameTimer::default());
-
-    let classic = match puzzle_settings.puzzle_type {
-        PuzzleType::Classic => Some(
-            Puzzle::from_seed(&puzzle_settings.seed, ClassicRules)
-                .expect("Classic Sudoku rules admit a complete board"),
-        ),
-        #[cfg(debug_assertions)]
-        _ => None,
-    };
-
+fn game_setup(mut commands: Commands, session: Res<ActiveGame>) {
     let container_entity = commands
         .spawn((
             DespawnOnExit(ScreenState::Game),
@@ -135,17 +122,14 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
         ))
         .id();
 
-    let title_and_seed = classic.as_ref().map(|_| {
-        (
-            puzzle_settings.puzzle_type.title(),
-            puzzle_settings.seed.clone(),
-        )
-    });
+    let title_and_seed = session
+        .definition()
+        .map(|_| (session.puzzle_type().title(), session.seed().to_owned()));
     commands
         .spawn(ChildOf(container_entity))
-        .apply_scene(game_header(title_and_seed));
+        .apply_scene(game_header(title_and_seed, session.elapsed()));
 
-    if let Some(puzzle) = classic {
+    if let Some(puzzle) = session.definition() {
         let side = puzzle.side();
         commands
             .spawn((
@@ -161,13 +145,12 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
                 },
                 ChildOf(container_entity),
             ))
-            .with_child(classic_puzzle_bundle(&puzzle));
-        commands.insert_resource(GamePuzzle::new(puzzle));
+            .with_child(classic_puzzle_bundle(puzzle, &session));
         commands.insert_resource(PuzzleCellBoard::new(side, side));
     }
 }
 
-fn game_header(title_and_seed: Option<(&'static str, String)>) -> impl Scene {
+fn game_header(title_and_seed: Option<(&'static str, String)>, elapsed: Duration) -> impl Scene {
     let timer_left_margin = if title_and_seed.is_some() {
         Val::ZERO
     } else {
@@ -175,6 +158,10 @@ fn game_header(title_and_seed: Option<(&'static str, String)>) -> impl Scene {
     };
     let timer_margin = UiRect::left(timer_left_margin);
     let title = title_and_seed.map(|(title, seed)| bsn_list! { @title_seed_group(title, seed) });
+    let timer = GameTimerText {
+        displayed_seconds: elapsed.as_secs(),
+    };
+    let timer_label = format_game_time(timer.displayed_seconds);
 
     bsn! {
         GameHeader
@@ -204,8 +191,8 @@ fn game_header(title_and_seed: Option<(&'static str, String)>) -> impl Scene {
                 flex_shrink: 0.0,
             }
             Children [
-                GameTimerText
-                Text("0:00")
+                timer
+                Text(timer_label)
                 TextFont { font_size: FontSize::Rem(1.4) }
                 TextLayout { justify: Justify::Right }
                 ThemedTextColor
@@ -300,12 +287,7 @@ fn title_seed_group(title: &'static str, seed: String) -> impl Scene {
 }
 
 fn clear_game_board(mut commands: Commands) {
-    commands.remove_resource::<GamePuzzle>();
     commands.remove_resource::<PuzzleCellBoard>();
-}
-
-fn clear_game_timer(mut commands: Commands) {
-    commands.remove_resource::<GameTimer>();
 }
 
 fn game_header_layout_system(
@@ -361,25 +343,23 @@ fn game_header_layout_system(
     }
 }
 
-fn game_timer_system(
-    time: Res<Time>,
-    mut game_timer: ResMut<GameTimer>,
-    mut timer_text_query: Query<&mut Text, With<GameTimerText>>,
-) {
-    let mut timer_text = timer_text_query
-        .single_mut()
-        .expect("exactly one GameTimerText should exist");
+fn advance_game_time(time: Res<Time>, mut session: ResMut<ActiveGame>) {
+    session.advance_time(time.delta());
+}
 
-    game_timer.elapsed += time.delta();
-    let total_seconds = game_timer.elapsed.as_secs();
-    if total_seconds == game_timer.last_displayed_seconds {
-        return;
+fn game_timer_system(session: Res<ActiveGame>, timer: Single<(&mut GameTimerText, &mut Text)>) {
+    let (mut timer, mut text) = timer.into_inner();
+    let seconds = session.elapsed().as_secs();
+    if timer.displayed_seconds != seconds {
+        timer.displayed_seconds = seconds;
+        text.0 = format_game_time(seconds);
     }
+}
 
-    game_timer.last_displayed_seconds = total_seconds;
+fn format_game_time(total_seconds: u64) -> String {
     let minutes = total_seconds / 60;
     let seconds = total_seconds % 60;
-    timer_text.0 = format!("{minutes:01}:{seconds:02}");
+    format!("{minutes}:{seconds:02}")
 }
 
 fn copy_seed(
@@ -387,13 +367,13 @@ fn copy_seed(
     buttons: Query<&Children, With<SeedButton>>,
     mut icon_query: Query<(Entity, &mut SvgIcon), With<SeedCopyIcon>>,
     clipboard: Option<ResMut<ClipboardResource>>,
-    puzzle_settings: Res<PuzzleSettings>,
+    session: Res<ActiveGame>,
     mut commands: Commands,
 ) {
     let (Ok(children), Some(mut clipboard)) = (buttons.get(activation.entity), clipboard) else {
         return;
     };
-    if !clipboard.copy(&puzzle_settings.seed) {
+    if !clipboard.copy(session.seed()) {
         return;
     }
 
@@ -425,7 +405,7 @@ fn seed_copy_feedback_system(
 
 fn update_cell_backgrounds(
     theme: Res<Theme>,
-    puzzle: Res<GamePuzzle>,
+    session: Res<ActiveGame>,
     focus: Res<InputFocus>,
     pointers: Option<Res<PointerState>>,
     positions: Query<&PuzzleCellPosition, With<PuzzleCell>>,
@@ -437,10 +417,15 @@ fn update_cell_backgrounds(
         &mut BackgroundColor,
     )>,
 ) {
-    let peers = focus
-        .get()
-        .and_then(|entity| positions.get(entity).ok())
-        .map(|position| puzzle.peer_mask(position.row, position.col));
+    let mut peers = [[false; NUM_ROWS]; NUM_ROWS];
+    if let (Some(puzzle), Some(position)) = (
+        session.definition(),
+        focus.get().and_then(|entity| positions.get(entity).ok()),
+    ) {
+        for (row, col) in puzzle.peers(position.row, position.col) {
+            peers[row][col] = true;
+        }
+    }
 
     for (entity, position, kind, hovered, mut background) in &mut cells {
         // Picking tracks the original press target through drag, release, and cancel.
@@ -449,9 +434,7 @@ fn update_cell_backgrounds(
                 *button == PointerButton::Primary && state.pressing.contains_key(&entity)
             })
         });
-        let neighbor = peers
-            .as_ref()
-            .is_some_and(|peers| peers[position.row][position.col]);
+        let neighbor = peers[position.row][position.col];
         let color = match (*kind, pressed, hovered.get(), neighbor) {
             (PuzzleCellKind::Editable, true, _, _) => theme.button_pressed_background.0,
             (PuzzleCellKind::Editable, _, true, _) => theme.button_hovered_background.0,
@@ -468,12 +451,14 @@ mod tests {
     use super::*;
     use crate::plugins::{
         common::theme::{
+            button::themed_button_plugin,
             focus::{focus_plugin, test_support::queue_mouse_press},
             node::themed_node_plugin,
         },
         nav::nav_plugin,
+        screens::screen_plugin,
     };
-    use crate::puzzles::classic::grid::{NUM_COLS, NUM_ROWS};
+    use crate::puzzles::{classic::grid::NUM_COLS, GameSession, PuzzleType};
     use accesskit::Role;
     use bevy::a11y::AccessibilityNode;
     use bevy::{
@@ -491,6 +476,8 @@ mod tests {
         },
         scene::ScenePlugin,
         state::app::StatesPlugin,
+        text::TextPlugin,
+        time::TimeUpdateStrategy,
         window::{PrimaryWindow, WindowEvent},
     };
 
@@ -560,7 +547,11 @@ mod tests {
         };
 
         let world = app.world_mut();
-        let givens = *world.resource::<GamePuzzle>().definition().givens();
+        let givens = *world
+            .resource::<ActiveGame>()
+            .definition()
+            .unwrap()
+            .givens();
         let (board, rows) = world
             .query::<(&AccessibilityNode, &Children)>()
             .iter(world)
@@ -621,7 +612,11 @@ mod tests {
             assert_eq!(node.column_index(), Some(column - 1));
             assert_eq!(text, if value == "Empty" { "" } else { value });
             assert_eq!(
-                world.resource::<GamePuzzle>().definition().givens(),
+                world
+                    .resource::<ActiveGame>()
+                    .definition()
+                    .unwrap()
+                    .givens(),
                 &givens
             );
 
@@ -758,7 +753,7 @@ mod tests {
         );
         assert_eq!(
             world
-                .resource::<GamePuzzle>()
+                .resource::<ActiveGame>()
                 .value(position.row, position.col),
             Some(4)
         );
@@ -867,7 +862,7 @@ mod tests {
             .resource_mut::<InputFocus>()
             .set(cell, bevy::input_focus::FocusCause::Navigated);
         let neighbor_before = world
-            .resource::<GamePuzzle>()
+            .resource::<ActiveGame>()
             .value(position.row, position.col + 1);
         for (key_code, logical_key) in [
             (KeyCode::Digit4, Key::Character("4".into())),
@@ -885,9 +880,10 @@ mod tests {
         app.update();
 
         let world = app.world();
-        let grid = world.resource::<GamePuzzle>();
+        let grid = world.resource::<ActiveGame>();
         assert_eq!(grid.value(position.row, position.col), Some(4));
         assert_eq!(grid.value(position.row, position.col + 1), neighbor_before);
+        assert_cell_value(world, cell, "4");
         let focused = world.resource::<InputFocus>().get().unwrap();
         let focused_position = world.get::<PuzzleCellPosition>(focused).unwrap();
         assert_eq!(
@@ -930,7 +926,7 @@ mod tests {
         app.update();
 
         let world = app.world();
-        let grid = world.resource::<GamePuzzle>();
+        let grid = world.resource::<ActiveGame>();
         assert_eq!(
             grid.value(previous_position.row, previous_position.col),
             None
@@ -944,44 +940,154 @@ mod tests {
 
     #[cfg_attr(not(target_family = "wasm"), test)]
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
-    fn continue_recreates_the_seeded_board_without_previous_entries() {
+    fn classic_session_survives_pause_and_is_replaced_by_start() {
+        for pointer_pause in [false, true] {
+            assert_classic_pause_and_restart(pointer_pause);
+        }
+    }
+
+    fn assert_classic_pause_and_restart(pointer_pause: bool) {
         let mut app = game_app();
-        app.add_plugins(super::super::home::home_menu_plugin);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            250,
+        )));
+        for _ in 0..4 {
+            app.update();
+        }
+
         let world = app.world_mut();
-        let (cell, position, _) = world
-            .query::<(Entity, &PuzzleCellPosition, &PuzzleCellKind)>()
-            .iter(world)
-            .find(|(_, _, kind)| **kind == PuzzleCellKind::Editable)
-            .unwrap();
-        let position = *position;
+        let cell = first_editable_cell(world);
+        let givens = *world
+            .resource::<ActiveGame>()
+            .definition()
+            .unwrap()
+            .givens();
         world
             .resource_mut::<InputFocus>()
             .set(cell, bevy::input_focus::FocusCause::Navigated);
 
+        // Test a digit and pause in one frame. A key after Pause must be discarded.
         queue_key(world, KeyCode::Digit4, Key::Character("4".into()), false);
-        queue_key(world, KeyCode::KeyP, Key::Character("p".into()), false);
-        queue_key(world, KeyCode::Enter, Key::Enter, false);
+        if pointer_pause {
+            let window = world
+                .query_filtered::<Entity, With<PrimaryWindow>>()
+                .single(world)
+                .unwrap();
+            let pause = world
+                .query_filtered::<Entity, With<PauseButton>>()
+                .single(world)
+                .unwrap();
+            queue_mouse_press(world, window, Some(pause), MouseButton::Left);
+        } else {
+            queue_key(world, KeyCode::KeyP, Key::Character("p".into()), false);
+            queue_key(world, KeyCode::Enter, Key::Enter, false);
+        }
+        queue_key(world, KeyCode::Digit8, Key::Character("8".into()), false);
         app.update();
+        let world = app.world();
         assert_eq!(
-            app.world().resource::<State<ScreenState>>().get(),
+            world.resource::<State<ScreenState>>().get(),
             &ScreenState::Home
         );
+        assert!(world.get_entity(cell).is_err());
+        assert_eq!(world.resource::<InputFocus>().get(), None);
+        let paused = world.resource::<ActiveGame>();
+        assert_eq!(paused.value(0, 1), Some(4));
+        let elapsed = paused.elapsed();
+        assert!(elapsed >= Duration::from_secs(1));
+        for _ in 0..8 {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<ActiveGame>().elapsed(), elapsed);
 
         let world = app.world_mut();
         queue_key(world, KeyCode::ArrowUp, Key::ArrowUp, false);
         queue_key(world, KeyCode::Enter, Key::Enter, false);
         app.update();
-        let world = app.world();
+        let world = app.world_mut();
+        let resumed_cell = first_editable_cell(world);
+        assert_ne!(resumed_cell, cell);
+        assert_cell_value(world, resumed_cell, "4");
+        let session = world.resource::<ActiveGame>();
         assert_eq!(
             world.resource::<State<ScreenState>>().get(),
             &ScreenState::Game
         );
+        assert_eq!(session.value(0, 1), Some(4));
+        assert_eq!(session.definition().unwrap().givens(), &givens);
+        assert_eq!(session.elapsed(), elapsed);
+        assert_eq!(timer_label(world), "0:01");
+        app.update();
         assert_eq!(
-            world
-                .resource::<GamePuzzle>()
-                .value(position.row, position.col),
-            None
+            app.world().resource::<ActiveGame>().elapsed(),
+            elapsed + Duration::from_millis(250)
         );
+
+        // Starting with the same seed still creates a clean playthrough.
+        for (code, key) in [
+            (KeyCode::KeyP, Key::Character("p".into())),
+            (KeyCode::Enter, Key::Enter),
+            (KeyCode::ArrowDown, Key::ArrowDown),
+            (KeyCode::Enter, Key::Enter),
+            (KeyCode::ArrowUp, Key::ArrowUp),
+            (KeyCode::KeyT, Key::Character("test".into())),
+            (KeyCode::ArrowDown, Key::ArrowDown),
+        ] {
+            press_key(&mut app, code, key, false);
+        }
+        let world = app.world_mut();
+        assert_eq!(world.resource::<ActiveGame>().value(0, 1), Some(4));
+        for (code, key) in [
+            (KeyCode::Enter, Key::Enter),
+            (KeyCode::ArrowDown, Key::ArrowDown),
+            (KeyCode::ArrowRight, Key::ArrowRight),
+            (KeyCode::Digit9, Key::Character("9".into())),
+        ] {
+            queue_key(world, code, key, false);
+        }
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        let session = world.resource::<ActiveGame>();
+        assert_eq!(session.seed(), "test");
+        assert_eq!(session.definition().unwrap().givens(), &givens);
+        assert_eq!(session.value(0, 1), None);
+        assert_eq!(session.elapsed(), Duration::from_millis(250));
+        assert_eq!(world.resource::<InputFocus>().get(), None);
+        let replacement_cell = first_editable_cell(world);
+        assert_cell_value(world, replacement_cell, "");
+        assert_eq!(timer_label(world), "0:00");
+    }
+
+    fn first_editable_cell(world: &mut World) -> Entity {
+        world
+            .query::<(Entity, &PuzzleCellPosition)>()
+            .iter(world)
+            .find(|(_, position)| (position.row, position.col) == (0, 1))
+            .unwrap()
+            .0
+    }
+
+    fn assert_cell_value(world: &World, cell: Entity, expected: &str) {
+        let text = world.get::<Children>(cell).unwrap()[0];
+        assert_eq!(world.get::<Text>(text).unwrap().0, expected);
+        let accessible = world.get::<AccessibilityNode>(cell).unwrap();
+        assert_eq!(
+            accessible.value(),
+            Some(if expected.is_empty() {
+                "Empty"
+            } else {
+                expected
+            })
+        );
+    }
+
+    fn timer_label(world: &mut World) -> &str {
+        &world
+            .query_filtered::<&Text, With<GameTimerText>>()
+            .single(world)
+            .unwrap()
+            .0
     }
 
     fn game_app() -> App {
@@ -990,18 +1096,25 @@ mod tests {
             MinimalPlugins,
             AssetPlugin::default(),
             ScenePlugin,
+            TextPlugin,
             StatesPlugin,
             InputPlugin,
             InputFocusPlugin,
             DefaultPickingPlugins,
         ))
         .insert_state(ScreenState::Game)
-        .insert_resource(PuzzleSettings {
-            seed: "test".into(),
-            ..default()
-        })
+        .insert_resource(ActiveGame(GameSession::from_seed(
+            PuzzleType::Classic,
+            "test".into(),
+        )))
         .init_resource::<Theme>()
-        .add_plugins((focus_plugin, themed_node_plugin, nav_plugin, game_plugin));
+        .add_plugins((
+            focus_plugin,
+            themed_node_plugin,
+            themed_button_plugin,
+            nav_plugin,
+            screen_plugin,
+        ));
         app.world_mut().spawn((Window::default(), PrimaryWindow));
         app.update();
 
@@ -1014,13 +1127,15 @@ mod tests {
     }
 
     fn queue_key(world: &mut World, key_code: KeyCode, logical_key: Key, repeat: bool) {
-        world.write_message(KeyboardInput {
+        let input = KeyboardInput {
             key_code,
             logical_key,
             state: ButtonState::Pressed,
             text: None,
             repeat,
             window: Entity::PLACEHOLDER,
-        });
+        };
+        world.write_message(input.clone());
+        world.write_message(WindowEvent::KeyboardInput(input));
     }
 }
