@@ -1,5 +1,5 @@
 use std::{
-    fs::{self, File},
+    fs::{self, OpenOptions},
     io::ErrorKind,
     net::{Ipv4Addr, TcpListener},
     path::{Path, PathBuf},
@@ -11,7 +11,7 @@ use reqwest::{redirect::Policy, Client};
 use serde_json::{json, Value};
 use tokio::{
     process::{Child, Command},
-    time::{sleep, Instant},
+    time::{sleep, timeout, Instant},
 };
 use xtask::Result;
 
@@ -25,10 +25,50 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug)]
 pub(crate) struct GameNative {
+    launch: NativeLaunch,
     child: Child,
     client: Client,
     endpoint: String,
     artifacts: PathBuf,
+}
+
+#[derive(Debug)]
+struct NativeLaunch {
+    repo: PathBuf,
+    executable: PathBuf,
+    headed: bool,
+}
+
+impl NativeLaunch {
+    fn spawn(&self, artifacts: &Path) -> Result<(Child, String)> {
+        let log = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(artifacts.join("game.log"))?;
+        let stdout = log.try_clone()?;
+        let reservation = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let address = reservation.local_addr()?;
+        let mut command = Command::new(&self.executable);
+        command
+            .current_dir(&self.repo)
+            .env("BEVY_ASSET_ROOT", &self.repo)
+            .env("SUDOKU_MACHINE_TEST_ARTIFACT_DIR", artifacts)
+            .env("SUDOKU_MACHINE_TEST_SAVE_DIR", artifacts.join("save"))
+            .env("SUDOKU_MACHINE_TEST_PORT", address.port().to_string())
+            .env(
+                "SUDOKU_MACHINE_TEST_HEADED",
+                if self.headed { "1" } else { "0" },
+            )
+            .stdin(Stdio::null())
+            .stdout(stdout)
+            .stderr(log)
+            .kill_on_drop(true);
+        drop(reservation);
+        let child = command
+            .spawn()
+            .map_err(|error| format!("Could not launch {}: {error}", self.executable.display()))?;
+        Ok((child, format!("http://{address}/")))
+    }
 }
 
 impl GameNative {
@@ -48,29 +88,17 @@ impl GameNative {
             .tempdir_in(artifact_dir)?
             .keep();
         let log_path = artifacts.join("game.log");
-        let log = File::create(&log_path)?;
-        let stdout = log.try_clone()?;
-        let reservation = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-        let address = reservation.local_addr()?;
-        let mut command = Command::new(executable);
-        command
-            .current_dir(repo)
-            .env("BEVY_ASSET_ROOT", repo)
-            .env("SUDOKU_MACHINE_TEST_ARTIFACT_DIR", &artifacts)
-            .env("SUDOKU_MACHINE_TEST_PORT", address.port().to_string())
-            .env("SUDOKU_MACHINE_TEST_HEADED", if headed { "1" } else { "0" })
-            .stdin(Stdio::null())
-            .stdout(stdout)
-            .stderr(log)
-            .kill_on_drop(true);
-        drop(reservation);
-        let child = command
-            .spawn()
-            .map_err(|error| format!("Could not launch {}: {error}", executable.display()))?;
+        let launch = NativeLaunch {
+            repo: repo.to_path_buf(),
+            executable: executable.to_path_buf(),
+            headed,
+        };
+        let (child, endpoint) = launch.spawn(&artifacts)?;
         let mut game = Self {
+            launch,
             child,
             client,
-            endpoint: format!("http://{address}/"),
+            endpoint,
             artifacts,
         };
         if let Err(error) = game.wait_for_startup().await {
@@ -80,6 +108,25 @@ impl GameNative {
             return Err(format!("{error}. Game log at {}", log_path.display()).into());
         }
         Ok(game)
+    }
+
+    pub(crate) async fn reopen_game(&mut self) -> Result<()> {
+        self.brp_request("test.close_window", Value::Null).await?;
+        let status = timeout(STARTUP_TIMEOUT, self.child.wait())
+            .await
+            .map_err(|_| "Timed out waiting for the native game to exit")??;
+        if !status.success() {
+            return Err(format!("Native game exited with {status}").into());
+        }
+        (self.child, self.endpoint) = self.launch.spawn(&self.artifacts)?;
+        self.wait_for_startup().await
+    }
+
+    pub(crate) fn corrupt_save(&self) -> Result<()> {
+        let directory = self.artifacts.join("save");
+        fs::create_dir_all(&directory)?;
+        fs::write(directory.join("active-game.json"), "{")?;
+        Ok(())
     }
 
     async fn wait_for_startup(&mut self) -> Result<()> {

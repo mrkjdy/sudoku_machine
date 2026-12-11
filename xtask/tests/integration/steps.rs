@@ -1,7 +1,11 @@
 use cucumber::{given, then, when, World};
+use serde_json::json;
 use xtask::Result;
 
-use crate::{game_ui::Game, session::GameSession};
+use crate::{
+    game_ui::{wait_for_ui, Game},
+    session::GameSession,
+};
 
 #[derive(Debug, Default, World)]
 pub(crate) struct GameWorld {
@@ -19,6 +23,46 @@ async fn open_home(world: &mut GameWorld) -> Result<()> {
     let game = world.game();
     game.open().await?;
     game.wait_for_screen("Home").await
+}
+
+#[when("I close and reopen the game")]
+async fn reopen_game(world: &mut GameWorld) -> Result<()> {
+    world
+        .game
+        .as_mut()
+        .expect("the scenario has a game session")
+        .reopen_game()
+        .await
+}
+
+#[when("the save is corrupted")]
+async fn corrupt_save(world: &mut GameWorld) -> Result<()> {
+    world.game().corrupt_save().await
+}
+
+#[then("Continue is disabled")]
+async fn see_disabled_continue(world: &mut GameWorld) -> Result<()> {
+    world.game().wait_for_continue_disabled().await
+}
+
+#[when(expr = "the game timer reaches {int} seconds")]
+async fn wait_for_timer(world: &mut GameWorld, expected: u64) -> Result<()> {
+    wait_for_ui("game timer", json!(true), async || {
+        see_restored_timer(world, expected).await?;
+        Ok(json!(true))
+    })
+    .await
+}
+
+#[then(expr = "the game timer already shows at least {int} seconds")]
+async fn see_restored_timer(world: &mut GameWorld, expected: u64) -> Result<()> {
+    let seconds = world.game().game_time().await?;
+    if seconds < expected {
+        return Err(
+            format!("Expected the timer to show at least {expected}s, got {seconds}s").into(),
+        );
+    }
+    Ok(())
 }
 
 #[when("I choose New Puzzle")]

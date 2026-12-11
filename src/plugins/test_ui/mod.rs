@@ -34,7 +34,6 @@ pub(super) enum UiControl {
     Pause,
     CopySeed,
     PuzzleBoard,
-    #[cfg(target_family = "wasm")]
     GameTimer,
 }
 
@@ -82,7 +81,6 @@ pub fn test_ui_plugin(app: &mut App) {
     register_snapshot_component::<PuzzleCellValue>(app);
     register_snapshot_component::<ChildOf>(app);
     register_snapshot_component::<Text>(app);
-    #[cfg(target_family = "wasm")]
     register_snapshot_component::<bevy::ui::InteractionDisabled>(app);
 }
 

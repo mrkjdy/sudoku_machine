@@ -11,7 +11,7 @@ use bevy::{
     },
     picking::PickingSystems,
     prelude::*,
-    window::{CursorMoved, PrimaryWindow, WindowEvent, WindowMode},
+    window::{CursorMoved, PrimaryWindow, WindowCloseRequested, WindowEvent, WindowMode},
 };
 use bevy_remote::{
     error_codes::INVALID_PARAMS,
@@ -63,6 +63,7 @@ pub fn native_test_ui_plugin(app: &mut App) {
         ),
         ("test.press_paste", world.register_system(press_paste)),
         ("test.press_escape", world.register_system(press_escape)),
+        ("test.close_window", world.register_system(close_window)),
     ];
     let mut methods = world.resource_mut::<RemoteMethods>();
     for (name, handler) in test_methods {
@@ -136,6 +137,15 @@ fn press_paste(_: In<Option<Value>>, mut queue: ResMut<TestInputQueue>) -> BrpRe
 
 fn press_escape(_: In<Option<Value>>, mut queue: ResMut<TestInputQueue>) -> BrpResult {
     queue.0.push_back(TestInput::Escape);
+    Ok(Value::Null)
+}
+
+fn close_window(
+    _: In<Option<Value>>,
+    window: Single<Entity, With<PrimaryWindow>>,
+    mut requests: MessageWriter<WindowCloseRequested>,
+) -> BrpResult {
+    requests.write(WindowCloseRequested { window: *window });
     Ok(Value::Null)
 }
 

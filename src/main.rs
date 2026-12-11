@@ -11,7 +11,7 @@ use sudoku_machine::plugins::fps;
 use sudoku_machine::{
     plugins::{
         common::{svg, theme},
-        nav, screens,
+        nav, puzzles, screens,
     },
     APP_TITLE,
 };
@@ -56,8 +56,7 @@ fn main() {
             svg::svg_plugin,
             screens::screen_plugin,
             nav::nav_plugin,
-            #[cfg(target_family = "wasm")]
-            sudoku_machine::plugins::puzzles::browser_save_plugin,
+            puzzles::persistence_plugin,
             #[cfg(any(
                 all(target_family = "wasm", feature = "browser-test-ui"),
                 all(not(target_family = "wasm"), feature = "native-test-ui"),

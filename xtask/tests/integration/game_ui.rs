@@ -57,6 +57,31 @@ pub(crate) trait Game {
         .await
     }
 
+    async fn wait_for_continue_disabled(&self) -> Result<()> {
+        wait_for_ui("disabled Continue button", json!(true), async || {
+            let buttons = self
+                .query(
+                    &[CONTROL],
+                    &["bevy_ui::interaction_states::InteractionDisabled"],
+                )
+                .await?;
+            Ok(json!(buttons
+                .iter()
+                .any(|row| row["components"][CONTROL] == "Continue")))
+        })
+        .await
+    }
+
+    async fn game_time(&self) -> Result<u64> {
+        let rows = self.query(&[CONTROL, TEXT], &[]).await?;
+        let label = matching_row(&rows, CONTROL, &json!("GameTimer"), "game timer")?;
+        let text = label["components"][TEXT]
+            .as_str()
+            .ok_or("The game timer has no text")?;
+        let (minutes, seconds) = text.split_once(':').ok_or("Expected minutes and seconds")?;
+        Ok(minutes.parse::<u64>()? * 60 + seconds.parse::<u64>()?)
+    }
+
     async fn wait_for_seed_input(&self, expected: &str) -> Result<()> {
         wait_for_ui("seed field", json!(expected), async || {
             let rows = self.query(&[CONTROL, SEED_INPUT_VALUE], &[]).await?;

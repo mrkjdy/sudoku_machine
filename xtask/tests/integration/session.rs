@@ -6,10 +6,25 @@ use crate::{browser::GameBrowser, game_ui::Game, native::GameNative};
 #[derive(Debug)]
 pub(crate) enum GameSession {
     Browser(GameBrowser),
-    Native(GameNative),
+    Native(Box<GameNative>),
 }
 
 impl GameSession {
+    pub(crate) async fn reopen_game(&mut self) -> Result<()> {
+        match self {
+            Self::Browser(game) => game.reopen_game().await?,
+            Self::Native(game) => game.reopen_game().await?,
+        }
+        self.wait_for_screen("Home").await
+    }
+
+    pub(crate) async fn corrupt_save(&self) -> Result<()> {
+        match self {
+            Self::Browser(game) => game.corrupt_save().await,
+            Self::Native(game) => game.corrupt_save(),
+        }
+    }
+
     pub(crate) fn browser(&self) -> Result<&GameBrowser> {
         match self {
             Self::Browser(game) => Ok(game),

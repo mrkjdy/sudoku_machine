@@ -39,6 +39,8 @@ futures-util = { version = "0.3.31", features = ["io"] }
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 arboard = "3.6.1"
 bevy_remote = { version = "0.20", default-features = false, features = ["http"], optional = true }
+directories = "6.0"
+tempfile = "3"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 async-channel = { version = "2.5", optional = true }
