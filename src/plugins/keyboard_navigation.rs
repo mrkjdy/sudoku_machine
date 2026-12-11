@@ -6,15 +6,19 @@ use bevy::{
         touch::TouchPhase,
         ButtonState, InputSystems,
     },
-    input_focus::{process_recorded_focus_changes, FocusCause, InputFocus, InputFocusSystems},
+    input_focus::{
+        process_recorded_focus_changes, AcquireFocus, FocusCause, InputFocus, InputFocusSystems,
+    },
     picking::{
         events::pointer_events,
         hover::{generate_hovermap, HoverMap},
-        pointer::{PointerButton, PointerId, PointerInput},
-        PickingSystems,
+        pointer::{
+            PointerAction, PointerButton, PointerId, PointerInput, PointerLocation, PointerMap,
+        },
+        Pickable, PickingSystems,
     },
     prelude::*,
-    ui::InteractionDisabled,
+    ui::{CalculatedClip, InteractionDisabled, UiGlobalTransform, UiStack},
     ui_widgets::{Activate, ImeSystems},
     window::{Ime, WindowEvent},
 };
@@ -122,7 +126,7 @@ fn prepare_window_input(
         .read(world.resource::<Messages<WindowEvent>>())
         .filter(|event| {
             matches!(event, WindowEvent::KeyboardInput(_) | WindowEvent::Ime(_))
-                || primary_pointer_press(event).is_some()
+                || window_pointer_press(event).is_some()
         })
         .cloned()
         .collect();
@@ -154,8 +158,17 @@ fn prepare_window_input(
             ime_cursor.read(ime_messages).cloned().map(WindowEvent::Ime),
         );
     }
-    let screen_press = screen_press_boundary(world, &events, &mut pointer_cursor);
-    if events.is_empty() || screen_transition_pending(world) {
+    let presses: Vec<_> = world
+        .get_resource::<Messages<PointerInput>>()
+        .map(|messages| {
+            pointer_cursor
+                .read(messages)
+                .filter(|input| matches!(input.action, PointerAction::Press(_)))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    if (events.is_empty() && presses.is_empty()) || screen_transition_pending(world) {
         return;
     }
 
@@ -180,11 +193,16 @@ fn prepare_window_input(
         }
     }
 
-    if let Some(index) = screen_press {
-        // Start and Pause activate during picking. Apply preceding input while
-        // its original controls still have focus, before the screen changes.
+    if world.get_resource::<State<ScreenState>>().map(State::get) == Some(&ScreenState::Game) {
+        let mut presses = game_pointer_presses(world, &presses);
+        route_window_events(world, events, &mut keys, &mut presses);
+        return;
+    }
+
+    if let Some(index) = start_press_boundary(world, &events, &presses) {
+        // Start activates during picking. Apply preceding input before the seed is submitted.
         let remaining = events.split_off(index);
-        events = if route_window_events(world, events, &mut keys) {
+        events = if route_window_events(world, events, &mut keys, &mut Vec::new()) {
             Vec::new()
         } else {
             remaining
@@ -193,29 +211,36 @@ fn prepare_window_input(
     *world.resource_mut::<WindowInputBatch>() = WindowInputBatch { events, keys };
 }
 
-fn primary_pointer_press(event: &WindowEvent) -> Option<(PointerId, Entity)> {
+type PointerPressKey = (PointerId, Entity, PointerButton);
+
+fn window_pointer_press(event: &WindowEvent) -> Option<PointerPressKey> {
     match event {
-        WindowEvent::MouseButtonInput(input)
-            if input.state.is_pressed() && input.button == MouseButton::Left =>
-        {
-            Some((PointerId::Mouse, input.window))
+        WindowEvent::MouseButtonInput(input) if input.state.is_pressed() => {
+            let button = match input.button {
+                MouseButton::Left => PointerButton::Primary,
+                MouseButton::Right => PointerButton::Secondary,
+                MouseButton::Middle => PointerButton::Middle,
+                _ => return None,
+            };
+            Some((PointerId::Mouse, input.window, button))
         }
-        WindowEvent::TouchInput(input) if input.phase == TouchPhase::Started => {
-            Some((PointerId::Touch(input.id), input.window))
-        }
+        WindowEvent::TouchInput(input) if input.phase == TouchPhase::Started => Some((
+            PointerId::Touch(input.id),
+            input.window,
+            PointerButton::Primary,
+        )),
         _ => None,
     }
 }
 
-fn screen_press_boundary(
+fn start_press_boundary(
     world: &World,
     events: &[WindowEvent],
-    pointer_cursor: &mut MessageCursor<PointerInput>,
+    presses: &[PointerInput],
 ) -> Option<usize> {
     let hovered = world.get_resource::<HoverMap>()?;
-    let pointer_inputs = world.get_resource::<Messages<PointerInput>>()?;
-    let screen_pointers: Vec<_> = pointer_cursor
-        .read(pointer_inputs)
+    let start_pointers: Vec<_> = presses
+        .iter()
         .filter(|input| input.button_just_pressed(PointerButton::Primary))
         .filter_map(|input| {
             let NormalizedRenderTarget::Window(window) = input.location.target else {
@@ -223,14 +248,11 @@ fn screen_press_boundary(
             };
             let hits = hovered.0.get(&input.pointer_id)?;
             hits.keys()
-                .any(|entity| {
-                    world.get::<MenuTarget>(*entity) == Some(&MenuTarget::Start)
-                        || world.get::<PauseButton>(*entity).is_some()
-                })
-                .then_some((input.pointer_id, window.entity()))
+                .any(|entity| world.get::<MenuTarget>(*entity) == Some(&MenuTarget::Start))
+                .then_some((input.pointer_id, window.entity(), PointerButton::Primary))
         })
         .collect();
-    if screen_pointers.is_empty() {
+    if start_pointers.is_empty() {
         return None;
     }
     // Synthetic picking input may have no matching window event. Treat the
@@ -239,10 +261,111 @@ fn screen_press_boundary(
         events
             .iter()
             .position(|event| {
-                primary_pointer_press(event).is_some_and(|press| screen_pointers.contains(&press))
+                window_pointer_press(event).is_some_and(|press| start_pointers.contains(&press))
             })
             .unwrap_or(events.len()),
     )
+}
+
+struct GamePointerPress {
+    key: PointerPressKey,
+    target: Entity,
+}
+
+fn game_pointer_presses(world: &World, presses: &[PointerInput]) -> Vec<GamePointerPress> {
+    presses
+        .iter()
+        .filter_map(|input| {
+            let (PointerAction::Press(button), NormalizedRenderTarget::Window(window)) =
+                (&input.action, &input.location.target)
+            else {
+                return None;
+            };
+            let window = window.entity();
+            let latest = world
+                .get_resource::<PointerMap>()
+                .and_then(|pointers| pointers.get_entity(input.pointer_id))
+                .and_then(|entity| world.get::<PointerLocation>(entity))
+                .and_then(PointerLocation::location);
+            let hit = if latest.is_none_or(|location| location == &input.location) {
+                world
+                    .get_resource::<HoverMap>()
+                    .and_then(|hovered| hovered.get(&input.pointer_id))
+                    .and_then(|hits| {
+                        hits.iter()
+                            .filter(|(entity, _)| **entity != window)
+                            .min_by(|(_, a), (_, b)| a.depth.total_cmp(&b.depth))
+                            .map(|(entity, _)| *entity)
+                    })
+            } else {
+                // Bevy's hover map describes the latest position, not every press in the frame.
+                game_ui_hit(world, window, input.location.position)
+            };
+            Some(GamePointerPress {
+                key: (input.pointer_id, window, *button),
+                target: hit.unwrap_or(window),
+            })
+        })
+        .collect()
+}
+
+fn game_ui_hit(world: &World, window: Entity, position: Vec2) -> Option<Entity> {
+    // The Game UI is laid out in physical pixels in the full-window camera.
+    let position = position * world.get::<Window>(window)?.scale_factor();
+    let stack = world.get_resource::<UiStack>()?;
+    for &entity in stack.uinodes.iter().rev() {
+        let Some(node) = world.get::<ComputedNode>(entity) else {
+            continue;
+        };
+        let Some(transform) = world.get::<UiGlobalTransform>(entity) else {
+            continue;
+        };
+        if !world
+            .get::<InheritedVisibility>(entity)
+            .is_some_and(|visible| visible.get())
+            || node.is_empty()
+            || !node.contains_point(*transform, position)
+            || world
+                .get::<CalculatedClip>(entity)
+                .is_some_and(|clip| !clip.contains_point(position))
+        {
+            continue;
+        }
+        let pickable = world.get::<Pickable>(entity).copied().unwrap_or_default();
+        if pickable.is_hoverable {
+            return Some(entity);
+        }
+        if pickable.should_block_lower {
+            break;
+        }
+    }
+    None
+}
+
+fn route_game_pointer_press(world: &mut World, press: GamePointerPress) {
+    let (pointer, window, button) = press.key;
+    let target = press.target;
+    if button == PointerButton::Primary {
+        world.trigger(AcquireFocus {
+            focused_entity: target,
+            window,
+        });
+        if world.get::<ActionButton>(target).is_some()
+            && world.get::<InteractionDisabled>(target).is_none()
+        {
+            world.trigger(Activate { entity: target });
+        }
+        world.flush();
+    } else if pointer == PointerId::Mouse
+        && (world.resource::<InputFocus>().get() != Some(target)
+            || world.get::<ActionButton>(target).is_none())
+    {
+        world.trigger(AcquireFocus {
+            focused_entity: window,
+            window,
+        });
+        world.flush();
+    }
 }
 
 fn screen_transition_pending(world: &World) -> bool {
@@ -255,7 +378,7 @@ fn route_window_input(world: &mut World) {
     let WindowInputBatch { events, mut keys } =
         std::mem::take(&mut *world.resource_mut::<WindowInputBatch>());
     if !screen_transition_pending(world) {
-        route_window_events(world, events, &mut keys);
+        route_window_events(world, events, &mut keys, &mut Vec::new());
     }
 }
 
@@ -263,11 +386,20 @@ fn route_window_events(
     world: &mut World,
     events: Vec<WindowEvent>,
     keys: &mut ButtonInput<KeyCode>,
+    presses: &mut Vec<GamePointerPress>,
 ) -> bool {
-    for event in events
-        .into_iter()
-        .filter(|event| matches!(event, WindowEvent::KeyboardInput(_) | WindowEvent::Ime(_)))
-    {
+    // Direct picking input has no window event to order against. Handle those presses first.
+    for press in presses.extract_if(.., |press| {
+        !events
+            .iter()
+            .any(|event| window_pointer_press(event) == Some(press.key))
+    }) {
+        route_game_pointer_press(world, press);
+        if screen_transition_pending(world) {
+            return true;
+        }
+    }
+    for event in events {
         // Deliver focus cleanup before the next event can edit or select text.
         world
             .run_system_cached(process_recorded_focus_changes)
@@ -280,7 +412,17 @@ fn route_window_events(
                 continue;
             }
             WindowEvent::KeyboardInput(key) => key,
-            _ => unreachable!("only keyboard and IME events are routed here"),
+            _ => {
+                if let Some(index) = window_pointer_press(&event)
+                    .and_then(|key| presses.iter().position(|press| press.key == key))
+                {
+                    route_game_pointer_press(world, presses.remove(index));
+                    if screen_transition_pending(world) {
+                        return true;
+                    }
+                }
+                continue;
+            }
         };
         match event.state {
             ButtonState::Pressed => keys.press(event.key_code),

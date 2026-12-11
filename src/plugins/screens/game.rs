@@ -478,7 +478,8 @@ mod tests {
         state::app::StatesPlugin,
         text::TextPlugin,
         time::TimeUpdateStrategy,
-        window::{PrimaryWindow, WindowEvent},
+        ui::{UiGlobalTransform, UiStack},
+        window::{CursorMoved, PrimaryWindow, WindowEvent},
     };
 
     #[cfg_attr(not(target_family = "wasm"), test)]
@@ -936,6 +937,75 @@ mod tests {
             Some(4)
         );
         assert_eq!(world.resource::<InputFocus>().get(), Some(pressed));
+    }
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn cell_click_and_edit_before_pause_click_in_one_update() {
+        for move_after_pause in [false, true] {
+            let mut app = game_app();
+            let world = app.world_mut();
+            let window = world
+                .query_filtered::<Entity, With<PrimaryWindow>>()
+                .single(world)
+                .unwrap();
+            let pause = world
+                .query_filtered::<Entity, With<PauseButton>>()
+                .single(world)
+                .unwrap();
+            let cell = first_editable_cell(world);
+            let cell_position = Vec2::new(80.0, 100.0);
+            let pause_position = Vec2::new(20.0, 20.0);
+            for (entity, position) in [(cell, cell_position), (pause, pause_position)] {
+                world.entity_mut(entity).insert((
+                    ComputedNode {
+                        size: Vec2::splat(24.0),
+                        ..default()
+                    },
+                    UiGlobalTransform::from_translation(position),
+                    InheritedVisibility::VISIBLE,
+                ));
+            }
+            world.insert_resource(UiStack {
+                uinodes: vec![pause, cell],
+                partition: default(),
+            });
+            let queue_move = |world: &mut World, position| {
+                world.write_message(WindowEvent::CursorMoved(CursorMoved {
+                    window,
+                    position,
+                    delta: None,
+                }));
+            };
+            queue_move(world, cell_position);
+            queue_mouse_press(world, window, None, MouseButton::Left);
+            world.write_message(WindowEvent::MouseButtonInput(MouseButtonInput {
+                button: MouseButton::Left,
+                state: ButtonState::Released,
+                window,
+            }));
+            queue_key(world, KeyCode::Digit4, Key::Character("4".into()), false);
+            queue_move(world, pause_position);
+            // Only the latest pointer position appears in Bevy's hover map.
+            queue_mouse_press(
+                world,
+                window,
+                (!move_after_pause).then_some(pause),
+                MouseButton::Left,
+            );
+            if move_after_pause {
+                queue_move(world, Vec2::new(150.0, 150.0));
+            }
+            queue_key(world, KeyCode::Digit8, Key::Character("8".into()), false);
+            app.update();
+
+            let world = app.world();
+            assert_eq!(
+                world.resource::<State<ScreenState>>().get(),
+                &ScreenState::Home
+            );
+            assert_eq!(world.resource::<ActiveGame>().value(0, 1), Some(4));
+        }
     }
 
     #[cfg_attr(not(target_family = "wasm"), test)]

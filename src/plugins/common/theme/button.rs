@@ -15,6 +15,7 @@ use bevy::{
 };
 
 use super::{focus::PointerFocusable, node::ThemedBackgroundColor, Theme};
+use crate::plugins::screens::ScreenState;
 
 /// A pickable UI button with themed interaction colors and an accessible role.
 #[derive(Component, Default)]
@@ -164,6 +165,7 @@ fn update_button_backgrounds(
 fn activate_on_primary_press(
     mut press: On<PointerPress>,
     buttons: Query<Has<InteractionDisabled>, With<ActionButton>>,
+    screen: Option<Res<State<ScreenState>>>,
     mut commands: Commands,
 ) {
     let Ok(disabled) = buttons.get(press.entity) else {
@@ -171,7 +173,10 @@ fn activate_on_primary_press(
     };
     press.propagate(false);
     // Picking maps both left mouse presses and touch starts to Primary.
-    if press.button == PointerButton::Primary && !disabled {
+    if press.button == PointerButton::Primary
+        && !disabled
+        && screen.as_deref().map(State::get) != Some(&ScreenState::Game)
+    {
         commands.trigger(Activate {
             entity: press.entity,
         });
