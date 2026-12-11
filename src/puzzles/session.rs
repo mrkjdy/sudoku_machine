@@ -5,6 +5,10 @@ use super::{
     CellValue, Grid, Puzzle, PuzzleType,
 };
 
+mod save;
+
+pub use save::SessionSaveError;
+
 pub type ClassicDefinition = Puzzle<ClassicRules, NUM_ROWS>;
 
 /// The state of one playthrough, independent of the screen showing it.
@@ -76,7 +80,7 @@ impl GameSession {
     }
 
     pub fn advance_time(&mut self, delta: Duration) {
-        self.elapsed += delta;
+        self.elapsed = self.elapsed.saturating_add(delta);
     }
 }
 
