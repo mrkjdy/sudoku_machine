@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 Game versions follow the [release versioning policy](README.md#release-versioning).
 
 
+## [0.5.0](https://github.com/mrkjdy/sudoku_machine/compare/sudoku_machine-v0.4.0...sudoku_machine-v0.5.0) - 2026-12-11
+
+### Added
+
+- persist Classic Sudoku progress across desktop sessions ([#263](https://github.com/mrkjdy/sudoku_machine/pull/263))
+- persist Classic Sudoku progress across browser sessions ([#262](https://github.com/mrkjdy/sudoku_machine/pull/262))
+- add versioned saves for classic Sudoku sessions ([#261](https://github.com/mrkjdy/sudoku_machine/pull/261))
+
+### Fixed
+
+- preserve active puzzles across screen transitions ([#260](https://github.com/mrkjdy/sudoku_machine/pull/260))
+- validate Classic Sudoku boards before solving ([#256](https://github.com/mrkjdy/sudoku_machine/pull/256))
+- remove distinct clues from classic Sudoku puzzles ([#253](https://github.com/mrkjdy/sudoku_machine/pull/253))
+
+### Other
+
+- render the Classic game from the shared puzzle model ([#259](https://github.com/mrkjdy/sudoku_machine/pull/259))
+- share seeded Sudoku generation across variants ([#258](https://github.com/mrkjdy/sudoku_machine/pull/258))
+- share the iterative Sudoku solver across variants ([#257](https://github.com/mrkjdy/sudoku_machine/pull/257))
+- *(deps)* bump rustls from 0.23.47 to 0.23.48 ([#249](https://github.com/mrkjdy/sudoku_machine/pull/249))
+- make Classic Sudoku benchmarks repeatable ([#254](https://github.com/mrkjdy/sudoku_machine/pull/254))
+- *(deps)* bump serde_json from 1.0.154 to 1.0.156 ([#250](https://github.com/mrkjdy/sudoku_machine/pull/250))
+- pin Release-plz tag format and exclude xtask ([#247](https://github.com/mrkjdy/sudoku_machine/pull/247))
+- fix the v0.4.0 changelog comparison link ([#246](https://github.com/mrkjdy/sudoku_machine/pull/246))
+
 ## [0.4.0](https://github.com/mrkjdy/sudoku_machine/compare/v0.3.0...sudoku_machine-v0.4.0) - 2026-12-07
 
 ### Added
