@@ -65,8 +65,7 @@ mod tests {
 
     #[cfg(target_family = "wasm")]
     use crate::plugins::{
-        common::bundles::puzzle_cell::PuzzleCell, nav::NavButton,
-        puzzles::classic::ClassicGridState,
+        common::bundles::puzzle_cell::PuzzleCell, nav::NavButton, puzzles::GamePuzzle,
     };
     #[cfg(target_family = "wasm")]
     use bevy::input_focus::FocusCause;
@@ -119,7 +118,7 @@ mod tests {
                     world.get::<ChildOf>(header).unwrap().parent(),
                     screen_roots.single(world).unwrap()
                 );
-                assert!(world.contains_resource::<ClassicGridState>());
+                assert!(world.contains_resource::<GamePuzzle>());
                 let cell = world
                     .query_filtered::<Entity, With<PuzzleCell>>()
                     .iter(world)
@@ -130,7 +129,7 @@ mod tests {
                     .set(cell, FocusCause::Navigated);
             } else {
                 assert!(game_nav.iter(world).next().is_none());
-                assert!(!world.contains_resource::<ClassicGridState>());
+                assert!(!world.contains_resource::<GamePuzzle>());
             }
             if screen == ScreenState::NewPuzzle {
                 let seed = world

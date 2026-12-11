@@ -143,6 +143,24 @@ impl<R: PuzzleRules<N>, const N: usize> Puzzle<R, N> {
         &self.givens
     }
 
+    #[must_use]
+    pub const fn side(&self) -> usize {
+        N
+    }
+
+    pub fn digits(&self) -> std::ops::RangeInclusive<u8> {
+        1..=N as u8
+    }
+
+    /// Returns the positions of the cells constrained by a placement at this position.
+    pub fn peers(&self, row: usize, col: usize) -> impl Iterator<Item = (usize, usize)> + '_ {
+        (row < N && col < N)
+            .then(|| (row * N + col) as CellIndex)
+            .into_iter()
+            .flat_map(|cell| self.rules.affected_cells(cell))
+            .map(cell_position::<N>)
+    }
+
     /// Visits solutions until the visitor returns false or the search is exhausted.
     pub fn visit_solutions(&self, visit: impl FnMut(&Grid<N, N>) -> bool) {
         solver::visit_solutions(self.givens, &self.rules, visit);
