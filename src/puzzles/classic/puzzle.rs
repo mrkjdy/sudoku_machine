@@ -13,10 +13,12 @@ use std::{
 use crate::{
     puzzles::{
         classic::grid::{ClassicGrid, ClassicGridParseError, NUM_COLS, NUM_ROWS},
-        CellCoords, CellIndex, CellValue, PuzzleMeta,
+        CellCoords, CellIndex, Puzzle, PuzzleMeta,
     },
     utility::{element_set::ElementSet, priority_queue::ArrayPriorityQueue},
 };
+
+use super::ClassicRules;
 
 /// The total number of cells in a classic 9x9 Sudoku board.
 const BOARD_SIZE: usize = 9 * 9;
@@ -552,103 +554,6 @@ impl ClassicSearch {
         dfs(&mut self, &mut visit);
     }
 
-    /// Visit solutions iteratively. Stops when the passed function returns false or when all
-    /// solutions have been visited.
-    fn visit_solutions_iterative<F>(mut self, mut visit: F)
-    where
-        F: FnMut(&ClassicGrid) -> bool,
-    {
-        #[derive(Clone)]
-        struct Frame {
-            cell_index: CellIndex,
-            order: ArrayVec<u8, 9>, // LCV-order values to try
-            next_ix: u8,            // next index into `order` to try
-            chosen: CellValue,      // currently chosen value (if any)
-            undo: ArrayVec<(CellIndex, ElementSet), GROUP_SIZE>,
-        }
-
-        // Already solved
-        if self.empty_cell_queue.is_empty() {
-            let _ = visit(&self.grid);
-            return;
-        }
-
-        // Initialize the stack with MRV cell
-        let (first_index, first_poss) = self.empty_cell_queue.pop().unwrap();
-        let first_cell_coords = ClassicPuzzle::get_cell_coords(first_index as u8);
-        let mut stack: ArrayVec<Frame, BOARD_SIZE> = ArrayVec::new();
-        stack.push(Frame {
-            cell_index: first_index as u8,
-            order: self.order_values_lcv(first_cell_coords, first_poss),
-            next_ix: 0,
-            chosen: None,
-            undo: ArrayVec::new(),
-        });
-
-        // Main loop
-        'outer: while let Some(frame) = stack.last_mut() {
-            let coords = ClassicPuzzle::get_cell_coords(frame.cell_index);
-
-            // If we had chosen a value previously at this depth, revert now
-            if frame.chosen.is_some() {
-                for &(ci, old_set) in frame.undo.iter().rev() {
-                    self.empty_cell_queue.insert_unsafe((ci as usize, old_set));
-                }
-                frame.undo.clear();
-                self.delete(coords);
-                frame.chosen = None;
-            }
-
-            // Try next possibility at this depth
-            if (frame.next_ix as usize) < frame.order.len() {
-                let num = frame.order[frame.next_ix as usize];
-                frame.next_ix += 1;
-
-                self.set(coords, num);
-                frame.undo.clear();
-
-                // Apply choice to neighbors (or detect contradiction early)
-                let dead_end = self.propagate_choice(coords, num, &mut frame.undo);
-
-                // Propagate choice and check for dead end, undoing if necessary
-                if dead_end {
-                    // No updates were applied, so nothing to restore
-                    self.delete(coords);
-                    continue;
-                }
-
-                // Record chosen value
-                frame.chosen = Some(num);
-
-                // Found a solution: yield and optionally stop
-                if self.empty_cell_queue.is_empty() {
-                    if !visit(&self.grid) {
-                        break 'outer;
-                    }
-                    // leave state; loop will revert on next iteration
-                    continue;
-                }
-
-                // Go deeper with next MRV
-                let (next_index, next_poss) = self.empty_cell_queue.pop().unwrap();
-                let next_coords = ClassicPuzzle::get_cell_coords(next_index as u8);
-                stack.push(Frame {
-                    cell_index: next_index as u8,
-                    order: self.order_values_lcv(next_coords, next_poss),
-                    next_ix: 0,
-                    chosen: None,
-                    undo: ArrayVec::new(),
-                });
-            } else {
-                // Exhausted this cell: reinsert it and backtrack
-                let es = self.get_element_set(coords);
-                self.empty_cell_queue
-                    .insert_unsafe((frame.cell_index as usize, es));
-                stack.pop();
-            }
-        }
-    }
-
     /// Checks if the puzzle has exactly one solution.
     fn is_well_posed(&self) -> bool {
         let mut count = 0;
@@ -766,11 +671,12 @@ impl ClassicPuzzle {
     }
 
     /// Visits solutions iteratively until the visitor returns false or search is exhausted.
-    pub fn visit_solutions_iterative<F>(puzzle: ClassicPuzzle, visit: F)
+    pub fn visit_solutions_iterative<F>(puzzle: ClassicPuzzle, mut visit: F)
     where
         F: FnMut(&ClassicGrid) -> bool,
     {
-        ClassicSearch::from_grid(puzzle.grid).visit_solutions_iterative(visit);
+        Puzzle::from_validated_givens(puzzle.grid.0, ClassicRules)
+            .visit_solutions(|grid| visit(&ClassicGrid(*grid)));
     }
 
     /// Find all solutions iteratively.
