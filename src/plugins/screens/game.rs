@@ -158,10 +158,17 @@ fn game_header(title_and_seed: Option<(&'static str, String)>, elapsed: Duration
     };
     let timer_margin = UiRect::left(timer_left_margin);
     let title = title_and_seed.map(|(title, seed)| bsn_list! { @title_seed_group(title, seed) });
-    let timer = GameTimerText {
-        displayed_seconds: elapsed.as_secs(),
+    let seconds = elapsed.as_secs();
+    let timer_label = format_game_time(seconds);
+    let timer = bsn! {
+        GameTimerText { displayed_seconds: seconds }
+        Text(timer_label)
     };
-    let timer_label = format_game_time(timer.displayed_seconds);
+    #[cfg(all(target_family = "wasm", feature = "browser-test-ui"))]
+    let timer = {
+        let control = super::super::test_ui::UiControl::GameTimer;
+        bsn! { @timer control }
+    };
 
     bsn! {
         GameHeader
@@ -191,8 +198,7 @@ fn game_header(title_and_seed: Option<(&'static str, String)>, elapsed: Duration
                 flex_shrink: 0.0,
             }
             Children [
-                timer
-                Text(timer_label)
+                @timer
                 TextFont { font_size: FontSize::Rem(1.4) }
                 TextLayout { justify: Justify::Right }
                 ThemedTextColor
