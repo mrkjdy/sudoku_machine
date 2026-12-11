@@ -10,9 +10,11 @@ pub mod classic;
 pub mod full_kropki;
 pub mod knight;
 mod model;
+mod session;
 mod solver;
 
 pub use model::{Puzzle, PuzzleError, PuzzleRules};
+pub use session::{ClassicDefinition, GameSession};
 
 pub type CellCoords = (u8, u8, u8);
 pub type CellIndex = u8;

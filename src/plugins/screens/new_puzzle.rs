@@ -18,11 +18,12 @@ use crate::{
     },
     plugins::keyboard_navigation::MenuTarget,
     plugins::nav::{NAV_BUTTON_HEIGHT, NAV_BUTTON_INSET, NAV_BUTTON_WIDTH},
-    puzzles::PuzzleType,
+    plugins::puzzles::ActiveGame,
+    puzzles::{GameSession, PuzzleType},
     utility::seed::SeedRng,
 };
 
-use super::{PuzzleSettings, ScreenState, MENU_CONTROL_MIN_HEIGHT};
+use super::{ScreenState, MENU_CONTROL_MIN_HEIGHT};
 
 const FORM_MAX_WIDTH: Val = Val::Rem(34.0);
 const BODY_FONT_SIZE: FontSize = FontSize::Rem(1.0);
@@ -225,20 +226,21 @@ fn start_puzzle(
     dropdown: Single<&DropdownContainer, With<PuzzleTypeDropdown>>,
     mut seed_input: Single<&mut EditableText, With<SeedTextInput>>,
     mut edits: TextInputEdits,
-    mut puzzle_settings: ResMut<PuzzleSettings>,
     mut next_screen_state: ResMut<NextState<ScreenState>>,
+    mut commands: Commands,
 ) {
     if !matches!(*next_screen_state, NextState::Unchanged) || !edits.apply(&mut seed_input) {
         return;
     }
 
-    puzzle_settings.puzzle_type = PuzzleType::try_from(dropdown.selected).unwrap();
+    let puzzle_type = PuzzleType::try_from(dropdown.selected).unwrap();
     let seed = seed_input.value().to_string();
-    puzzle_settings.seed = if seed.is_empty() {
+    let seed = if seed.is_empty() {
         rand::rng().gen_seed()
     } else {
         seed
     };
+    commands.insert_resource(ActiveGame(GameSession::from_seed(puzzle_type, seed)));
     next_screen_state.set(ScreenState::Game);
 }
 
@@ -248,7 +250,6 @@ mod tests {
     use crate::plugins::common::bundles::text_input::TextInput;
     use crate::plugins::common::theme::{button::themed_button_plugin, focus::focus_plugin, Theme};
     use crate::plugins::keyboard_navigation::keyboard_navigation_plugin;
-    use crate::puzzles::classic::puzzle::ClassicPuzzle;
     use bevy::{
         asset::AssetPlugin,
         input::{
@@ -288,7 +289,6 @@ mod tests {
             new_puzzle_menu_plugin,
         ))
         .insert_state(ScreenState::NewPuzzle)
-        .init_resource::<PuzzleSettings>()
         .init_resource::<Theme>()
         .init_resource::<UiScale>()
         .add_systems(
@@ -443,7 +443,7 @@ mod tests {
                 app.world().resource::<State<ScreenState>>().get(),
                 &ScreenState::Game
             );
-            assert_eq!(app.world().resource::<PuzzleSettings>().seed, expected_seed);
+            assert_eq!(app.world().resource::<ActiveGame>().seed(), expected_seed);
         }
     }
 
@@ -556,7 +556,6 @@ mod tests {
             InputFocusPlugin,
             keyboard_navigation_plugin,
         ))
-        .init_resource::<PuzzleSettings>()
         .init_resource::<crate::plugins::common::clipboard::ClipboardResource>()
         .init_resource::<NextState<ScreenState>>()
         .insert_resource(State::new(ScreenState::NewPuzzle));
@@ -572,19 +571,17 @@ mod tests {
         ));
         let seed_input = world.spawn((SeedTextInput, TextInput)).id();
         world.trigger(Activate { entity: start });
+        world.flush();
 
-        let seed = &app.world().resource::<PuzzleSettings>().seed;
+        let session = app.world().resource::<ActiveGame>();
+        let seed = session.seed();
         assert_eq!(seed.len(), 16);
         assert!(seed.bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert!(matches!(
             app.world().resource::<NextState<ScreenState>>(),
             NextState::Pending(ScreenState::Game)
         ));
-        let puzzle = ClassicPuzzle::from_seed(seed);
-        assert_eq!(
-            ClassicPuzzle::count_solutions_bounded_iterative(puzzle, 2),
-            1
-        );
+        assert_eq!(session.definition().unwrap().count_solutions_bounded(2), 1);
 
         let world = app.world_mut();
         world.resource_mut::<NextState<ScreenState>>().reset();
@@ -621,7 +618,7 @@ mod tests {
             window,
         });
         app.update();
-        assert_eq!(app.world().resource::<PuzzleSettings>().seed, "Random...");
+        assert_eq!(app.world().resource::<ActiveGame>().seed(), "Random...");
 
         for (focus, keys) in [
             (
@@ -644,7 +641,7 @@ mod tests {
             world
                 .resource_mut::<InputFocus>()
                 .set(focus, bevy::input_focus::FocusCause::Navigated);
-            world.resource_mut::<PuzzleSettings>().seed.clear();
+            world.remove_resource::<ActiveGame>();
             if focus == seed_input {
                 *world.get_mut::<EditableText>(seed_input).unwrap() = EditableText::default();
                 world.write_message(KeyboardInput {
@@ -669,7 +666,7 @@ mod tests {
             }
             app.update();
             let world = app.world();
-            assert_eq!(world.resource::<PuzzleSettings>().seed, "Random...");
+            assert_eq!(world.resource::<ActiveGame>().seed(), "Random...");
             assert_eq!(
                 world.get::<EditableText>(seed_input).unwrap().value(),
                 "Random..."

@@ -8,9 +8,11 @@ use bevy::{
         pointer::{PointerAction, PointerButton, PointerId, PointerInput},
     },
     prelude::*,
+    ui::InteractionDisabled,
 };
 
 use super::button::ActionButton;
+use crate::plugins::screens::ScreenState;
 
 /// A control that can receive focus from a primary pointer press.
 #[derive(Component, Default)]
@@ -62,12 +64,18 @@ pub fn focus_plugin(app: &mut App) {
 pub(in crate::plugins) fn request_pointer_focus(
     inputs: Option<Res<Messages<PointerInput>>>,
     hover_map: Option<Res<HoverMap>>,
+    screen: Option<Res<State<ScreenState>>>,
     mut input_cursor: Local<MessageCursor<PointerInput>>,
     mut commands: Commands,
 ) {
     let (Some(inputs), Some(hover_map)) = (inputs, hover_map) else {
         return;
     };
+    if screen.as_deref().map(State::get) == Some(&ScreenState::Game) {
+        // The ordered Game router has already applied these presses.
+        input_cursor.clear(&inputs);
+        return;
+    }
     // Resolve focus before picking observers activate buttons. The dropdown can
     // then move focus to its selected item before the keyboard router runs.
     for input in input_cursor.read(&inputs) {
@@ -110,7 +118,7 @@ pub(in crate::plugins) fn request_pointer_focus(
 
 fn acquire_pointer_focus(
     mut request: On<AcquireFocus>,
-    focusable: Query<(), With<PointerFocusable>>,
+    focusable: Query<(), (With<PointerFocusable>, Without<InteractionDisabled>)>,
     mut input_focus: ResMut<InputFocus>,
 ) {
     let target = request.focused_entity;

@@ -7,13 +7,16 @@ use bevy::{
     ui::FocusPolicy,
 };
 
-use crate::plugins::{
-    common::theme::{
-        focus::{FocusOutline, PointerFocusable},
-        node::{ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
-        text::{ThemedFontWeight, ThemedTextColor},
+use crate::{
+    plugins::{
+        common::theme::{
+            focus::{FocusOutline, PointerFocusable},
+            node::{ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
+            text::{ThemedFontWeight, ThemedTextColor},
+        },
+        puzzles::ActiveGame,
     },
-    puzzles::GamePuzzle,
+    puzzles::{classic::grid::NUM_ROWS, Grid},
 };
 
 #[derive(Default, Clone)]
@@ -187,7 +190,8 @@ impl From<bool> for PuzzleCellKind {
 }
 
 pub(in crate::plugins) fn sync_puzzle_cell_values(
-    puzzle: Res<GamePuzzle>,
+    session: Res<ActiveGame>,
+    mut previous_entries: Local<Grid<NUM_ROWS, NUM_ROWS>>,
     mut cells: Query<
         (
             &PuzzleCellPosition,
@@ -199,12 +203,20 @@ pub(in crate::plugins) fn sync_puzzle_cell_values(
     >,
     mut values: Query<&mut Text, With<PuzzleCellValue>>,
 ) {
+    if *previous_entries == *session.entries() {
+        return;
+    }
     for (&position, &kind, children, mut accessible) in &mut cells {
+        if previous_entries[position.row][position.col]
+            == session.entries()[position.row][position.col]
+        {
+            continue;
+        }
         let Some(value_entity) = children.iter().find(|child| values.contains(*child)) else {
             continue;
         };
         let mut text = values.get_mut(value_entity).unwrap();
-        let value = puzzle
+        let value = session
             .value(position.row, position.col)
             .map(|digit| digit.to_string())
             .unwrap_or_default();
@@ -213,6 +225,7 @@ pub(in crate::plugins) fn sync_puzzle_cell_values(
             update_accessible_value(&mut accessible.0, position, kind, &text.0);
         }
     }
+    *previous_entries = *session.entries();
 }
 
 pub(in crate::plugins) fn remember_focused_cell(

@@ -226,13 +226,17 @@ pub fn clipboard_plugin(app: &mut App) {
 #[cfg(all(test, target_family = "wasm"))]
 mod tests {
     use super::*;
-    use crate::plugins::{
-        common::{
-            bundles::text_input::{text_input_bundle, text_input_plugin, TextInput},
-            theme::{focus::focus_plugin, Theme},
+    use crate::{
+        plugins::{
+            common::{
+                bundles::text_input::{text_input_bundle, text_input_plugin, TextInput},
+                theme::{focus::focus_plugin, Theme},
+            },
+            nav::SeedButton,
+            puzzles::ActiveGame,
+            screens::{screen_plugin, ScreenState},
         },
-        nav::SeedButton,
-        screens::{screen_plugin, PuzzleSettings, ScreenState},
+        puzzles::{GameSession, PuzzleType},
     };
     use bevy::{
         asset::AssetPlugin,
@@ -435,7 +439,7 @@ mod tests {
             app.world().resource::<State<ScreenState>>().get(),
             &ScreenState::NewPuzzle
         );
-        assert!(app.world().resource::<PuzzleSettings>().seed.is_empty());
+        assert!(!app.world().contains_resource::<ActiveGame>());
 
         read.resolve("P");
         JsFuture::from(next_browser_task()).await.unwrap();
@@ -448,7 +452,7 @@ mod tests {
             app.world().resource::<State<ScreenState>>().get(),
             &ScreenState::Game
         );
-        assert_eq!(app.world().resource::<PuzzleSettings>().seed, "axPb");
+        assert_eq!(app.world().resource::<ActiveGame>().seed(), "axPb");
     }
 
     #[wasm_bindgen_test]
@@ -574,10 +578,10 @@ mod tests {
         ))
         .insert_state(ScreenState::Game)
         .add_plugins(screen_plugin)
-        .insert_resource(PuzzleSettings {
-            seed: "game-seed".into(),
-            ..default()
-        });
+        .insert_resource(ActiveGame(GameSession::from_seed(
+            PuzzleType::Classic,
+            "game-seed".into(),
+        )));
         let world = app.world_mut();
         world.run_schedule(StateTransition);
         let copy = world

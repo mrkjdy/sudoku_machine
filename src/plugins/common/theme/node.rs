@@ -1,4 +1,4 @@
-use bevy::{input_focus::InputFocus, prelude::*};
+use bevy::{input_focus::InputFocus, prelude::*, ui::InteractionDisabled};
 
 use super::{button::ThemedButton, focus::FocusOutline, Theme};
 
@@ -26,6 +26,18 @@ type ThemedBorderQuery<'w, 's> = Query<
         Has<ThemedBorderRect>,
     ),
     Or<(With<ThemedBorderRadius>, With<ThemedBorderRect>)>,
+>;
+
+type ThemedBorderColorQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static mut BorderColor,
+        Option<&'static FocusOutline>,
+        Has<InteractionDisabled>,
+    ),
+    With<ThemedBorderColor>,
 >;
 
 pub fn themed_node_plugin(app: &mut App) {
@@ -90,25 +102,19 @@ fn themed_background_color_added_system(
 fn themed_border_color_system(
     theme: Res<Theme>,
     input_focus: Res<InputFocus>,
-    mut border_color_query: Query<(
-        Entity,
-        &mut BorderColor,
-        Option<&FocusOutline>,
-        Ref<ThemedBorderColor>,
-    )>,
+    mut border_color_query: ThemedBorderColorQuery,
 ) {
-    let refresh_all = theme.is_changed() || input_focus.is_changed();
-    for (entity, mut border_color, focus_outline, themed_border) in &mut border_color_query {
-        if refresh_all || themed_border.is_added() {
-            let color = if input_focus.get() == Some(entity) {
-                focus_outline
-                    .and_then(|outline| outline.focused)
-                    .unwrap_or(theme.button_pressed_background.0)
-            } else {
-                focus_outline.map_or(theme.border_color, |outline| outline.normal)
-            };
-            *border_color = BorderColor::all(color);
-        }
+    for (entity, mut border_color, focus_outline, disabled) in &mut border_color_query {
+        let color = if disabled {
+            theme.disabled_border_color
+        } else if input_focus.get() == Some(entity) {
+            focus_outline
+                .and_then(|outline| outline.focused)
+                .unwrap_or(theme.button_pressed_background.0)
+        } else {
+            focus_outline.map_or(theme.border_color, |outline| outline.normal)
+        };
+        border_color.set_if_neq(BorderColor::all(color));
     }
 }
 
