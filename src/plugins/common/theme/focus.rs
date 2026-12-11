@@ -8,6 +8,7 @@ use bevy::{
         pointer::{PointerAction, PointerButton, PointerId, PointerInput},
     },
     prelude::*,
+    ui::InteractionDisabled,
 };
 
 use super::button::ActionButton;
@@ -110,7 +111,7 @@ pub(in crate::plugins) fn request_pointer_focus(
 
 fn acquire_pointer_focus(
     mut request: On<AcquireFocus>,
-    focusable: Query<(), With<PointerFocusable>>,
+    focusable: Query<(), (With<PointerFocusable>, Without<InteractionDisabled>)>,
     mut input_focus: ResMut<InputFocus>,
 ) {
     let target = request.focused_entity;

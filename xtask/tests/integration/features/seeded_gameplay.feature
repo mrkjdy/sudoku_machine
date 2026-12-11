@@ -1,6 +1,8 @@
 Feature: Play a seeded puzzle
   Scenario: Continue a seeded puzzle after returning Home with Escape
     Given the game is open on Home
+    When I choose Continue
+    Then the Home screen is shown
     When I choose New Puzzle
     Then the New Puzzle screen is shown
     When I enter the seed "test"

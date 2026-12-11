@@ -42,6 +42,7 @@ pub(super) struct HomeMenu;
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub(super) enum MenuTarget {
     Home,
+    Continue,
     Back,
     PuzzleType,
     Seed,
@@ -309,7 +310,7 @@ fn route_window_events(
 #[derive(SystemParam)]
 struct KeyboardControls<'w, 's> {
     home_menu: Query<'w, 's, &'static Children, With<HomeMenu>>,
-    menu: Query<'w, 's, (Entity, &'static MenuTarget)>,
+    menu: Query<'w, 's, (Entity, &'static MenuTarget), Without<InteractionDisabled>>,
     dropdown: DropdownNavigation<'w, 's>,
     game: GameNavigation<'w, 's>,
     text: TextInputKeyboard<'w, 's>,
@@ -460,7 +461,10 @@ fn menu_target(
         Some(index) if previous => index.saturating_sub(1),
         Some(index) => (index + 1).min(last),
         None if *screen == ScreenState::Home && tab && previous => last,
-        None if *screen == ScreenState::Home && !tab && !previous => 1.min(last),
+        None if *screen == ScreenState::Home && !tab && !previous => targets
+            .iter()
+            .position(|(_, target)| **target != MenuTarget::Continue)
+            .unwrap_or(0),
         None if *screen == ScreenState::NewPuzzle
             && (key == KeyCode::ArrowUp || (tab && !previous)) =>
         {

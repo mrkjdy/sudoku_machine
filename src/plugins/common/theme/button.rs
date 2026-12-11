@@ -37,15 +37,25 @@ pub fn themed_button_plugin(app: &mut App) {
         .add_systems(Update, update_button_backgrounds)
         .add_systems(
             PostUpdate,
-            sync_button_accessible_labels.before(AccessibilitySystems::Update),
+            sync_button_accessibility.before(AccessibilitySystems::Update),
         );
 }
 
-fn sync_button_accessible_labels(
-    mut buttons: Query<(&Children, &mut AccessibilityNode), With<ThemedButton>>,
+fn sync_button_accessibility(
+    mut buttons: Query<
+        (&Children, &mut AccessibilityNode, Has<InteractionDisabled>),
+        With<ThemedButton>,
+    >,
     text: Query<&Text>,
 ) {
-    for (children, mut node) in &mut buttons {
+    for (children, mut node, disabled) in &mut buttons {
+        if disabled != node.is_disabled() {
+            if disabled {
+                node.set_disabled();
+            } else {
+                node.clear_disabled();
+            }
+        }
         // The legacy button used the last text child. This gives the hidden
         // Copy Seed label precedence over the displayed seed.
         let label = children
@@ -71,7 +81,12 @@ fn update_button_backgrounds(
     mut window_events: MessageReader<WindowEvent>,
     mut mouse_press_targets: Local<EntityHashSet>,
     mut buttons: Query<
-        (Entity, &Hovered, &mut BackgroundColor),
+        (
+            Entity,
+            &Hovered,
+            &mut BackgroundColor,
+            Has<InteractionDisabled>,
+        ),
         (With<ThemedButton>, With<ThemedBackgroundColor>),
     >,
 ) {
@@ -115,7 +130,11 @@ fn update_button_backgrounds(
     // still shows the pressed color for one frame, as legacy Interaction did.
     let quick_click_hits = mouse_hits
         .filter(|_| mouse_in_window && mouse_pressed_this_update && mouse_press == Some(false));
-    for (entity, hovered, mut background) in &mut buttons {
+    for (entity, hovered, mut background, disabled) in &mut buttons {
+        if disabled {
+            background.set_if_neq(BackgroundColor(Color::NONE));
+            continue;
+        }
         // Only current hits can be pressed. PointerState can retain entries for old touches.
         let pressed = quick_click_hits.is_some_and(|hits| hits.contains_key(&entity))
             || pointers

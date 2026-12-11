@@ -19,8 +19,10 @@ pub struct Theme {
     text_font_regular: Handle<Font>,
     text_font_bold: Handle<Font>,
     text_color: Color,
+    disabled_text_color: Color,
     border_rect: UiRect,
     border_color: Color,
+    disabled_border_color: Color,
     border_radius: BorderRadius,
     button_normal_background: BackgroundColor, // (not hovered or pressed)
     pub(in crate::plugins) button_hovered_background: BackgroundColor,
@@ -35,8 +37,10 @@ impl Theme {
             text_font_regular,
             text_font_bold,
             text_color: Color::srgb(1.0, 1.0, 1.0),
+            disabled_text_color: Color::srgb_u8(139, 148, 158),
             border_rect: UiRect::all(Val::Px(2.0)),
             border_color: Color::srgb_u8(48, 54, 61), // #30363D
+            disabled_border_color: Color::srgb_u8(40, 46, 54),
             border_radius: BorderRadius::all(Val::Px(6.0)),
             button_normal_background: BackgroundColor(Color::srgb_u8(21, 26, 35)), // #151A23
             button_hovered_background: BackgroundColor(Color::srgb(0.25, 0.25, 0.25)),
@@ -51,8 +55,10 @@ impl Theme {
             text_font_regular,
             text_font_bold,
             text_color: Color::srgb(0.0, 0.0, 0.0),
+            disabled_text_color: Color::srgb_u8(104, 111, 120),
             border_rect: UiRect::all(Val::Px(2.0)),
             border_color: Color::srgb(0.1, 0.1, 0.1),
+            disabled_border_color: Color::srgb_u8(203, 208, 214),
             border_radius: BorderRadius::all(Val::Px(6.0)),
             button_normal_background: BackgroundColor(Color::srgb(1.0, 1.0, 1.0)),
             button_hovered_background: BackgroundColor(Color::srgb(0.75, 0.75, 0.75)),

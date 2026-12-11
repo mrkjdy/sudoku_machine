@@ -178,8 +178,7 @@ mod tests {
         let enter = (KeyCode::Enter, Key::Enter);
         let escape = (KeyCode::Escape, Key::Escape);
 
-        assert_focused_label(press(&mut app, window, &up), "Continue");
-        assert_focused_label(press(&mut app, window, &down), "New Puzzle");
+        assert_focused_label(press(&mut app, window, &up), "New Puzzle");
         assert_focused_label(press(&mut app, window, &down), "History");
         assert_screen(press(&mut app, window, &enter), ScreenState::History);
         assert_focused_label(press(&mut app, window, &down), "Back");
@@ -226,6 +225,8 @@ mod tests {
         press(&mut app, window, &escape);
         app.update();
         assert_screen(app.world(), ScreenState::Home);
+        assert_focused_label(press(&mut app, window, &up), "Continue");
+        assert_screen(press(&mut app, window, &enter), ScreenState::Game);
     }
 
     fn press<'a>(app: &'a mut App, window: Entity, key: &(KeyCode, Key)) -> &'a World {

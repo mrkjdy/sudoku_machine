@@ -1,6 +1,6 @@
-use bevy::{prelude::*, text::TextCursorStyle};
+use bevy::{prelude::*, text::TextCursorStyle, ui::InteractionDisabled};
 
-use super::Theme;
+use super::{button::ThemedButton, Theme};
 
 #[derive(Component, Default, Clone, Copy)]
 #[require(TextFont)]
@@ -47,19 +47,22 @@ fn themed_font_change_system(
 
 fn themed_text_color_system(
     theme: Res<Theme>,
-    mut query: Query<(
-        Ref<ThemedTextColor>,
-        &mut TextColor,
-        Option<&mut TextCursorStyle>,
-    )>,
+    disabled_buttons: Query<(), (With<ThemedButton>, With<InteractionDisabled>)>,
+    mut colors: Query<(&mut TextColor, Option<&ChildOf>), With<ThemedTextColor>>,
+    mut cursors: Query<(Ref<ThemedTextColor>, &mut TextCursorStyle), With<TextColor>>,
 ) {
-    for (themed, mut text_color, cursor) in &mut query {
+    for (mut text_color, parent) in &mut colors {
+        let color = if parent.is_some_and(|parent| disabled_buttons.contains(parent.parent())) {
+            theme.disabled_text_color
+        } else {
+            theme.text_color
+        };
+        text_color.set_if_neq(TextColor(color));
+    }
+    for (themed, mut cursor) in &mut cursors {
         if theme.is_changed() || themed.is_added() {
-            text_color.0 = theme.text_color;
-            if let Some(mut cursor) = cursor {
-                cursor.color = theme.text_color;
-                cursor.selection_color = theme.button_pressed_background.0.with_alpha(0.35);
-            }
+            cursor.color = theme.text_color;
+            cursor.selection_color = theme.button_pressed_background.0.with_alpha(0.35);
         }
     }
 }
