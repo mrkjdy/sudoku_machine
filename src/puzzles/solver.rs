@@ -1,4 +1,8 @@
 use arrayvec::ArrayVec;
+use rand::{
+    seq::{IteratorRandom, SliceRandom},
+    Rng,
+};
 
 use crate::utility::{element_set::ElementSet, priority_queue::ArrayPriorityQueue};
 
@@ -7,8 +11,14 @@ use super::{
     CellIndex, Grid, PuzzleRules,
 };
 
-type CandidateQueue = ArrayPriorityQueue<ElementSet, { MAX_SIDE * MAX_SIDE }>;
-type CandidateChange = (CellIndex, ElementSet);
+const MAX_CELLS: usize = MAX_SIDE * MAX_SIDE;
+type CandidateQueue = ArrayPriorityQueue<ElementSet, MAX_CELLS>;
+
+struct CandidateChange {
+    cell: CellIndex,
+    previous: ElementSet,
+    narrowed: ElementSet,
+}
 
 struct Frame {
     cell: CellIndex,
@@ -49,7 +59,6 @@ pub(super) fn visit_solutions<R: PuzzleRules<N>, const N: usize>(
         };
 
         if !propagate(&mut queue, rules, frame.cell, digit, &mut undo) {
-            restore_candidates(&mut queue, &mut undo, frame.undo_start);
             continue;
         }
 
@@ -61,6 +70,68 @@ pub(super) fn visit_solutions<R: PuzzleRules<N>, const N: usize>(
             return;
         }
     }
+}
+
+/// Finds a complete board using random choices and the same candidate queue as the solver.
+pub(super) fn fill_from_rng<R: PuzzleRules<N>, const N: usize>(
+    rules: &R,
+    rng: &mut impl Rng,
+) -> Option<Grid<N, N>> {
+    struct Placement {
+        cell: CellIndex,
+        remaining: ElementSet,
+        undo_start: usize,
+    }
+
+    let mut board = [[None; N]; N];
+    let mut queue = initial_queue(&board, rules);
+    let mut stack: ArrayVec<Placement, MAX_CELLS> = ArrayVec::new();
+    let mut undo = Vec::with_capacity(queue.len());
+
+    // Classic used to shuffle these cells before reinserting them at equal priority.
+    // Reinsertion left the queue order intact, so keep the shuffle's RNG draws.
+    let mut cells: ArrayVec<CellIndex, MAX_CELLS> =
+        (0..N * N).map(|index| index as CellIndex).collect();
+    cells.shuffle(rng);
+
+    while let Some((index, mut candidates)) = queue.pop() {
+        let cell = index as CellIndex;
+        let (row, col) = cell_position::<N>(cell);
+        if let Some(digit) = candidates.iter().choose(rng) {
+            candidates.remove(digit);
+            let undo_start = undo.len();
+            if propagate(&mut queue, rules, cell, digit, &mut undo) {
+                board[row][col] = Some(digit);
+                stack.push(Placement {
+                    cell,
+                    remaining: candidates,
+                    undo_start,
+                });
+            } else {
+                // Go through the queue again on a retry to preserve its tie order.
+                queue.insert_unsafe((index, candidates));
+            }
+        } else {
+            let previous = stack.pop()?;
+            let (prev_row, prev_col) = cell_position::<N>(previous.cell);
+            board[prev_row][prev_col] = None;
+            restore_candidates(&mut queue, &mut undo, previous.undo_start);
+
+            let restored =
+                rules
+                    .affected_cells(cell)
+                    .fold(ElementSet::from(1..=N as u8), |domain, peer| {
+                        let (r, c) = cell_position::<N>(peer);
+                        match board[r][c] {
+                            Some(digit) => rules.restrict_candidates(peer, digit, cell, domain),
+                            None => domain,
+                        }
+                    });
+            queue.insert_unsafe((index, restored));
+            queue.insert_unsafe((usize::from(previous.cell), previous.remaining));
+        }
+    }
+    Some(board)
 }
 
 fn initial_queue<R: PuzzleRules<N>, const N: usize>(
@@ -132,24 +203,33 @@ fn propagate<R: PuzzleRules<N>, const N: usize>(
     digit: u8,
     undo: &mut Vec<CandidateChange>,
 ) -> bool {
+    let start = undo.len();
     for peer in rules.affected_cells(cell) {
         let index = usize::from(peer);
         if let Some(&previous) = queue.get_priority_unsafe(index) {
             let narrowed = rules.restrict_candidates(cell, digit, peer, previous);
             if narrowed.is_empty() {
+                undo.truncate(start);
                 return false;
             }
             if narrowed.len() < previous.len() {
-                undo.push((peer, previous));
-                queue.insert_unsafe((index, narrowed));
+                undo.push(CandidateChange {
+                    cell: peer,
+                    previous,
+                    narrowed,
+                });
             }
         }
+    }
+    // A rejected placement must leave the queue, including ties, as it was.
+    for change in &undo[start..] {
+        queue.insert_unsafe((usize::from(change.cell), change.narrowed));
     }
     true
 }
 
 fn restore_candidates(queue: &mut CandidateQueue, undo: &mut Vec<CandidateChange>, start: usize) {
-    for (peer, previous) in undo.drain(start..).rev() {
-        queue.insert_unsafe((usize::from(peer), previous));
+    for change in undo.drain(start..).rev() {
+        queue.insert_unsafe((usize::from(change.cell), change.previous));
     }
 }
