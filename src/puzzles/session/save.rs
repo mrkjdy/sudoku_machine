@@ -90,6 +90,9 @@ impl GameSession {
         let SavedPuzzle::Classic { givens, entries } = puzzle;
         let classic = ClassicDefinition::new(givens, ClassicRules)
             .map_err(SessionSaveError::InvalidGivens)?;
+        if classic.count_solutions_bounded(1) == 0 {
+            return Err(SessionSaveError::InvalidGivens(PuzzleError::NoSolution));
+        }
         let mut session = Self {
             puzzle_type: PuzzleType::Classic,
             seed,

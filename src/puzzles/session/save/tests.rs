@@ -137,6 +137,17 @@ fn rejects_invalid_givens_and_entries() {
 }
 
 #[test]
+fn rejects_consistent_givens_with_no_solution() {
+    let mut record: Value = serde_json::from_str(CLASSIC_V1).unwrap();
+    record["puzzle"]["givens"][0][3] = json!(2);
+
+    assert!(matches!(
+        GameSession::from_save_json(&record.to_string()),
+        Err(SessionSaveError::InvalidGivens(PuzzleError::NoSolution))
+    ));
+}
+
+#[test]
 fn advancing_restored_time_cannot_overflow() {
     let mut session = GameSession::from_save_json(CLASSIC_V1).unwrap();
     session.advance_time(Duration::MAX - session.elapsed());
