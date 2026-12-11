@@ -49,7 +49,7 @@ async fn main() -> Result<()> {
                 .run(cli, async move |artifacts| {
                     GameNative::launch(repo, &executable, &artifacts, headed)
                         .await
-                        .map(GameSession::Native)
+                        .map(|game| GameSession::Native(Box::new(game)))
                 })
                 .await
         }

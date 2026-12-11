@@ -8,7 +8,7 @@ use thirtyfour::prelude::*;
 use tokio::time::{sleep, timeout};
 use xtask::{wasm::browser_integration::BrowserSessionConfig, Result};
 
-use crate::game_ui::{wait_for_ui, Game, TargetBounds, CONTROL, POLL_INTERVAL, TEXT, UI_TIMEOUT};
+use crate::game_ui::{wait_for_ui, Game, TargetBounds, CONTROL, POLL_INTERVAL, UI_TIMEOUT};
 
 #[derive(PartialEq)]
 struct TargetLocation {
@@ -77,17 +77,16 @@ impl GameBrowser {
         self.mock_clipboard_reads(None).await
     }
 
-    pub(super) async fn reopen_game(&self) -> Result<()> {
+    pub(crate) async fn reopen_game(&self) -> Result<()> {
         let original = self.driver.window().await?;
         let replacement = self.driver.new_tab().await?;
         self.driver.switch_to_window(original).await?;
         self.driver.close_window().await?;
         self.driver.switch_to_window(replacement).await?;
-        self.open().await?;
-        self.wait_for_screen("Home").await
+        self.open().await
     }
 
-    pub(super) async fn corrupt_save(&self) -> Result<()> {
+    pub(crate) async fn corrupt_save(&self) -> Result<()> {
         self.driver
             .execute(
                 "localStorage.setItem('sudoku-machine.active-game', '{');",
@@ -95,34 +94,6 @@ impl GameBrowser {
             )
             .await?;
         Ok(())
-    }
-
-    pub(super) async fn wait_for_continue_disabled(&self) -> Result<()> {
-        wait_for_ui("disabled Continue button", json!(true), async || {
-            let buttons = self
-                .query(
-                    &[CONTROL],
-                    &["bevy_ui::interaction_states::InteractionDisabled"],
-                )
-                .await?;
-            Ok(json!(buttons
-                .iter()
-                .any(|row| row["components"][CONTROL] == "Continue")))
-        })
-        .await
-    }
-
-    pub(super) async fn game_time(&self) -> Result<u64> {
-        let rows = self.query(&[CONTROL, TEXT], &[]).await?;
-        let label = rows
-            .iter()
-            .find(|row| row["components"][CONTROL] == "GameTimer")
-            .and_then(|row| row["components"][TEXT].as_str())
-            .ok_or("The game timer is missing")?;
-        let (minutes, seconds) = label
-            .split_once(':')
-            .ok_or("Expected minutes and seconds")?;
-        Ok(minutes.parse::<u64>()? * 60 + seconds.parse::<u64>()?)
     }
 
     async fn mock_clipboard_reads(&self, text: Option<&str>) -> Result<()> {

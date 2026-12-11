@@ -1,6 +1,5 @@
-@browser
 Feature: Continue a saved puzzle after closing the game
-  Scenario: Restore the board and timer after closing the game tab
+  Scenario: Restore the board and timer after closing the game
     Given the New Puzzle screen is open
     When I enter the seed "test"
     And I choose Start
@@ -35,10 +34,10 @@ Feature: Continue a saved puzzle after closing the game
     Then the Game screen is shown
     And row 1, column 2 is empty
 
-  Scenario: Keep Continue disabled when the browser save is missing or corrupt
+  Scenario: Keep Continue disabled when the save is missing or corrupt
     Given the game is open on Home
     Then Continue is disabled
-    When the browser save is corrupted
+    When the save is corrupted
     And I close and reopen the game
     Then Continue is disabled
     When I choose New Puzzle

@@ -164,7 +164,10 @@ fn game_header(title_and_seed: Option<(&'static str, String)>, elapsed: Duration
         GameTimerText { displayed_seconds: seconds }
         Text(timer_label)
     };
-    #[cfg(all(target_family = "wasm", feature = "browser-test-ui"))]
+    #[cfg(any(
+        all(target_family = "wasm", feature = "browser-test-ui"),
+        all(not(target_family = "wasm"), feature = "native-test-ui"),
+    ))]
     let timer = {
         let control = super::super::test_ui::UiControl::GameTimer;
         bsn! { @timer control }

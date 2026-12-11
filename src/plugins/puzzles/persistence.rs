@@ -1,7 +1,6 @@
 use std::time::Duration;
 
-use bevy::prelude::*;
-use web_sys::Storage;
+use bevy::{app::OnAppExitSystems, prelude::*};
 
 use super::ActiveGame;
 use crate::{
@@ -12,12 +11,26 @@ use crate::{
     },
 };
 
-const SAVE_KEY: &str = "sudoku-machine.active-game";
+#[cfg(target_family = "wasm")]
+mod browser;
+#[cfg(not(target_family = "wasm"))]
+mod native;
 
-pub fn browser_save_plugin(app: &mut App) {
+#[cfg(target_family = "wasm")]
+use browser::SaveStorage;
+#[cfg(not(target_family = "wasm"))]
+use native::SaveStorage;
+
+pub fn persistence_plugin(app: &mut App) {
+    let Some(storage) = SaveStorage::new() else {
+        return;
+    };
     // Home's initial OnEnter runs before PreStartup and reads ActiveGame.
-    restore_save(app.world_mut());
-    app.add_systems(Last, save_active_game);
+    if let Some(json) = storage.load() {
+        restore_save(app.world_mut(), &json);
+    }
+    app.insert_resource(storage)
+        .add_systems(Last, save_active_game.in_set(OnAppExitSystems));
 }
 
 #[derive(Resource)]
@@ -46,7 +59,7 @@ impl SaveCheckpoint {
     ) -> bool {
         let elapsed = session.elapsed();
         // While playing, save when the displayed second advances. Save the exact
-        // duration when paused or when a replacement resets the timer.
+        // duration when paused, on exit, or when a replacement resets the timer.
         let same_time = self.elapsed == elapsed
             || (playing && self.elapsed < elapsed && self.elapsed.as_secs() == elapsed.as_secs());
         same_time
@@ -56,15 +69,8 @@ impl SaveCheckpoint {
     }
 }
 
-fn storage() -> Option<Storage> {
-    web_sys::window()?.local_storage().ok().flatten()
-}
-
-fn restore_save(world: &mut World) {
-    let Some(json) = storage().and_then(|storage| storage.get_item(SAVE_KEY).ok().flatten()) else {
-        return;
-    };
-    let Ok(session) = GameSession::from_save_json(&json) else {
+fn restore_save(world: &mut World, json: &str) {
+    let Ok(session) = GameSession::from_save_json(json) else {
         return;
     };
     if let Some(puzzle) = session.definition() {
@@ -75,9 +81,11 @@ fn restore_save(world: &mut World) {
 
 fn save_active_game(
     mut commands: Commands,
+    storage: Res<SaveStorage>,
     active_game: Option<Res<ActiveGame>>,
     screen: Res<State<ScreenState>>,
     checkpoint: Option<Res<SaveCheckpoint>>,
+    mut exits: MessageReader<AppExit>,
 ) {
     let Some(session) = active_game.as_deref() else {
         return;
@@ -86,16 +94,14 @@ fn save_active_game(
         return;
     };
     let givens = puzzle.givens();
-    let playing = *screen.get() == ScreenState::Game;
+    let playing = *screen.get() == ScreenState::Game && exits.read().next().is_none();
     if checkpoint.is_some_and(|saved| saved.matches(session, givens, playing)) {
         return;
     }
-    if let Some(storage) = storage() {
-        if let Ok(json) = session.to_save_json() {
-            let _ = storage.set_item(SAVE_KEY, &json);
-        }
+    if let Ok(json) = session.to_save_json() {
+        storage.save(&json);
     }
     // Remember the attempt even when storage is unavailable. Retry on the next
-    // change instead of calling into browser storage every frame.
+    // change instead of trying to write every frame.
     commands.insert_resource(SaveCheckpoint::new(session, givens));
 }
