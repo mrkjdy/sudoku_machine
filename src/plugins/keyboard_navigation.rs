@@ -1,7 +1,11 @@
 use bevy::{
     camera::NormalizedRenderTarget,
     ecs::{message::MessageCursor, system::SystemParam},
-    input::{keyboard::KeyboardInput, touch::TouchPhase, ButtonState, InputSystems},
+    input::{
+        keyboard::{Key, KeyboardInput},
+        touch::TouchPhase,
+        ButtonState, InputSystems,
+    },
     input_focus::{process_recorded_focus_changes, FocusCause, InputFocus, InputFocusSystems},
     picking::{
         events::pointer_events,
@@ -19,10 +23,7 @@ use super::{
     common::{
         bundles::{
             dropdown::DropdownNavigation,
-            puzzle_cell::{
-                PuzzleCell, PuzzleCellBoard, PuzzleCellEdited, PuzzleCellKeyboard,
-                PuzzleCellPosition,
-            },
+            puzzle_cell::{PuzzleCell, PuzzleCellBoard, PuzzleCellPosition},
             text_input::{route_ime, TextInputKeyboard},
         },
         theme::{
@@ -31,6 +32,7 @@ use super::{
         },
     },
     nav::{PauseButton, SeedButton},
+    puzzles::GamePuzzle,
     screens::ScreenState,
 };
 
@@ -74,7 +76,6 @@ impl Plugin for KeyboardNavigationPlugin {
             .add_message::<Ime>()
             .add_message::<WindowEvent>()
             .add_message::<EscapeNavigation>()
-            .add_message::<PuzzleCellEdited>()
             // The ordered router handles IME alongside keys, so each event is applied once.
             .configure_sets(PreUpdate, ImeSystems::HandleEvents.run_if(|| false))
             .add_systems(
@@ -309,7 +310,6 @@ struct KeyboardControls<'w, 's> {
     dropdown: DropdownNavigation<'w, 's>,
     game: GameNavigation<'w, 's>,
     text: TextInputKeyboard<'w, 's>,
-    cells: PuzzleCellKeyboard<'w, 's>,
     buttons: Query<'w, 's, (), (With<ActionButton>, Without<InteractionDisabled>)>,
     windows: Query<'w, 's, (), With<Window>>,
 }
@@ -398,7 +398,7 @@ fn route_key(
             .as_deref()
             .and_then(|board| board.last_focused_cell);
         if let Some(cell) = current.or(last) {
-            if controls.cells.edit(cell, &event.logical_key) && current.is_none() {
+            if controls.game.edit_cell(cell, &event.logical_key) && current.is_none() {
                 focus.set(cell, FocusCause::Navigated);
             }
         }
@@ -478,9 +478,29 @@ struct GameNavigation<'w, 's> {
     seed: Option<Single<'w, 's, Entity, With<SeedButton>>>,
     cells: Query<'w, 's, (Entity, &'static PuzzleCellPosition), With<PuzzleCell>>,
     board: Option<ResMut<'w, PuzzleCellBoard>>,
+    puzzle: Option<ResMut<'w, GamePuzzle>>,
 }
 
 impl GameNavigation<'_, '_> {
+    fn edit_cell(&mut self, cell: Entity, key: &Key) -> bool {
+        let value = match key {
+            Key::Character(text) => {
+                let mut chars = text.chars();
+                match (chars.next().and_then(|ch| ch.to_digit(10)), chars.next()) {
+                    (Some(digit), None) => Some(digit as u8),
+                    _ => return false,
+                }
+            }
+            Key::Backspace | Key::Delete => None,
+            _ => return false,
+        };
+        let (Some(puzzle), Ok((_, position))) = (self.puzzle.as_deref_mut(), self.cells.get(cell))
+        else {
+            return false;
+        };
+        puzzle.set_entry(position.row, position.col, value)
+    }
+
     fn target(
         &self,
         event: &KeyboardInput,

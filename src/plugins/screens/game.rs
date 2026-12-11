@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use bevy::{
-    ecs::{message::Messages, schedule::common_conditions::resource_exists},
+    ecs::schedule::common_conditions::{resource_exists, resource_exists_and_changed},
     input_focus::InputFocus,
     picking::{events::PointerState, hover::Hovered, pointer::PointerButton, Pickable},
     prelude::*,
@@ -12,7 +12,7 @@ use crate::{
     plugins::{
         common::{
             bundles::puzzle_cell::{
-                remember_focused_cell, PuzzleCell, PuzzleCellBoard, PuzzleCellEdited,
+                remember_focused_cell, sync_puzzle_cell_values, PuzzleCell, PuzzleCellBoard,
                 PuzzleCellKind, PuzzleCellPosition, PUZZLE_CELL_NEIGHBOR_HIGHLIGHT_COLOR,
             },
             clipboard::ClipboardResource,
@@ -30,15 +30,12 @@ use crate::{
             go_back, nav_button_bundle, PauseButton, SeedButton, NAV_BUTTON_HEIGHT,
             NAV_BUTTON_INSET, NAV_BUTTON_WIDTH,
         },
-        puzzles::classic::{classic_puzzle_bundle, fit_classic_digits, ClassicGridState},
-    },
-    puzzles::{
-        classic::{
-            grid::{ClassicGrid, NUM_COLS, NUM_ROWS},
-            puzzle::ClassicPuzzle,
+        puzzles::{
+            classic::{classic_puzzle_bundle, fit_classic_digits},
+            GamePuzzle,
         },
-        PuzzleMeta, PuzzleType,
     },
+    puzzles::{classic::ClassicRules, Puzzle, PuzzleType},
 };
 
 use super::{PuzzleSettings, ScreenState};
@@ -85,20 +82,21 @@ pub fn game_plugin(app: &mut App) {
     #[cfg(target_family = "wasm")]
     app.add_systems(PostUpdate, browser_accessibility::sync_board);
 
-    app.add_message::<PuzzleCellEdited>()
-        .add_systems(OnEnter(ScreenState::Game), game_setup)
+    app.add_systems(OnEnter(ScreenState::Game), game_setup)
         .add_systems(
             OnExit(ScreenState::Game),
-            (clear_classic_grid_state, clear_game_timer),
+            (clear_game_board, clear_game_timer),
         )
         .add_systems(
             Update,
             (
                 remember_focused_cell,
-                classic_puzzle_cell_apply_edit_system
+                sync_puzzle_cell_values
                     .run_if(in_state(ScreenState::Game))
-                    .run_if(resource_exists::<ClassicGridState>),
-                update_cell_backgrounds.run_if(in_state(ScreenState::Game)),
+                    .run_if(resource_exists_and_changed::<GamePuzzle>),
+                update_cell_backgrounds
+                    .run_if(in_state(ScreenState::Game))
+                    .run_if(resource_exists::<GamePuzzle>),
                 game_header_layout_system.run_if(in_state(ScreenState::Game)),
                 fit_classic_digits.run_if(in_state(ScreenState::Game)),
                 game_timer_system
@@ -112,14 +110,11 @@ pub fn game_plugin(app: &mut App) {
 fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
     commands.insert_resource(GameTimer::default());
 
-    let classic_grid = match puzzle_settings.puzzle_type {
-        PuzzleType::Classic => {
-            let puzzle = ClassicPuzzle::from_seed(&puzzle_settings.seed);
-            let grid = *puzzle.grid();
-            commands.insert_resource(ClassicGridState::new(grid));
-            commands.insert_resource(PuzzleCellBoard::new(NUM_ROWS, NUM_COLS));
-            Some(grid)
-        }
+    let classic = match puzzle_settings.puzzle_type {
+        PuzzleType::Classic => Some(
+            Puzzle::from_seed(&puzzle_settings.seed, ClassicRules)
+                .expect("Classic Sudoku rules admit a complete board"),
+        ),
         #[cfg(debug_assertions)]
         _ => None,
     };
@@ -140,12 +135,18 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
         ))
         .id();
 
-    let seed = classic_grid.as_ref().map(|_| puzzle_settings.seed.clone());
+    let title_and_seed = classic.as_ref().map(|_| {
+        (
+            puzzle_settings.puzzle_type.title(),
+            puzzle_settings.seed.clone(),
+        )
+    });
     commands
         .spawn(ChildOf(container_entity))
-        .apply_scene(game_header(seed));
+        .apply_scene(game_header(title_and_seed));
 
-    if let Some(grid) = classic_grid {
+    if let Some(puzzle) = classic {
+        let side = puzzle.side();
         commands
             .spawn((
                 Node {
@@ -160,14 +161,20 @@ fn game_setup(mut commands: Commands, puzzle_settings: Res<PuzzleSettings>) {
                 },
                 ChildOf(container_entity),
             ))
-            .with_child(classic_puzzle_bundle(grid));
+            .with_child(classic_puzzle_bundle(&puzzle));
+        commands.insert_resource(GamePuzzle::new(puzzle));
+        commands.insert_resource(PuzzleCellBoard::new(side, side));
     }
 }
 
-fn game_header(seed: Option<String>) -> impl Scene {
-    let timer_left_margin = if seed.is_some() { Val::ZERO } else { Val::Auto };
+fn game_header(title_and_seed: Option<(&'static str, String)>) -> impl Scene {
+    let timer_left_margin = if title_and_seed.is_some() {
+        Val::ZERO
+    } else {
+        Val::Auto
+    };
     let timer_margin = UiRect::left(timer_left_margin);
-    let title = seed.map(|seed| bsn_list! { @title_seed_group(seed) });
+    let title = title_and_seed.map(|(title, seed)| bsn_list! { @title_seed_group(title, seed) });
 
     bsn! {
         GameHeader
@@ -228,8 +235,7 @@ fn pause_button() -> impl Scene {
     }
 }
 
-fn title_seed_group(seed: String) -> impl Scene {
-    let title = ClassicPuzzle::title();
+fn title_seed_group(title: &'static str, seed: String) -> impl Scene {
     let seed_label = bsn! { Text(seed) };
     #[cfg(any(
         all(target_family = "wasm", feature = "browser-test-ui"),
@@ -293,9 +299,8 @@ fn title_seed_group(seed: String) -> impl Scene {
     }
 }
 
-fn clear_classic_grid_state(mut commands: Commands, mut edits: ResMut<Messages<PuzzleCellEdited>>) {
-    edits.clear();
-    commands.remove_resource::<ClassicGridState>();
+fn clear_game_board(mut commands: Commands) {
+    commands.remove_resource::<GamePuzzle>();
     commands.remove_resource::<PuzzleCellBoard>();
 }
 
@@ -418,17 +423,9 @@ fn seed_copy_feedback_system(
     }
 }
 
-fn classic_puzzle_cell_apply_edit_system(
-    mut events: MessageReader<PuzzleCellEdited>,
-    mut grid_state: ResMut<ClassicGridState>,
-) {
-    for event in events.read() {
-        grid_state.set(event.position.row, event.position.col, event.value);
-    }
-}
-
 fn update_cell_backgrounds(
     theme: Res<Theme>,
+    puzzle: Res<GamePuzzle>,
     focus: Res<InputFocus>,
     pointers: Option<Res<PointerState>>,
     positions: Query<&PuzzleCellPosition, With<PuzzleCell>>,
@@ -440,12 +437,10 @@ fn update_cell_backgrounds(
         &mut BackgroundColor,
     )>,
 ) {
-    let mut neighbors = [[false; NUM_COLS]; NUM_ROWS];
-    if let Some(position) = focus.get().and_then(|entity| positions.get(entity).ok()) {
-        for (row, col) in ClassicGrid::neighbor_positions(position.row, position.col) {
-            neighbors[row][col] = true;
-        }
-    }
+    let peers = focus
+        .get()
+        .and_then(|entity| positions.get(entity).ok())
+        .map(|position| puzzle.peer_mask(position.row, position.col));
 
     for (entity, position, kind, hovered, mut background) in &mut cells {
         // Picking tracks the original press target through drag, release, and cancel.
@@ -454,7 +449,9 @@ fn update_cell_backgrounds(
                 *button == PointerButton::Primary && state.pressing.contains_key(&entity)
             })
         });
-        let neighbor = neighbors[position.row][position.col];
+        let neighbor = peers
+            .as_ref()
+            .is_some_and(|peers| peers[position.row][position.col]);
         let color = match (*kind, pressed, hovered.get(), neighbor) {
             (PuzzleCellKind::Editable, true, _, _) => theme.button_pressed_background.0,
             (PuzzleCellKind::Editable, _, true, _) => theme.button_hovered_background.0,
@@ -476,6 +473,7 @@ mod tests {
         },
         nav::nav_plugin,
     };
+    use crate::puzzles::classic::grid::{NUM_COLS, NUM_ROWS};
     use accesskit::Role;
     use bevy::a11y::AccessibilityNode;
     use bevy::{
@@ -562,6 +560,7 @@ mod tests {
         };
 
         let world = app.world_mut();
+        let givens = *world.resource::<GamePuzzle>().definition().givens();
         let (board, rows) = world
             .query::<(&AccessibilityNode, &Children)>()
             .iter(world)
@@ -587,6 +586,10 @@ mod tests {
                 assert_eq!(node.role(), Role::GridCell);
                 assert_eq!(node.row_index(), Some(row_index));
                 assert_eq!(node.column_index(), Some(column_index));
+                let given = givens[row_index][column_index];
+                let value = given.map_or_else(|| "Empty".to_owned(), |digit| digit.to_string());
+                assert_eq!(node.value(), Some(value.as_str()));
+                assert_eq!(node.is_read_only(), given.is_some());
             }
         }
 
@@ -596,6 +599,8 @@ mod tests {
             (KeyCode::Digit4, Key::Character("4".into()), 1, "5", true),
             (KeyCode::Backspace, Key::Backspace, 1, "5", true),
             (KeyCode::ArrowRight, Key::ArrowRight, 2, "Empty", false),
+            (KeyCode::Digit5, Key::Character("5".into()), 2, "5", false),
+            (KeyCode::Digit0, Key::Character("0".into()), 2, "5", false),
             (KeyCode::Digit4, Key::Character("4".into()), 2, "4", false),
             (KeyCode::Backspace, Key::Backspace, 2, "Empty", false),
             (KeyCode::Digit6, Key::Character("6".into()), 2, "6", false),
@@ -605,6 +610,8 @@ mod tests {
             let world = app.world();
             let focused_cell = world.resource::<InputFocus>().get().unwrap();
             let node = world.get::<AccessibilityNode>(focused_cell).unwrap();
+            let value_entity = world.get::<Children>(focused_cell).unwrap()[0];
+            let text = &world.get::<Text>(value_entity).unwrap().0;
             let read_only_label = if read_only { ", read-only" } else { "" };
             let label = format!("Row 1, column {column}, {value}{read_only_label}");
             assert_eq!(node.label(), Some(label.as_str()));
@@ -612,6 +619,11 @@ mod tests {
             assert_eq!(node.is_read_only(), read_only);
             assert_eq!(node.row_index(), Some(0));
             assert_eq!(node.column_index(), Some(column - 1));
+            assert_eq!(text, if value == "Empty" { "" } else { value });
+            assert_eq!(
+                world.resource::<GamePuzzle>().definition().givens(),
+                &givens
+            );
 
             #[cfg(target_family = "wasm")]
             {
@@ -746,8 +758,8 @@ mod tests {
         );
         assert_eq!(
             world
-                .resource::<ClassicGridState>()
-                .get(position.row, position.col),
+                .resource::<GamePuzzle>()
+                .value(position.row, position.col),
             Some(4)
         );
 
@@ -855,8 +867,8 @@ mod tests {
             .resource_mut::<InputFocus>()
             .set(cell, bevy::input_focus::FocusCause::Navigated);
         let neighbor_before = world
-            .resource::<ClassicGridState>()
-            .get(position.row, position.col + 1);
+            .resource::<GamePuzzle>()
+            .value(position.row, position.col + 1);
         for (key_code, logical_key) in [
             (KeyCode::Digit4, Key::Character("4".into())),
             (KeyCode::ArrowRight, Key::ArrowRight),
@@ -873,9 +885,9 @@ mod tests {
         app.update();
 
         let world = app.world();
-        let grid = world.resource::<ClassicGridState>();
-        assert_eq!(grid.get(position.row, position.col), Some(4));
-        assert_eq!(grid.get(position.row, position.col + 1), neighbor_before);
+        let grid = world.resource::<GamePuzzle>();
+        assert_eq!(grid.value(position.row, position.col), Some(4));
+        assert_eq!(grid.value(position.row, position.col + 1), neighbor_before);
         let focused = world.resource::<InputFocus>().get().unwrap();
         let focused_position = world.get::<PuzzleCellPosition>(focused).unwrap();
         assert_eq!(
@@ -918,10 +930,13 @@ mod tests {
         app.update();
 
         let world = app.world();
-        let grid = world.resource::<ClassicGridState>();
-        assert_eq!(grid.get(previous_position.row, previous_position.col), None);
+        let grid = world.resource::<GamePuzzle>();
         assert_eq!(
-            grid.get(pressed_position.row, pressed_position.col),
+            grid.value(previous_position.row, previous_position.col),
+            None
+        );
+        assert_eq!(
+            grid.value(pressed_position.row, pressed_position.col),
             Some(4)
         );
         assert_eq!(world.resource::<InputFocus>().get(), Some(pressed));
@@ -929,7 +944,7 @@ mod tests {
 
     #[cfg_attr(not(target_family = "wasm"), test)]
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
-    fn pending_edit_does_not_reach_the_board_recreated_by_continue() {
+    fn continue_recreates_the_seeded_board_without_previous_entries() {
         let mut app = game_app();
         app.add_plugins(super::super::home::home_menu_plugin);
         let world = app.world_mut();
@@ -963,8 +978,8 @@ mod tests {
         );
         assert_eq!(
             world
-                .resource::<ClassicGridState>()
-                .get(position.row, position.col),
+                .resource::<GamePuzzle>()
+                .value(position.row, position.col),
             None
         );
     }

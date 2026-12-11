@@ -17,50 +17,30 @@ use crate::{
         },
     },
     puzzles::{
-        classic::grid::{ClassicGrid, NUM_COLS, NUM_ROWS},
-        CellValue, Row,
+        classic::grid::{BOX_SIZE, NUM_COLS},
+        Row,
     },
 };
 
-const BLOCK_SIZE: usize = 3;
+use super::ClassicDefinition;
+
 const THIN_LINE: f32 = 1.0;
 const THICK_LINE: f32 = 3.0;
 const DIGIT_SIZE_REM: f32 = 1.8;
 
-#[derive(Resource, Clone, Copy)]
-pub struct ClassicGridState {
-    grid: ClassicGrid,
-}
-
-impl ClassicGridState {
-    #[must_use]
-    pub const fn new(grid: ClassicGrid) -> Self {
-        Self { grid }
-    }
-
-    pub fn set(&mut self, row: usize, col: usize, value: CellValue) {
-        self.grid.set((row as u8, col as u8), value);
-    }
-
-    #[must_use]
-    pub fn get(&self, row: usize, col: usize) -> CellValue {
-        self.grid.get_by_row_col((row as u8, col as u8))
-    }
-}
-
 fn block_separator_width(index: usize, max_index: usize) -> f32 {
     if index >= max_index {
         0.0
-    } else if (index + 1).is_multiple_of(BLOCK_SIZE) {
+    } else if (index + 1).is_multiple_of(BOX_SIZE) {
         THICK_LINE
     } else {
         THIN_LINE
     }
 }
 
-fn cell_border(row: usize, col: usize) -> UiRect {
-    let right = block_separator_width(col, NUM_COLS - 1);
-    let bottom = block_separator_width(row, NUM_ROWS - 1);
+fn cell_border(row: usize, col: usize, side: usize) -> UiRect {
+    let right = block_separator_width(col, side - 1);
+    let bottom = block_separator_width(row, side - 1);
 
     UiRect {
         left: Val::Px(0.0),
@@ -70,14 +50,7 @@ fn cell_border(row: usize, col: usize) -> UiRect {
     }
 }
 
-struct RowBundleOptions {
-    node: Node,
-    cells: Row<NUM_COLS>,
-    row: usize,
-}
-
-fn row_bundle(options: RowBundleOptions) -> impl Bundle {
-    let RowBundleOptions { node, cells, row } = options;
+fn row_bundle(cells: Row<NUM_COLS>, row: usize, side: usize) -> impl Bundle {
     let cell_bundles = cells.into_iter().enumerate().map(move |(col, cell)| {
         let given = cell.is_some();
         let label = cell.map(|value| value.to_string()).unwrap_or_default();
@@ -93,7 +66,7 @@ fn row_bundle(options: RowBundleOptions) -> impl Bundle {
             },
             text_node: default(),
         };
-        let cell_width = 100.0 / NUM_COLS as f32;
+        let cell_width = 100.0 / side as f32;
 
         (
             Node {
@@ -101,7 +74,7 @@ fn row_bundle(options: RowBundleOptions) -> impl Bundle {
                 height: Val::Percent(100.0),
                 align_items: AlignItems::Stretch,
                 justify_content: JustifyContent::Stretch,
-                border: cell_border(row, col),
+                border: cell_border(row, col, side),
                 ..default()
             },
             ThemedBorderColor,
@@ -112,7 +85,7 @@ fn row_bundle(options: RowBundleOptions) -> impl Bundle {
         )
     });
 
-    let row_height = 100.0 / NUM_ROWS as f32;
+    let row_height = 100.0 / side as f32;
     let mut accessible = AccessKitNode::new(Role::Row);
     accessible.set_row_index(row);
 
@@ -123,7 +96,7 @@ fn row_bundle(options: RowBundleOptions) -> impl Bundle {
             flex_direction: FlexDirection::Row,
             justify_content: JustifyContent::Stretch,
             align_items: AlignItems::Stretch,
-            ..node
+            ..default()
         },
         AccessibilityNode(accessible),
         Children::spawn(SpawnIter(cell_bundles)),
@@ -131,19 +104,17 @@ fn row_bundle(options: RowBundleOptions) -> impl Bundle {
 }
 
 #[must_use]
-pub fn classic_puzzle_bundle(grid: ClassicGrid) -> impl Bundle {
+pub(in crate::plugins) fn classic_puzzle_bundle(puzzle: &ClassicDefinition) -> impl Bundle {
+    let side = puzzle.side();
     let mut accessible = AccessKitNode::new(Role::Grid);
     accessible.set_label(PUZZLE_BOARD_LABEL);
-    accessible.set_row_count(NUM_ROWS);
-    accessible.set_column_count(NUM_COLS);
+    accessible.set_row_count(side);
+    accessible.set_column_count(side);
 
-    let row_bundles = grid.0.into_iter().enumerate().map(move |(row, row_cells)| {
-        row_bundle(RowBundleOptions {
-            node: default(),
-            cells: row_cells,
-            row,
-        })
-    });
+    let row_bundles = (*puzzle.givens())
+        .into_iter()
+        .enumerate()
+        .map(move |(row, cells)| row_bundle(cells, row, side));
 
     (
         Node {

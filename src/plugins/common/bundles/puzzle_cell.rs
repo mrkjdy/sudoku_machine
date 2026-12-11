@@ -1,17 +1,19 @@
 use accesskit::{Node as AccessKitNode, Role};
 use bevy::{
     a11y::AccessibilityNode,
-    input::keyboard::Key,
     input_focus::InputFocus,
     picking::{hover::Hovered, Pickable},
     prelude::*,
     ui::FocusPolicy,
 };
 
-use crate::plugins::common::theme::{
-    focus::{FocusOutline, PointerFocusable},
-    node::{ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
-    text::{ThemedFontWeight, ThemedTextColor},
+use crate::plugins::{
+    common::theme::{
+        focus::{FocusOutline, PointerFocusable},
+        node::{ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
+        text::{ThemedFontWeight, ThemedTextColor},
+    },
+    puzzles::GamePuzzle,
 };
 
 #[derive(Default, Clone)]
@@ -90,13 +92,6 @@ impl PuzzleCellBoard {
             last_focused_cell: None,
         }
     }
-}
-
-#[derive(Message)]
-pub struct PuzzleCellEdited {
-    pub entity: Entity,
-    pub position: PuzzleCellPosition,
-    pub value: Option<u8>,
 }
 
 pub fn puzzle_cell_bundle(options: PuzzleCellBundleOptions) -> impl Bundle {
@@ -191,79 +186,32 @@ impl From<bool> for PuzzleCellKind {
     }
 }
 
-enum PuzzleCellEdit {
-    Set(u8),
-    Clear,
-}
-
-fn key_to_cell_edit(key: &Key) -> Option<PuzzleCellEdit> {
-    match key {
-        Key::Character(value) => {
-            let mut chars = value.chars();
-            let ch = chars.next()?;
-            if chars.next().is_some() {
-                return None;
-            }
-            let digit = ch.to_digit(10)? as u8;
-            if (1..=9).contains(&digit) {
-                Some(PuzzleCellEdit::Set(digit))
-            } else {
-                None
-            }
-        }
-        Key::Backspace | Key::Delete => Some(PuzzleCellEdit::Clear),
-        _ => None,
-    }
-}
-
-#[derive(bevy::ecs::system::SystemParam)]
-pub(in crate::plugins) struct PuzzleCellKeyboard<'w, 's> {
-    cells: Query<
-        'w,
-        's,
+pub(in crate::plugins) fn sync_puzzle_cell_values(
+    puzzle: Res<GamePuzzle>,
+    mut cells: Query<
         (
-            &'static PuzzleCellPosition,
-            &'static PuzzleCellKind,
-            &'static Children,
-            &'static mut AccessibilityNode,
+            &PuzzleCellPosition,
+            &PuzzleCellKind,
+            &Children,
+            &mut AccessibilityNode,
         ),
+        With<PuzzleCell>,
     >,
-    values: Query<'w, 's, &'static mut Text, With<PuzzleCellValue>>,
-    edits: MessageWriter<'w, PuzzleCellEdited>,
-}
-
-impl PuzzleCellKeyboard<'_, '_> {
-    pub(in crate::plugins) fn edit(&mut self, cell: Entity, key: &Key) -> bool {
-        let Some(edit) = key_to_cell_edit(key) else {
-            return false;
+    mut values: Query<&mut Text, With<PuzzleCellValue>>,
+) {
+    for (&position, &kind, children, mut accessible) in &mut cells {
+        let Some(value_entity) = children.iter().find(|child| values.contains(*child)) else {
+            continue;
         };
-        let Ok((&position, &PuzzleCellKind::Editable, children, mut accessible)) =
-            self.cells.get_mut(cell)
-        else {
-            return false;
-        };
-        let Some(value_entity) = children.iter().find(|child| self.values.contains(*child)) else {
-            return false;
-        };
-
-        let mut text = self.values.get_mut(value_entity).unwrap();
-        let value = match edit {
-            PuzzleCellEdit::Set(value) => {
-                text.0 = value.to_string();
-                Some(value)
-            }
-            PuzzleCellEdit::Clear => {
-                text.0.clear();
-                None
-            }
-        };
-        update_accessible_value(&mut accessible, position, PuzzleCellKind::Editable, &text.0);
-        self.edits.write(PuzzleCellEdited {
-            entity: cell,
-            position,
-            value,
-        });
-        true
+        let mut text = values.get_mut(value_entity).unwrap();
+        let value = puzzle
+            .value(position.row, position.col)
+            .map(|digit| digit.to_string())
+            .unwrap_or_default();
+        if text.0 != value {
+            text.0 = value;
+            update_accessible_value(&mut accessible.0, position, kind, &text.0);
+        }
     }
 }
 
