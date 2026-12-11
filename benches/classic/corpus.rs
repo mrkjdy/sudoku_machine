@@ -10,7 +10,7 @@ use sudoku_machine::puzzles::classic::{
     grid::{ClassicGrid, NUM_COLS, NUM_ROWS},
     puzzle::ClassicPuzzle,
 };
-use sudoku_machine::utility::{element_set::ElementSet, seed::SeedRng};
+use sudoku_machine::utility::seed::SeedRng;
 
 pub(super) const BOARD_COUNT: u32 = 10_000;
 
@@ -51,18 +51,12 @@ fn read_corpus() -> io::Result<Vec<ClassicPuzzle>> {
             let rows = std::array::from_fn(|row| {
                 std::array::from_fn(|col| board[row * NUM_COLS + col] - b'0')
             });
-            let grid = ClassicGrid::from(rows);
-            if (0..NUM_ROWS as u8).any(|i| {
-                has_duplicate_givens(grid.iter_row(i))
-                    || has_duplicate_givens(grid.iter_col(i))
-                    || has_duplicate_givens(grid.iter_box(i))
-            }) {
-                return Err(io::Error::new(
+            ClassicPuzzle::try_from(ClassicGrid::from(rows)).map_err(|error| {
+                io::Error::new(
                     io::ErrorKind::InvalidData,
-                    format!("Conflicting givens on line {}", index + 1),
-                ));
-            }
-            Ok(ClassicPuzzle::from(grid))
+                    format!("Invalid board on line {}: {error}", index + 1),
+                )
+            })
         })
         .collect::<io::Result<_>>()?;
     if puzzles.len() != BOARD_COUNT as usize {
@@ -74,17 +68,6 @@ fn read_corpus() -> io::Result<Vec<ClassicPuzzle>> {
     Ok(puzzles)
 }
 
-fn has_duplicate_givens<'a>(cells: impl Iterator<Item = &'a Option<u8>>) -> bool {
-    let mut seen = ElementSet::default();
-    for &digit in cells.flatten() {
-        if seen.has(digit) {
-            return true;
-        }
-        seen.insert(digit);
-    }
-    false
-}
-
 fn refresh_corpus() -> io::Result<()> {
     let mut seed_rng: SipRng = SipHasher::from("classic solver benchmark").into_rng();
     let mut givens = Vec::with_capacity(BOARD_COUNT as usize * (CELLS_PER_BOARD + 1));
@@ -92,7 +75,7 @@ fn refresh_corpus() -> io::Result<()> {
         let puzzle = ClassicPuzzle::from_seed(&seed_rng.gen_seed());
         givens.extend(
             puzzle
-                .grid
+                .grid()
                 .iter_all()
                 .map(|cell| b'0' + cell.unwrap_or_default()),
         );

@@ -1,4 +1,7 @@
-use std::fmt::{Display, Write};
+use std::{
+    fmt::{self, Display, Write},
+    str::FromStr,
+};
 
 use arrayvec::ArrayVec;
 
@@ -7,6 +10,7 @@ use crate::puzzles::Grid;
 pub const NUM_COLS: usize = 9;
 pub const NUM_ROWS: usize = 9;
 pub const BOX_SIZE: usize = 3;
+const BOX_ROW_SEPARATOR: &str = "------|-------|------";
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ClassicGrid(pub Grid<NUM_COLS, NUM_ROWS>);
@@ -183,32 +187,71 @@ impl Display for ClassicGrid {
             }
             // Push a row separator if needed
             if row_index == 2 || row_index == 5 {
-                f.write_str("------|-------|------\n")?;
+                writeln!(f, "{BOX_ROW_SEPARATOR}")?;
             }
         }
         Ok(())
     }
 }
 
-impl From<&str> for ClassicGrid {
-    /// Create a `ClassicGrid` from a string representation.
-    fn from(s: &str) -> Self {
-        let mut grid = ClassicGrid::default();
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClassicGridParseError {
+    RowCount,
+    ColumnCount { row: usize },
+    InvalidCharacter { row: usize, character: char },
+}
 
-        // Set the values in the grid
-        for (row, line) in s.lines().filter(|l| !l.starts_with('-')).enumerate() {
-            for (col, c) in line
-                .chars()
-                .filter(|&c| c.is_ascii_digit() || c == '.')
-                .enumerate()
-            {
-                if let Some(num) = c.to_digit(10) {
-                    grid.0[row][col] = Some(num as u8);
-                }
+impl Display for ClassicGridParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::RowCount => write!(f, "Expected {NUM_ROWS} rows"),
+            Self::ColumnCount { row } => write!(f, "Expected {NUM_COLS} cells in row {row}"),
+            Self::InvalidCharacter { row, character } => {
+                write!(f, "Unexpected character {character:?} in row {row}")
             }
         }
+    }
+}
 
-        grid
+impl std::error::Error for ClassicGridParseError {}
+
+impl FromStr for ClassicGrid {
+    type Err = ClassicGridParseError;
+
+    /// Parses nine rows of nine cells. Both `.` and `0` represent an empty cell.
+    /// Accepts compact rows and the spacing and box separators used by `Display`.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let mut grid = Self::default();
+        let mut lines = s.trim().lines().map(str::trim).peekable();
+        for (index, cells) in grid.0.iter_mut().enumerate() {
+            if index > 0
+                && index.is_multiple_of(BOX_SIZE)
+                && lines.peek() == Some(&BOX_ROW_SEPARATOR)
+            {
+                lines.next();
+            }
+            let line = lines.next().ok_or(ClassicGridParseError::RowCount)?;
+            let row = index + 1;
+            let mut slots = cells.iter_mut();
+            for character in line.chars() {
+                let value = match character {
+                    '1'..='9' => Some(character as u8 - b'0'),
+                    '0' | '.' => None,
+                    ' ' | '\t' | '|' => continue,
+                    _ => return Err(ClassicGridParseError::InvalidCharacter { row, character }),
+                };
+                *slots
+                    .next()
+                    .ok_or(ClassicGridParseError::ColumnCount { row })? = value;
+            }
+            if slots.next().is_some() {
+                return Err(ClassicGridParseError::ColumnCount { row });
+            }
+        }
+        if lines.next().is_some() {
+            return Err(ClassicGridParseError::RowCount);
+        }
+        Ok(grid)
     }
 }
 
@@ -266,9 +309,51 @@ mod tests {
 
     #[test]
     fn test_from_str() {
-        let grid_from_str = ClassicGrid::from(GRID_STR);
+        let grid_from_str = GRID_STR.parse::<ClassicGrid>().unwrap();
         let expected_grid = ClassicGrid::from(GRID_NUMS);
         assert_eq!(grid_from_str, expected_grid);
+    }
+
+    #[test]
+    fn parses_compact_rows_with_zero_for_empty_cells() {
+        let compact = indoc! {"
+            530070000
+            600195000
+            098000060
+            800060003
+            400803001
+            700020006
+            060000280
+            000419005
+            000080079
+        "};
+        assert_eq!(compact.parse(), Ok(ClassicGrid::from(GRID_NUMS)));
+    }
+
+    #[test]
+    fn rejects_malformed_grid_text() {
+        let cases = [
+            (".........\n".repeat(8), ClassicGridParseError::RowCount),
+            (".........\n".repeat(10), ClassicGridParseError::RowCount),
+            (
+                format!("..........\n{}", ".........\n".repeat(8)),
+                ClassicGridParseError::ColumnCount { row: 1 },
+            ),
+            (
+                format!("........\n{}", ".........\n".repeat(8)),
+                ClassicGridParseError::ColumnCount { row: 1 },
+            ),
+            (
+                GRID_STR.replacen('5', "x", 1),
+                ClassicGridParseError::InvalidCharacter {
+                    row: 1,
+                    character: 'x',
+                },
+            ),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(text.parse::<ClassicGrid>(), Err(expected));
+        }
     }
 
     #[test]
