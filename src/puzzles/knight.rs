@@ -69,6 +69,38 @@ mod tests {
     use crate::puzzles::{classic::grid::ClassicGrid, Puzzle, PuzzleError};
 
     #[test]
+    fn generates_a_unique_knight_puzzle_from_a_fixed_seed() {
+        let puzzle = Puzzle::from_seed("knight-test", KnightRules).unwrap();
+        let repeated = Puzzle::from_seed("knight-test", KnightRules).unwrap();
+        assert_eq!(puzzle.givens(), repeated.givens());
+        assert!(puzzle.givens().iter().flatten().any(Option::is_none));
+
+        let mut solution = None;
+        puzzle.visit_solutions(|board| {
+            assert!(solution.replace(*board).is_none());
+            true
+        });
+        let solution = solution.unwrap();
+        for (row, values) in solution.iter().enumerate() {
+            for (col, &value) in values.iter().enumerate() {
+                assert!(value.is_some());
+                if let Some(digit) = puzzle.givens()[row][col] {
+                    assert_eq!(value, Some(digit));
+                }
+                for (dr, dc) in [(1, -2), (1, 2), (2, -1), (2, 1)] {
+                    if let Some(peer) = col
+                        .checked_add_signed(dc)
+                        .and_then(|c| solution.get(row + dr)?.get(c))
+                    {
+                        assert_ne!(&value, peer);
+                    }
+                }
+            }
+        }
+        assert!(Puzzle::new(solution, ClassicRules).is_ok());
+    }
+
+    #[test]
     fn knight_rules_reject_a_conflict_allowed_by_classic() {
         let mut givens = [[None; 9]; 9];
         givens[0][1] = Some(5);

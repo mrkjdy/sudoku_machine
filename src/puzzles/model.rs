@@ -1,5 +1,8 @@
 use std::fmt::{self, Display};
 
+use rand::{seq::SliceRandom, Rng};
+use rand_seeder::{SipHasher, SipRng};
+
 use crate::utility::element_set::ElementSet;
 
 use super::{solver, CellIndex, Grid};
@@ -38,6 +41,7 @@ pub enum PuzzleError {
     UnsupportedSize(usize),
     InvalidDigit { cell: CellIndex, digit: u8 },
     ConflictingGivens { cell: CellIndex, peer: CellIndex },
+    NoSolution,
 }
 
 impl Display for PuzzleError {
@@ -48,6 +52,7 @@ impl Display for PuzzleError {
             Self::ConflictingGivens { cell, peer } => {
                 write!(f, "Conflicting givens at cells {cell} and {peer}")
             }
+            Self::NoSolution => write!(f, "The rules admit no complete board"),
         }
     }
 }
@@ -57,9 +62,7 @@ impl std::error::Error for PuzzleError {}
 impl<R: PuzzleRules<N>, const N: usize> Puzzle<R, N> {
     /// Checks the dimensions, digits, and the constraints between givens.
     pub fn new(givens: Grid<N, N>, rules: R) -> Result<Self, PuzzleError> {
-        if !(1..=MAX_SIDE).contains(&N) {
-            return Err(PuzzleError::UnsupportedSize(N));
-        }
+        Self::check_size()?;
         let digits = ElementSet::from(1..=N as u8);
         for (index, &value) in givens.iter().flatten().enumerate() {
             let Some(digit) = value else { continue };
@@ -91,6 +94,48 @@ impl<R: PuzzleRules<N>, const N: usize> Puzzle<R, N> {
     /// Adapts an existing board whose givens have already been checked with these rules.
     pub(super) fn from_validated_givens(givens: Grid<N, N>, rules: R) -> Self {
         Self { givens, rules }
+    }
+
+    /// Generates a puzzle with exactly one solution from the given seed and rules.
+    pub fn from_seed(seed: &str, rules: R) -> Result<Self, PuzzleError> {
+        let mut rng: SipRng = SipHasher::from(seed).into_rng();
+        let mut puzzle = Self::fill_from_rng(rules, &mut rng)?;
+        puzzle.minimize_from_rng(&mut rng);
+        Ok(puzzle)
+    }
+
+    /// Generates a complete board that satisfies the rules.
+    pub fn fill_from_rng(rules: R, rng: &mut impl Rng) -> Result<Self, PuzzleError> {
+        Self::check_size()?;
+        let givens = solver::fill_from_rng(&rules, rng).ok_or(PuzzleError::NoSolution)?;
+        Ok(Self::from_validated_givens(givens, rules))
+    }
+
+    /// Tries removing each given in a random order, retaining removals with one solution.
+    pub fn minimize_from_rng(&mut self, rng: &mut impl Rng) {
+        let mut filled: Vec<_> = self
+            .givens
+            .iter()
+            .flatten()
+            .enumerate()
+            .filter_map(|(index, value)| value.map(|digit| (index as CellIndex, digit)))
+            .collect();
+        filled.shuffle(rng);
+
+        for (cell, digit) in filled.into_iter().rev() {
+            let (row, col) = cell_position::<N>(cell);
+            self.givens[row][col] = None;
+            if self.count_solutions_bounded(2) != 1 {
+                self.givens[row][col] = Some(digit);
+            }
+        }
+    }
+
+    fn check_size() -> Result<(), PuzzleError> {
+        if !(1..=MAX_SIDE).contains(&N) {
+            return Err(PuzzleError::UnsupportedSize(N));
+        }
+        Ok(())
     }
 
     #[must_use]
@@ -126,6 +171,33 @@ pub(super) fn cell_position<const N: usize>(cell: CellIndex) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Debug)]
+    struct ImpossibleRules;
+
+    impl PuzzleRules<2> for ImpossibleRules {
+        fn affected_cells(&self, cell: CellIndex) -> impl Iterator<Item = CellIndex> {
+            [1, 0, 3, 2].get(usize::from(cell)).copied().into_iter()
+        }
+
+        fn restrict_candidates(
+            &self,
+            _cell: CellIndex,
+            _digit: u8,
+            _peer: CellIndex,
+            _candidates: ElementSet,
+        ) -> ElementSet {
+            ElementSet::default()
+        }
+    }
+
+    #[test]
+    fn generation_reports_when_rules_have_no_solution() {
+        assert_eq!(
+            Puzzle::from_seed("impossible", ImpossibleRules).unwrap_err(),
+            PuzzleError::NoSolution,
+        );
+    }
 
     #[derive(Debug)]
     struct ConsecutiveRun([CellIndex; 3]);

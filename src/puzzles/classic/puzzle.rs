@@ -1,10 +1,6 @@
 use arrayvec::ArrayVec;
 use indoc::indoc;
-use rand::{
-    seq::{IteratorRandom, SliceRandom},
-    Rng, RngExt,
-};
-use rand_seeder::{SipHasher, SipRng};
+use rand::{Rng, RngExt};
 use std::{
     fmt::{self, Display},
     str::FromStr,
@@ -72,8 +68,7 @@ impl std::error::Error for ClassicPuzzleError {
     }
 }
 
-/// Mutable candidate and backtracking state for one solve or generation.
-#[derive(Clone)]
+/// Mutable candidate and backtracking state for the recursive Classic solver.
 struct ClassicSearch {
     grid: ClassicGrid,
     /// The remaining numbers that need to be placed for each row
@@ -173,18 +168,6 @@ impl ClassicPuzzle {
 }
 
 impl ClassicSearch {
-    fn blank() -> Self {
-        Self {
-            grid: ClassicGrid::default(),
-            row_sets: std::array::from_fn(|_| ElementSet::CLASSIC),
-            col_sets: std::array::from_fn(|_| ElementSet::CLASSIC),
-            box_sets: std::array::from_fn(|_| ElementSet::CLASSIC),
-            empty_cell_queue: ArrayPriorityQueue::from_iter_unsafe(
-                (0..BOARD_SIZE).map(|k| (k, ElementSet::CLASSIC)),
-            ),
-        }
-    }
-
     fn from_grid(grid: ClassicGrid) -> Self {
         let mut search = Self {
             grid,
@@ -336,100 +319,6 @@ impl ClassicSearch {
         false
     }
 
-    /// Fills the board with random values, ensuring that each row, column, and box contains all
-    /// numbers from 1 to 9.
-    fn fill_from_rng<T: Rng>(&mut self, mut rng: &mut T) {
-        #[derive(Clone)]
-        struct GenFrame {
-            cell_index: CellIndex,
-            possibilities: ElementSet, // remaining values for this cell (untried)
-            undo: ArrayVec<(CellIndex, ElementSet), GROUP_SIZE>, // (neighbor_index, old_set) for changed neighbors
-        }
-
-        // List of cells used to initialize unfilled cell heap
-        let mut all_cell_indexes: ArrayVec<CellIndex, BOARD_SIZE> = ArrayVec::new();
-        for i in 0..BOARD_SIZE {
-            all_cell_indexes.push(i as u8);
-        }
-
-        // Shuffle the cells so that they are randomly ordered
-        all_cell_indexes.shuffle(&mut rng);
-
-        // Initialize a priority queue to get the next cell with the fewest possibilities
-        self.empty_cell_queue
-            .fill_from_iter_unsafe(all_cell_indexes.iter().map(|&cell_index| {
-                (
-                    cell_index as usize,
-                    ElementSet::from(1..=9), // Represents all possible values for the cell
-                )
-            }));
-
-        // Stack of cells that have already been filled (with their remaining possibilities and undo)
-        let mut stack: ArrayVec<GenFrame, BOARD_SIZE> = ArrayVec::new();
-
-        // Fill the board
-        while let Some(cell) = self.empty_cell_queue.pop() {
-            let (current_cell_index, mut current_possibilities) = (cell.0 as u8, cell.1);
-            let current_cell_coords = ClassicPuzzle::get_cell_coords(current_cell_index);
-
-            // Try choosing a random possibility
-            if let Some(num) = current_possibilities.iter().choose(&mut rng) {
-                // Remove this number from the set of unattempted possibilities for this index
-                current_possibilities.remove(num);
-
-                // Place the number in the cell
-                self.set(current_cell_coords, num);
-
-                // Update the possibilities left in the heap for each of the empty cells neighboring
-                // the current cell, recording undo info only for neighbors that change.
-                let mut undo: ArrayVec<(CellIndex, ElementSet), GROUP_SIZE> = ArrayVec::new();
-                let dead_end = self.propagate_choice(current_cell_coords, num, &mut undo);
-
-                if dead_end {
-                    // No neighbor updates were applied; just revert the cell and try next number
-                    self.delete(current_cell_coords);
-                    // IMPORTANT: reinsert the current (now-empty) cell with its remaining possibilities
-                    self.empty_cell_queue
-                        .insert_unsafe((current_cell_index as usize, current_possibilities));
-                    continue;
-                }
-
-                // Push this decision frame onto the stack
-                stack.push(GenFrame {
-                    cell_index: current_cell_index,
-                    possibilities: current_possibilities,
-                    undo,
-                });
-            } else {
-                // Dead-end for the current cell; backtrack to the last filled cell (if any)
-                let GenFrame {
-                    cell_index: previous_cell,
-                    possibilities: previous_cell_possibilities,
-                    undo,
-                } = stack.pop().unwrap();
-
-                let previous_cell_coords = ClassicPuzzle::get_cell_coords(previous_cell);
-
-                // Remove the filled number from the board first so restored sets are valid
-                self.delete(previous_cell_coords);
-
-                // Restore the possibilities for the neighbors we changed when we set the previous cell
-                for &(ci, old_set) in undo.iter().rev() {
-                    self.empty_cell_queue.insert_unsafe((ci as usize, old_set));
-                }
-
-                // Reset the possibilities for the current cell (it stays empty)
-                let current_cell_possibilities = self.get_element_set(current_cell_coords);
-                self.empty_cell_queue
-                    .insert_unsafe((current_cell_index as usize, current_cell_possibilities));
-
-                // Add the last filled cell back to the queue so that a different possibility can be tried
-                self.empty_cell_queue
-                    .insert_unsafe((previous_cell as usize, previous_cell_possibilities));
-            }
-        }
-    }
-
     /// Returns the candidate values for `coords` ordered by LCV (least-constraining first).
     /// The current cell is skipped. Neighbor sets are prefetched once. Short circuits when there
     /// are 2 or fewer candidates.
@@ -552,57 +441,6 @@ impl ClassicSearch {
         }
 
         dfs(&mut self, &mut visit);
-    }
-
-    /// Checks if the puzzle has exactly one solution.
-    fn is_well_posed(&self) -> bool {
-        let mut count = 0;
-        self.clone().visit_solutions_recursive(|_| {
-            count += 1;
-            count < 2
-        });
-        count == 1
-    }
-
-    /// Clears cells from the puzzle until it has exactly one solution.
-    fn minimize_from_rng<T: Rng>(&mut self, mut rng: &mut T) {
-        // Create a list of pairs (cell index, value) for all filled cells in the grid
-        let mut unattempted_filled_cell_pairs = filled_cell_pairs(&self.grid);
-
-        // Shuffle the cells
-        unattempted_filled_cell_pairs.shuffle(&mut rng);
-
-        // Loop until there are no cells left to attempt
-        while let Some((current_cell_index, cell_value)) = unattempted_filled_cell_pairs.pop() {
-            let cell_coords = ClassicPuzzle::get_cell_coords(current_cell_index);
-
-            // Try to remove the value from this cell
-            self.delete(cell_coords);
-
-            // Make a clone of the cell queue to reset it later. It's efficient to just clone the
-            // queue if it needs to be reset because it also keeps track of the neighbors in the
-            // same group.
-            let original_empty_cell_queue = self.empty_cell_queue.clone();
-
-            // Add this cell to the empty cell queue and update the possibilities for all of the
-            // empty cells in its group.
-            let buf = self.collect_empty_neighbors_for(cell_coords);
-            for ci in &buf {
-                let coords = ClassicPuzzle::get_cell_coords(*ci);
-                let es = self.get_element_set(coords);
-                self.empty_cell_queue.insert_unsafe((*ci as usize, es));
-            }
-
-            // If the board is not well-posed, then put the value back and reset the queue.
-            if !self.is_well_posed() {
-                // Put the value back if the puzzle is no longer well-posed
-                self.set(cell_coords, cell_value);
-
-                // Need to remove this cell from the queue and reset the possibilities for cells in
-                // its group.
-                self.empty_cell_queue = original_empty_cell_queue;
-            }
-        }
     }
 }
 
@@ -736,16 +574,16 @@ impl ClassicPuzzle {
 
     /// Replaces the current board with a complete solution generated from the RNG.
     pub fn fill_from_rng<T: Rng>(&mut self, rng: &mut T) {
-        let mut search = ClassicSearch::blank();
-        search.fill_from_rng(rng);
-        self.grid = search.grid;
+        let puzzle = Puzzle::fill_from_rng(ClassicRules, rng)
+            .expect("Classic Sudoku rules admit a complete board");
+        self.grid = ClassicGrid(*puzzle.givens());
     }
 
     /// Removes givens while retaining a unique solution.
     pub fn minimize_from_rng<T: Rng>(&mut self, rng: &mut T) {
-        let mut search = ClassicSearch::from_grid(self.grid);
-        search.minimize_from_rng(rng);
-        self.grid = search.grid;
+        let mut puzzle = Puzzle::from_validated_givens(self.grid.0, ClassicRules);
+        puzzle.minimize_from_rng(rng);
+        self.grid = ClassicGrid(*puzzle.givens());
     }
 
     /// Clears up to `n` distinct givens.
@@ -766,11 +604,11 @@ impl ClassicPuzzle {
     /// Creates and sets up a puzzle given some string seed
     #[must_use]
     pub fn from_seed(seed: &str) -> Self {
-        let mut rng: SipRng = SipHasher::from(seed).into_rng();
-        let mut search = ClassicSearch::blank();
-        search.fill_from_rng(&mut rng);
-        search.minimize_from_rng(&mut rng);
-        Self { grid: search.grid }
+        let puzzle = Puzzle::from_seed(seed, ClassicRules)
+            .expect("Classic Sudoku rules admit a complete board");
+        Self {
+            grid: ClassicGrid(*puzzle.givens()),
+        }
     }
 
     #[must_use]
@@ -822,6 +660,7 @@ impl FromStr for ClassicPuzzle {
 mod tests {
 
     use indoc::indoc;
+    use rand_seeder::{SipHasher, SipRng};
 
     use super::*;
     use crate::utility::seed::SeedRng;
