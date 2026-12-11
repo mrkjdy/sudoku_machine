@@ -14,7 +14,7 @@ mod session;
 mod solver;
 
 pub use model::{Puzzle, PuzzleError, PuzzleRules};
-pub use session::{ClassicDefinition, GameSession};
+pub use session::{ClassicDefinition, GameSession, SessionSaveError};
 
 pub type CellCoords = (u8, u8, u8);
 pub type CellIndex = u8;
