@@ -3,9 +3,7 @@ use std::{
     str::FromStr,
 };
 
-use arrayvec::ArrayVec;
-
-use crate::puzzles::Grid;
+use crate::puzzles::{CellIndex, Grid};
 
 pub const NUM_COLS: usize = 9;
 pub const NUM_ROWS: usize = 9;
@@ -81,6 +79,49 @@ impl<'a> Iterator for BoxIter<'a> {
 
 pub const CLASSIC_NEIGHBOR_CAPACITY: usize = 20;
 
+// The row, column, and box peers in the order used by Classic search.
+const NEIGHBOR_INDICES: [[CellIndex; CLASSIC_NEIGHBOR_CAPACITY]; NUM_ROWS * NUM_COLS] = {
+    let mut all = [[0; CLASSIC_NEIGHBOR_CAPACITY]; NUM_ROWS * NUM_COLS];
+    let mut cell = 0;
+    while cell < all.len() {
+        let row = cell / NUM_COLS;
+        let col = cell % NUM_COLS;
+        let mut next = 0;
+        let mut c = 0;
+        while c < NUM_COLS {
+            if c != col {
+                all[cell][next] = (row * NUM_COLS + c) as CellIndex;
+                next += 1;
+            }
+            c += 1;
+        }
+
+        let mut r = 0;
+        while r < NUM_ROWS {
+            if r != row {
+                all[cell][next] = (r * NUM_COLS + col) as CellIndex;
+                next += 1;
+            }
+            r += 1;
+        }
+
+        let box_row = (row / BOX_SIZE) * BOX_SIZE;
+        let box_col = (col / BOX_SIZE) * BOX_SIZE;
+        let mut offset = 0;
+        while offset < BOX_SIZE * BOX_SIZE {
+            let r = box_row + offset / BOX_SIZE;
+            let c = box_col + offset % BOX_SIZE;
+            if r != row && c != col {
+                all[cell][next] = (r * NUM_COLS + c) as CellIndex;
+                next += 1;
+            }
+            offset += 1;
+        }
+        cell += 1;
+    }
+    all
+};
+
 impl ClassicGrid {
     /// Iterate over all cells in the grid.
     pub fn iter_all(&self) -> impl Iterator<Item = &Option<u8>> {
@@ -107,35 +148,12 @@ impl ClassicGrid {
     /// Iterate over all neighboring positions (row, column, and box) for a cell.
     pub fn neighbor_positions(row: usize, col: usize) -> impl Iterator<Item = (usize, usize)> {
         debug_assert!(row < NUM_ROWS && col < NUM_COLS);
+        Self::neighbor_indices((row * NUM_COLS + col) as CellIndex)
+            .map(|cell| (usize::from(cell) / NUM_COLS, usize::from(cell) % NUM_COLS))
+    }
 
-        let mut neighbors: ArrayVec<(usize, usize), CLASSIC_NEIGHBOR_CAPACITY> = ArrayVec::new();
-
-        for c in 0..NUM_COLS {
-            if c != col {
-                neighbors.push((row, c));
-            }
-        }
-
-        for r in 0..NUM_ROWS {
-            if r != row {
-                neighbors.push((r, col));
-            }
-        }
-
-        let box_row_start = (row / BOX_SIZE) * BOX_SIZE;
-        let box_col_start = (col / BOX_SIZE) * BOX_SIZE;
-        for local_row in 0..BOX_SIZE {
-            for local_col in 0..BOX_SIZE {
-                let r = box_row_start + local_row;
-                let c = box_col_start + local_col;
-                if r == row || c == col {
-                    continue;
-                }
-                neighbors.push((r, c));
-            }
-        }
-
-        neighbors.into_iter()
+    pub(super) fn neighbor_indices(cell: CellIndex) -> impl Iterator<Item = CellIndex> {
+        NEIGHBOR_INDICES[usize::from(cell)].iter().copied()
     }
 
     /// Iterate over the neighboring cells for a cell, yielding their positions and values.
