@@ -56,6 +56,8 @@ pub(in crate::plugins) fn replace_active_game(world: &mut World, session: GameSe
 #[derive(Default, Resource)]
 struct SaveState {
     pending_archives: VecDeque<ArchivedSession>,
+    // Only the prefix already written alongside Continue may be published to History.
+    staged_archive_count: usize,
     archive_retry_at: Option<Instant>,
     active_retry_at: Option<Instant>,
     checkpoint: Option<SaveCheckpoint>,
@@ -76,7 +78,11 @@ impl SaveState {
         if !exiting && self.archive_retry_at.is_some_and(|retry_at| now < retry_at) {
             return;
         }
-        while let Some(archive) = self.pending_archives.front() {
+        for _ in 0..self.staged_archive_count {
+            let archive = self
+                .pending_archives
+                .front()
+                .expect("staged archives are in the pending queue");
             if let Some(id) = archive.playthrough_id() {
                 let id = u128::from_be_bytes(id);
                 let saved = serde_json::to_string(archive)
@@ -87,6 +93,7 @@ impl SaveState {
                 }
             }
             self.pending_archives.pop_front();
+            self.staged_archive_count -= 1;
         }
         self.archive_retry_at = None;
     }
@@ -139,8 +146,10 @@ impl SaveCheckpoint {
 }
 
 fn restore_save(world: &mut World, json: &str) -> SaveState {
+    let pending_archives = ArchivedSession::pending_from_save_json(json);
     let mut save_state = SaveState {
-        pending_archives: ArchivedSession::pending_from_save_json(json),
+        staged_archive_count: pending_archives.len(),
+        pending_archives,
         ..default()
     };
     if let Ok(session) = GameSession::from_save_json(json) {
@@ -193,6 +202,7 @@ fn save_active_game(
         .is_ok_and(|json| storage.save(&json));
     if saved {
         save_state.checkpoint = Some(SaveCheckpoint::new(session, givens, pending_archive_count));
+        save_state.staged_archive_count = pending_archive_count;
         save_state.active_retry_at = None;
     } else {
         save_state.active_retry_at = Some(now + SAVE_RETRY_DELAY);

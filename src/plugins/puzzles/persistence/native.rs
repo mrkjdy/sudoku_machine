@@ -97,6 +97,20 @@ mod tests {
         app
     }
 
+    fn only_archived_session(history: &Path) -> GameSession {
+        let [archive] = fs::read_dir(history)
+            .unwrap()
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        read_archived_session(&archive.unwrap().path())
+    }
+
+    fn read_archived_session(path: &Path) -> GameSession {
+        let archive: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        GameSession::from_save_json(&archive["session"].to_string()).unwrap()
+    }
+
     #[test]
     fn exit_saves_the_exact_elapsed_time() {
         let directory = tempfile::tempdir().unwrap();
@@ -168,14 +182,7 @@ mod tests {
         reopened.world_mut().write_message(AppExit::Success);
         reopened.update();
 
-        let [archive] = fs::read_dir(history)
-            .unwrap()
-            .collect::<Vec<_>>()
-            .try_into()
-            .unwrap();
-        let archive: Value =
-            serde_json::from_slice(&fs::read(archive.unwrap().path()).unwrap()).unwrap();
-        let archived = GameSession::from_save_json(&archive["session"].to_string()).unwrap();
+        let archived = only_archived_session(&history);
         assert_eq!(archived.playthrough_id(), original_id);
         assert_eq!(archived.entries()[0][1], Some(6));
         assert_eq!(archived.elapsed(), Duration::from_millis(375));
@@ -192,6 +199,51 @@ mod tests {
     }
 
     #[test]
+    fn history_waits_for_a_successful_replacement_save() {
+        let directory = tempfile::tempdir().unwrap();
+        let history = directory.path().join(HISTORY_DIRECTORY);
+        fs::create_dir(&history).unwrap();
+
+        let mut app = app_with_storage(directory.path());
+        let original = GameSession::from_seed(PuzzleType::Classic, "test".into());
+        let original_id = original.playthrough_id();
+        app.insert_resource(ActiveGame(original));
+        app.update();
+
+        let active_save = directory.path().join(SAVE_FILENAME);
+        let previous_save = directory.path().join("previous-active-game.json");
+        fs::rename(&active_save, &previous_save).unwrap();
+        fs::create_dir(&active_save).unwrap();
+
+        let mut original = app.world_mut().resource_mut::<ActiveGame>();
+        assert!(original.set_entry(0, 1, Some(6)));
+        let original_elapsed = Duration::from_millis(375);
+        original.advance_time(original_elapsed);
+        let replacement = GameSession::from_seed(PuzzleType::Classic, "test".into());
+        let replacement_id = replacement.playthrough_id();
+        replace_active_game(app.world_mut(), replacement);
+        app.update();
+        assert_eq!(fs::read_dir(&history).unwrap().count(), 0);
+
+        fs::remove_dir(&active_save).unwrap();
+        fs::rename(previous_save, &active_save).unwrap();
+        app.world_mut().write_message(AppExit::Success);
+        app.update();
+        drop(app);
+
+        let mut reopened = app_with_storage(directory.path());
+        assert_eq!(
+            reopened.world().resource::<ActiveGame>().playthrough_id(),
+            replacement_id
+        );
+        reopened.update();
+        let archived = only_archived_session(&history);
+        assert_eq!(archived.playthrough_id(), original_id);
+        assert_eq!(archived.entries()[0][1], Some(6));
+        assert_eq!(archived.elapsed(), original_elapsed);
+    }
+
+    #[test]
     fn identical_same_seed_playthroughs_get_separate_archives() {
         let directory = tempfile::tempdir().unwrap();
         let mut app = app_with_storage(directory.path());
@@ -203,20 +255,15 @@ mod tests {
             app.update();
         }
 
-        let reopened = app_with_storage(directory.path());
+        let mut reopened = app_with_storage(directory.path());
         assert_eq!(
             reopened.world().resource::<ActiveGame>().playthrough_id(),
             playthrough_ids[2]
         );
+        reopened.update();
         let mut archived_ids: Vec<_> = fs::read_dir(directory.path().join(HISTORY_DIRECTORY))
             .unwrap()
-            .map(|entry| {
-                let archive: Value =
-                    serde_json::from_slice(&fs::read(entry.unwrap().path()).unwrap()).unwrap();
-                GameSession::from_save_json(&archive["session"].to_string())
-                    .unwrap()
-                    .playthrough_id()
-            })
+            .map(|entry| read_archived_session(&entry.unwrap().path()).playthrough_id())
             .collect();
         archived_ids.sort_unstable();
         playthrough_ids[..2].sort_unstable();
