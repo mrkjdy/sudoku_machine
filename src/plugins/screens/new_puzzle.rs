@@ -18,7 +18,7 @@ use crate::{
     },
     plugins::keyboard_navigation::MenuTarget,
     plugins::nav::{NAV_BUTTON_HEIGHT, NAV_BUTTON_INSET, NAV_BUTTON_WIDTH},
-    plugins::puzzles::ActiveGame,
+    plugins::puzzles::replace_active_game,
     puzzles::{GameSession, PuzzleType},
     utility::seed::SeedRng,
 };
@@ -240,7 +240,8 @@ fn start_puzzle(
     } else {
         seed
     };
-    commands.insert_resource(ActiveGame(GameSession::from_seed(puzzle_type, seed)));
+    let session = GameSession::from_seed(puzzle_type, seed);
+    commands.queue(move |world: &mut World| replace_active_game(world, session));
     next_screen_state.set(ScreenState::Game);
 }
 
@@ -250,6 +251,7 @@ mod tests {
     use crate::plugins::common::bundles::text_input::TextInput;
     use crate::plugins::common::theme::{button::themed_button_plugin, focus::focus_plugin, Theme};
     use crate::plugins::keyboard_navigation::keyboard_navigation_plugin;
+    use crate::plugins::puzzles::ActiveGame;
     use bevy::{
         asset::AssetPlugin,
         input::{

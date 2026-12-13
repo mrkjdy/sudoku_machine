@@ -40,6 +40,28 @@ async fn corrupt_save(world: &mut GameWorld) -> Result<()> {
     world.game().corrupt_save().await
 }
 
+#[then("History has the previous playthrough with its clues, entry, and timer")]
+async fn see_archived_playthrough(world: &mut GameWorld) -> Result<()> {
+    let history = world.game().saved_history().await?;
+    if let [archive] = history.as_slice() {
+        let session = &archive["session"];
+        if session["seed"] == "test"
+            && session["puzzle"]["givens"][0][0] == 5
+            && session["puzzle"]["givens"][0][1].is_null()
+            && session["puzzle"]["entries"][0][1] == 6
+            && session["elapsed"]["secs"]
+                .as_u64()
+                .is_some_and(|secs| secs >= 3)
+        {
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "Expected one archived playthrough for seed 'test' with its progress, got {history:?}"
+    )
+    .into())
+}
+
 #[then("Continue is disabled")]
 async fn see_disabled_continue(world: &mut GameWorld) -> Result<()> {
     world.game().wait_for_continue_disabled().await

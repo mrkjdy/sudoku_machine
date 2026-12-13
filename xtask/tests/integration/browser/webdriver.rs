@@ -96,6 +96,21 @@ impl GameBrowser {
         Ok(())
     }
 
+    pub(crate) async fn saved_history(&self) -> Result<Vec<Value>> {
+        Ok(self
+            .driver
+            .execute(
+                r#"
+                    return Object.keys(localStorage)
+                        .filter(key => key.startsWith('sudoku-machine.history.'))
+                        .map(key => JSON.parse(localStorage.getItem(key)));
+                "#,
+                vec![],
+            )
+            .await?
+            .convert()?)
+    }
+
     async fn mock_clipboard_reads(&self, text: Option<&str>) -> Result<()> {
         self.driver
             .execute(

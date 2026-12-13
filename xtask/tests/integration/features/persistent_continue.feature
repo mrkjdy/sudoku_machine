@@ -30,7 +30,8 @@ Feature: Continue a saved puzzle after closing the game
     And I choose Start
     Then the Game screen is shown
     When I close and reopen the game
-    And I choose Continue
+    Then History has the previous playthrough with its clues, entry, and timer
+    When I choose Continue
     Then the Game screen is shown
     And row 1, column 2 is empty
 

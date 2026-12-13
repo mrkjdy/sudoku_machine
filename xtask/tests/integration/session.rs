@@ -25,6 +25,13 @@ impl GameSession {
         }
     }
 
+    pub(crate) async fn saved_history(&self) -> Result<Vec<Value>> {
+        match self {
+            Self::Browser(game) => game.saved_history().await,
+            Self::Native(game) => game.saved_history(),
+        }
+    }
+
     pub(crate) fn browser(&self) -> Result<&GameBrowser> {
         match self {
             Self::Browser(game) => Ok(game),

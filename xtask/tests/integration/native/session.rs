@@ -129,6 +129,12 @@ impl GameNative {
         Ok(())
     }
 
+    pub(crate) fn saved_history(&self) -> Result<Vec<Value>> {
+        fs::read_dir(self.artifacts.join("save/history"))?
+            .map(|entry| Ok(serde_json::from_slice(&fs::read(entry?.path())?)?))
+            .collect()
+    }
+
     async fn wait_for_startup(&mut self) -> Result<()> {
         let deadline = Instant::now() + STARTUP_TIMEOUT;
         loop {
