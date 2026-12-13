@@ -16,10 +16,8 @@ impl SaveStorage {
         local_storage()?.get_item(SAVE_KEY).ok().flatten()
     }
 
-    pub(super) fn save(&self, json: &str) {
-        if let Some(storage) = local_storage() {
-            let _ = storage.set_item(SAVE_KEY, json);
-        }
+    pub(super) fn save(&self, json: &str) -> bool {
+        local_storage().is_some_and(|storage| storage.set_item(SAVE_KEY, json).is_ok())
     }
 
     pub(super) fn save_archive(&self, key: &str, json: &str) -> bool {

@@ -8,7 +8,7 @@ use crate::{
     plugins::screens::ScreenState,
     puzzles::{
         classic::grid::{NUM_COLS, NUM_ROWS},
-        GameSession, Grid,
+        ArchivedSession, GameSession, Grid,
     },
 };
 
@@ -22,6 +22,8 @@ use browser::SaveStorage;
 #[cfg(not(target_family = "wasm"))]
 use native::SaveStorage;
 
+const SAVE_RETRY_DELAY: Duration = Duration::from_secs(1);
+
 pub fn persistence_plugin(app: &mut App) {
     let Some(storage) = SaveStorage::new() else {
         return;
@@ -31,86 +33,87 @@ pub fn persistence_plugin(app: &mut App) {
 
 fn install_storage(app: &mut App, storage: SaveStorage) {
     // Home's initial OnEnter runs before PreStartup and reads ActiveGame.
-    if let Some(json) = storage.load() {
-        restore_save(app.world_mut(), &json);
-    }
+    let save_state = storage
+        .load()
+        .map(|json| restore_save(app.world_mut(), &json))
+        .unwrap_or_default();
     app.insert_resource(storage)
-        .init_resource::<PendingArchives>()
+        .insert_resource(save_state)
         .add_systems(Last, save_active_game.in_set(OnAppExitSystems));
 }
 
 pub(in crate::plugins) fn replace_active_game(world: &mut World, session: GameSession) {
-    if let Some(outgoing) = world.remove_resource::<ActiveGame>() {
-        if let Some(mut archives) = world.get_resource_mut::<PendingArchives>() {
-            archives.push(&outgoing);
+    let outgoing = world.remove_resource::<ActiveGame>();
+    if let Some(mut save_state) = world.get_resource_mut::<SaveState>() {
+        save_state.active_retry_at = None;
+        if let Some(outgoing) = outgoing {
+            save_state.queue_archive(&outgoing);
         }
     }
     world.insert_resource(ActiveGame(session));
 }
 
 #[derive(Default, Resource)]
-struct PendingArchives {
-    records: VecDeque<PendingArchive>,
-    retry_at: Option<Instant>,
+struct SaveState {
+    pending_archives: VecDeque<ArchivedSession>,
+    archive_retry_at: Option<Instant>,
+    active_retry_at: Option<Instant>,
+    checkpoint: Option<SaveCheckpoint>,
 }
 
-struct PendingArchive {
-    key: String,
-    json: String,
-}
-
-impl PendingArchives {
-    fn push(&mut self, session: &GameSession) {
+impl SaveState {
+    fn queue_archive(&mut self, session: &GameSession) {
         let archived_at_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
-        if let Ok(json) = session.to_archive_json(archived_at_ms) {
-            let id = u128::from_be_bytes(session.playthrough_id());
-            self.records.push_back(PendingArchive {
-                key: format!("{id:032x}"),
-                json,
-            });
+        if let Ok(archive) = ArchivedSession::new(session, archived_at_ms) {
+            self.pending_archives.push_back(archive);
         }
     }
 
-    fn save(&mut self, storage: &SaveStorage, exiting: bool) -> bool {
-        if self.records.is_empty() {
-            return true;
+    fn flush_archives(&mut self, storage: &SaveStorage, now: Instant, exiting: bool) {
+        if !exiting && self.archive_retry_at.is_some_and(|retry_at| now < retry_at) {
+            return;
         }
-        let now = Instant::now();
-        if !exiting && self.retry_at.is_some_and(|retry_at| now < retry_at) {
-            return false;
-        }
-        while let Some(archive) = self.records.front() {
-            if !storage.save_archive(&archive.key, &archive.json) {
-                self.retry_at = Some(now + Duration::from_secs(1));
-                return false;
+        while let Some(archive) = self.pending_archives.front() {
+            if let Some(id) = archive.playthrough_id() {
+                let id = u128::from_be_bytes(id);
+                let saved = serde_json::to_string(archive)
+                    .is_ok_and(|json| storage.save_archive(&format!("{id:032x}"), &json));
+                if !saved {
+                    self.archive_retry_at = Some(now + SAVE_RETRY_DELAY);
+                    return;
+                }
             }
-            self.records.pop_front();
+            self.pending_archives.pop_front();
         }
-        self.retry_at = None;
-        true
+        self.archive_retry_at = None;
     }
 }
 
-#[derive(Resource)]
 struct SaveCheckpoint {
     playthrough_id: [u8; 16],
     seed: String,
     givens: Grid<NUM_COLS, NUM_ROWS>,
     entries: Grid<NUM_COLS, NUM_ROWS>,
     elapsed: Duration,
+    pending_archive_count: usize,
 }
 
 impl SaveCheckpoint {
-    fn new(session: &GameSession, givens: &Grid<NUM_COLS, NUM_ROWS>) -> Self {
+    fn new(
+        session: &GameSession,
+        givens: &Grid<NUM_COLS, NUM_ROWS>,
+        pending_archive_count: usize,
+    ) -> Self {
         Self {
             playthrough_id: session.playthrough_id(),
             seed: session.seed().to_owned(),
             givens: *givens,
             entries: *session.entries(),
             elapsed: session.elapsed(),
+            pending_archive_count,
         }
     }
 
@@ -119,6 +122,7 @@ impl SaveCheckpoint {
         session: &GameSession,
         givens: &Grid<NUM_COLS, NUM_ROWS>,
         playing: bool,
+        pending_archive_count: usize,
     ) -> bool {
         let elapsed = session.elapsed();
         // While playing, save when the displayed second advances. Save the exact
@@ -130,33 +134,35 @@ impl SaveCheckpoint {
             && self.seed == session.seed()
             && self.givens == *givens
             && self.entries == *session.entries()
+            && self.pending_archive_count == pending_archive_count
     }
 }
 
-fn restore_save(world: &mut World, json: &str) {
-    let Ok(session) = GameSession::from_save_json(json) else {
-        return;
+fn restore_save(world: &mut World, json: &str) -> SaveState {
+    let mut save_state = SaveState {
+        pending_archives: ArchivedSession::pending_from_save_json(json),
+        ..default()
     };
-    if let Some(puzzle) = session.definition() {
-        world.insert_resource(SaveCheckpoint::new(&session, puzzle.givens()));
+    if let Ok(session) = GameSession::from_save_json(json) {
+        save_state.checkpoint = session.definition().map(|puzzle| {
+            SaveCheckpoint::new(&session, puzzle.givens(), save_state.pending_archives.len())
+        });
+        world.insert_resource(ActiveGame(session));
     }
-    world.insert_resource(ActiveGame(session));
+    save_state
 }
 
 fn save_active_game(
-    mut commands: Commands,
     storage: Res<SaveStorage>,
-    mut archives: ResMut<PendingArchives>,
+    mut save_state: ResMut<SaveState>,
     active_game: Option<Res<ActiveGame>>,
     screen: Res<State<ScreenState>>,
-    checkpoint: Option<Res<SaveCheckpoint>>,
     mut exits: MessageReader<AppExit>,
 ) {
     let exiting = exits.read().next().is_some();
-    // Keep the previous Continue save until the outgoing playthrough is archived.
-    if !archives.save(&storage, exiting) {
-        return;
-    }
+    let now = Instant::now();
+    save_state.flush_archives(&storage, now, exiting);
+
     let Some(session) = active_game.as_deref() else {
         return;
     };
@@ -165,13 +171,30 @@ fn save_active_game(
     };
     let givens = puzzle.givens();
     let playing = *screen.get() == ScreenState::Game && !exiting;
-    if checkpoint.is_some_and(|saved| saved.matches(session, givens, playing)) {
+    let pending_archive_count = save_state.pending_archives.len();
+    if save_state
+        .checkpoint
+        .as_ref()
+        .is_some_and(|saved| saved.matches(session, givens, playing, pending_archive_count))
+    {
         return;
     }
-    if let Ok(json) = session.to_save_json() {
-        storage.save(&json);
+    if !exiting
+        && save_state
+            .active_retry_at
+            .is_some_and(|retry_at| now < retry_at)
+    {
+        return;
     }
-    // Remember the attempt even when storage is unavailable. Retry on the next
-    // change instead of trying to write every frame.
-    commands.insert_resource(SaveCheckpoint::new(session, givens));
+
+    // Pending archives travel with Continue until their individual writes succeed.
+    let saved = session
+        .to_save_json_with_pending_archives(&save_state.pending_archives)
+        .is_ok_and(|json| storage.save(&json));
+    if saved {
+        save_state.checkpoint = Some(SaveCheckpoint::new(session, givens, pending_archive_count));
+        save_state.active_retry_at = None;
+    } else {
+        save_state.active_retry_at = Some(now + SAVE_RETRY_DELAY);
+    }
 }

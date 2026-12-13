@@ -7,6 +7,7 @@ use super::{
 
 mod save;
 
+pub(crate) use save::ArchivedSession;
 pub use save::SessionSaveError;
 
 pub type ClassicDefinition = Puzzle<ClassicRules, NUM_ROWS>;

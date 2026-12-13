@@ -14,6 +14,7 @@ mod session;
 mod solver;
 
 pub use model::{Puzzle, PuzzleError, PuzzleRules};
+pub(crate) use session::ArchivedSession;
 pub use session::{ClassicDefinition, GameSession, SessionSaveError};
 
 pub type CellCoords = (u8, u8, u8);

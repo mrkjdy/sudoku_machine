@@ -34,8 +34,8 @@ impl SaveStorage {
         fs::read_to_string(self.directory.join(SAVE_FILENAME)).ok()
     }
 
-    pub(super) fn save(&self, json: &str) {
-        replace_save(&self.directory, SAVE_FILENAME, json);
+    pub(super) fn save(&self, json: &str) -> bool {
+        replace_save(&self.directory, SAVE_FILENAME, json)
     }
 
     pub(super) fn save_archive(&self, key: &str, json: &str) -> bool {
@@ -128,7 +128,7 @@ mod tests {
     }
 
     #[test]
-    fn replacement_keeps_the_continue_save_until_archiving_succeeds() {
+    fn replacement_and_pending_history_survive_an_archive_failure_through_exit() {
         let directory = tempfile::tempdir().unwrap();
         let history = directory.path().join(HISTORY_DIRECTORY);
         fs::write(&history, "blocks creation of the history directory").unwrap();
@@ -141,27 +141,32 @@ mod tests {
         app.insert_resource(ActiveGame(original));
         app.update();
 
-        let replacement = GameSession::from_seed(PuzzleType::Classic, "test".into());
+        let mut replacement = GameSession::from_seed(PuzzleType::Classic, "test".into());
+        assert!(replacement.set_entry(0, 1, Some(7)));
         let replacement_id = replacement.playthrough_id();
         assert_ne!(original_id, replacement_id);
         replace_active_game(app.world_mut(), replacement);
         app.update();
-        let record = app.world().resource::<SaveStorage>().load().unwrap();
-        assert_eq!(
-            GameSession::from_save_json(&record)
-                .unwrap()
-                .playthrough_id(),
-            original_id
-        );
+        let replacement_elapsed = Duration::from_millis(750);
+        app.world_mut()
+            .resource_mut::<ActiveGame>()
+            .advance_time(replacement_elapsed);
 
-        fs::remove_file(&history).unwrap();
         app.world_mut().write_message(AppExit::Success);
         app.update();
-        let reopened = app_with_storage(directory.path());
-        assert_eq!(
-            reopened.world().resource::<ActiveGame>().playthrough_id(),
-            replacement_id
-        );
+        drop(app);
+
+        let mut reopened = app_with_storage(directory.path());
+        let active = reopened.world().resource::<ActiveGame>();
+        assert_eq!(active.playthrough_id(), replacement_id);
+        assert_eq!(active.entries()[0][1], Some(7));
+        assert_eq!(active.elapsed(), replacement_elapsed);
+        reopened.update();
+        assert!(history.is_file());
+
+        fs::remove_file(&history).unwrap();
+        reopened.world_mut().write_message(AppExit::Success);
+        reopened.update();
 
         let [archive] = fs::read_dir(history)
             .unwrap()
@@ -174,6 +179,16 @@ mod tests {
         assert_eq!(archived.playthrough_id(), original_id);
         assert_eq!(archived.entries()[0][1], Some(6));
         assert_eq!(archived.elapsed(), Duration::from_millis(375));
+
+        let record = reopened.world().resource::<SaveStorage>().load().unwrap();
+        let saved: Value = serde_json::from_str(&record).unwrap();
+        assert!(saved.get("pending_archives").is_none());
+        assert_eq!(
+            GameSession::from_save_json(&record)
+                .unwrap()
+                .playthrough_id(),
+            replacement_id
+        );
     }
 
     #[test]
