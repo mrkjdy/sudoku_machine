@@ -128,6 +128,17 @@ mod tests {
         .load_playthroughs()
     }
 
+    fn fail_replacement_save(app: &mut App, directory: &Path) {
+        let history = directory.join(HISTORY_DIRECTORY);
+        let backup = directory.join("saved-history");
+        fs::rename(&history, &backup).unwrap();
+        fs::write(&history, "blocks creation of the save directory").unwrap();
+        replace_active_game(app.world_mut(), classic_playthrough());
+        app.update();
+        fs::remove_file(&history).unwrap();
+        fs::rename(backup, history).unwrap();
+    }
+
     #[test]
     fn exit_saves_the_exact_elapsed_time() {
         let directory = tempfile::tempdir().unwrap();
@@ -277,5 +288,117 @@ mod tests {
         let active = app.world().resource::<ActiveGame>();
         assert_eq!(active.playthrough_id(), newer_id);
         assert_eq!(active.entries()[0][1], Some(7));
+    }
+
+    #[test]
+    fn continue_recovers_queued_progress_after_a_failed_replacement() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = app_with_storage(directory.path());
+        let session = classic_playthrough();
+        let id = session.playthrough_id();
+        replace_active_game(app.world_mut(), session);
+        app.update();
+
+        let elapsed = Duration::from_millis(375);
+        let mut active = app.world_mut().resource_mut::<ActiveGame>();
+        assert!(active.set_entry(0, 1, Some(6)));
+        active.advance_time(elapsed);
+        fail_replacement_save(&mut app, directory.path());
+
+        continue_latest_game(app.world_mut());
+        let active = app.world().resource::<ActiveGame>();
+        assert_eq!(active.playthrough_id(), id);
+        assert_eq!(active.entries()[0][1], Some(6));
+        assert_eq!(active.elapsed(), elapsed);
+
+        app.update();
+        let restored = record_for(&app, id).restore().unwrap();
+        assert_eq!(restored.entries()[0][1], Some(6));
+        assert_eq!(restored.elapsed(), elapsed);
+    }
+
+    #[test]
+    fn continue_uses_a_newer_durable_save_of_a_queued_playthrough() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = app_with_storage(directory.path());
+        let session = classic_playthrough();
+        let id = session.playthrough_id();
+        replace_active_game(app.world_mut(), session);
+        app.update();
+        let original = record_for(&app, id);
+        assert!(app
+            .world_mut()
+            .resource_mut::<ActiveGame>()
+            .set_entry(0, 1, Some(6)));
+        fail_replacement_save(&mut app, directory.path());
+
+        let mut external = original.restore().unwrap();
+        assert!(external.set_entry(0, 1, Some(7)));
+        let newer = SavedPlaythrough::new(&external, original.updated_at_ms() + 1).unwrap();
+        assert!(write_playthrough(
+            app.world().resource::<SaveStorage>(),
+            &newer
+        ));
+
+        continue_latest_game(app.world_mut());
+        app.update();
+        assert_eq!(app.world().resource::<ActiveGame>().playthrough_id(), id);
+        assert_eq!(
+            record_for(&app, id).restore().unwrap().entries()[0][1],
+            Some(7)
+        );
+    }
+
+    #[test]
+    fn retry_preserves_a_newer_durable_save_of_a_queued_playthrough() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = app_with_storage(directory.path());
+        let session = classic_playthrough();
+        let id = session.playthrough_id();
+        replace_active_game(app.world_mut(), session);
+        app.update();
+        let original = record_for(&app, id);
+        assert!(app
+            .world_mut()
+            .resource_mut::<ActiveGame>()
+            .set_entry(0, 1, Some(6)));
+        fail_replacement_save(&mut app, directory.path());
+
+        let mut external = original.restore().unwrap();
+        assert!(external.set_entry(0, 1, Some(7)));
+        let saved_at = original.updated_at_ms() + 1;
+        let newer = SavedPlaythrough::new(&external, saved_at).unwrap();
+        assert!(write_playthrough(
+            app.world().resource::<SaveStorage>(),
+            &newer
+        ));
+
+        app.world_mut().write_message(AppExit::Success);
+        app.update();
+        let record = record_for(&app, id);
+        assert_eq!(record.updated_at_ms(), saved_at);
+        assert_eq!(record.restore().unwrap().entries()[0][1], Some(7));
+    }
+
+    #[test]
+    fn continue_saves_immediately_even_without_edits_or_timer_changes() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = app_with_storage(directory.path());
+        let session = classic_playthrough();
+        let id = session.playthrough_id();
+        replace_active_game(app.world_mut(), session);
+        app.update();
+        let first_saved_at = record_for(&app, id).updated_at_ms();
+        drop(app);
+
+        let mut reopened = app_with_storage(directory.path());
+        continue_latest_game(reopened.world_mut());
+        reopened.update();
+        let reopened_saved_at = record_for(&reopened, id).updated_at_ms();
+        assert!(reopened_saved_at > first_saved_at);
+
+        continue_latest_game(reopened.world_mut());
+        reopened.update();
+        assert!(record_for(&reopened, id).updated_at_ms() > reopened_saved_at);
     }
 }

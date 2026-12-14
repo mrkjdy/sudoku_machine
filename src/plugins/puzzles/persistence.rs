@@ -55,69 +55,87 @@ fn latest_saved_playthrough(storage: &SaveStorage) -> Option<(u64, GameSession)>
 pub(in crate::plugins) fn replace_active_game(world: &mut World, mut session: GameSession) {
     let outgoing = world.remove_resource::<ActiveGame>();
     if let Some(mut state) = world.get_resource_mut::<SaveState>() {
+        let checkpoint = state.checkpoint.take();
         if let Some(outgoing) = outgoing {
             if outgoing.playthrough_id() != session.playthrough_id()
                 && outgoing.definition().is_some()
-                && !state
-                    .checkpoint
+                && !checkpoint
                     .as_ref()
                     .is_some_and(|saved| saved.matches(&outgoing, false))
             {
-                state
-                    .unsaved_playthroughs
-                    .retain(|game| game.playthrough_id() != outgoing.playthrough_id());
-                state.unsaved_playthroughs.push(outgoing.0);
+                state.unsaved_playthroughs.retain(|pending| {
+                    pending.session.playthrough_id() != outgoing.playthrough_id()
+                });
+                state.unsaved_playthroughs.push(UnsavedPlaythrough {
+                    session: outgoing.0,
+                    checkpoint,
+                });
                 state.outgoing_retry_at = None;
             }
         }
         if let Some(index) = state
             .unsaved_playthroughs
             .iter()
-            .position(|game| game.playthrough_id() == session.playthrough_id())
+            .position(|pending| pending.session.playthrough_id() == session.playthrough_id())
         {
-            session = state.unsaved_playthroughs.remove(index);
+            let pending = state.unsaved_playthroughs.remove(index);
+            session = pending.session;
+            state.checkpoint = pending.checkpoint;
         }
-        state.checkpoint = None;
-        state.active_retry_at = None;
+        state.request_active_save();
     }
     world.insert_resource(ActiveGame(session));
 }
 
 pub(in crate::plugins) fn continue_latest_game(world: &mut World) {
-    let Some((updated_at_ms, session)) = world
+    let latest = world
         .get_resource::<SaveStorage>()
-        .and_then(latest_saved_playthrough)
-    else {
+        .and_then(latest_saved_playthrough);
+    let Some(mut state) = world.get_resource_mut::<SaveState>() else {
+        return;
+    };
+    state.request_active_save();
+    let Some((updated_at_ms, session)) = latest else {
         return;
     };
     let id = session.playthrough_id();
-    let mut state = world.resource_mut::<SaveState>();
     if state
         .checkpoint
         .as_ref()
-        .is_some_and(|saved| saved.playthrough_id == id && saved.updated_at_ms == updated_at_ms)
+        .is_some_and(|saved| saved.playthrough_id == id && saved.updated_at_ms >= updated_at_ms)
     {
         return;
     }
 
     // Another instance may have saved while this one was on Home.
     state.latest_updated_at_ms = state.latest_updated_at_ms.max(updated_at_ms);
-    state
-        .unsaved_playthroughs
-        .retain(|game| game.playthrough_id() != id);
+    state.unsaved_playthroughs.retain(|pending| {
+        pending.session.playthrough_id() != id || !pending.is_superseded_by(updated_at_ms)
+    });
+    let checkpoint = SaveCheckpoint::new(&session, updated_at_ms);
     replace_active_game(world, session);
+    let mut state = world.resource_mut::<SaveState>();
+    if state.checkpoint.is_none() {
+        state.checkpoint = checkpoint;
+    }
 }
 
 #[derive(Default, Resource)]
 struct SaveState {
     checkpoint: Option<SaveCheckpoint>,
     latest_updated_at_ms: u64,
+    active_save_requested: bool,
     active_retry_at: Option<Instant>,
-    unsaved_playthroughs: Vec<GameSession>,
+    unsaved_playthroughs: Vec<UnsavedPlaythrough>,
     outgoing_retry_at: Option<Instant>,
 }
 
 impl SaveState {
+    fn request_active_save(&mut self) {
+        self.active_save_requested = true;
+        self.active_retry_at = None;
+    }
+
     fn save(&mut self, storage: &SaveStorage, session: &GameSession) -> bool {
         let wall_time = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -141,10 +159,36 @@ impl SaveState {
         {
             return;
         }
+        let saved = storage.load_playthroughs();
         let mut unsaved = std::mem::take(&mut self.unsaved_playthroughs);
-        unsaved.retain(|session| !self.save(storage, session));
+        unsaved.retain(|pending| {
+            let newer_save = saved.iter().find(|record| {
+                record.playthrough_id() == pending.session.playthrough_id()
+                    && pending.is_superseded_by(record.updated_at_ms())
+                    && record.restore().is_ok()
+            });
+            if let Some(record) = newer_save {
+                self.latest_updated_at_ms = self.latest_updated_at_ms.max(record.updated_at_ms());
+                return false;
+            }
+            !self.save(storage, &pending.session)
+        });
         self.unsaved_playthroughs = unsaved;
         self.outgoing_retry_at = Some(now + SAVE_RETRY_DELAY);
+    }
+}
+
+struct UnsavedPlaythrough {
+    session: GameSession,
+    checkpoint: Option<SaveCheckpoint>,
+}
+
+impl UnsavedPlaythrough {
+    fn is_superseded_by(&self, updated_at_ms: u64) -> bool {
+        // The checkpoint identifies the saved snapshot the pending edits build on.
+        self.checkpoint
+            .as_ref()
+            .is_none_or(|saved| updated_at_ms > saved.updated_at_ms)
     }
 }
 
@@ -205,17 +249,18 @@ fn save_active_game(
         return;
     };
     let playing = *screen.get() == ScreenState::Game && !exiting;
-    if state
-        .checkpoint
-        .as_ref()
-        .is_some_and(|saved| saved.matches(&session, playing))
-        || (!exiting && state.active_retry_at.is_some_and(|retry_at| now < retry_at))
-    {
+    let already_saved = !state.active_save_requested
+        && state
+            .checkpoint
+            .as_ref()
+            .is_some_and(|saved| saved.matches(&session, playing));
+    if already_saved || (!exiting && state.active_retry_at.is_some_and(|retry_at| now < retry_at)) {
         return;
     }
 
     if state.save(&storage, &session) {
         state.checkpoint = SaveCheckpoint::new(&session, state.latest_updated_at_ms);
+        state.active_save_requested = false;
         state.active_retry_at = None;
     } else {
         state.active_retry_at = Some(now + SAVE_RETRY_DELAY);
