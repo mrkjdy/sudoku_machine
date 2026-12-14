@@ -51,7 +51,8 @@ jobs:
         id: suite
         env:
           CHROME_FOR_TESTING_VERSION: ${{ steps.chrome.outputs.version }}
-        run: cargo test --locked -p xtask --test integration --features integration-tests -- --backend browser
+        # TODO(#273): Revisit the two-scenario limit if browser CI becomes slow.
+        run: cargo test --locked -p xtask --test integration --features integration-tests -- --backend browser --concurrency 2
       - name: Upload browser screenshots
         if: ${{ failure() && steps.suite.outcome == 'failure' }}
         uses: actions/upload-artifact@v7
@@ -65,6 +66,8 @@ jobs:
     name: Native integration
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      CARGO_TARGET_DIR: target/ci-native
     steps:
       - name: Checkout sources
         uses: actions/checkout@v7
@@ -74,8 +77,9 @@ jobs:
         uses: ./.github/actions/install-rust-toolchain
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: rust-ci
-          cache-bin: true
+          shared-key: rust-ci-native
+          workspaces: . -> ${{ env.CARGO_TARGET_DIR }}
+          cache-bin: false
           save-if: "false"
           cmd-format: bash "${{ github.workspace }}/.github/scripts/rust-cache-command.sh" {0}
       - name: Install Linux dependencies
