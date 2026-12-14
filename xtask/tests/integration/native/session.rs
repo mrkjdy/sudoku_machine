@@ -123,9 +123,9 @@ impl GameNative {
     }
 
     pub(crate) fn corrupt_save(&self) -> Result<()> {
-        let directory = self.artifacts.join("save");
+        let directory = self.artifacts.join("save/history");
         fs::create_dir_all(&directory)?;
-        fs::write(directory.join("active-game.json"), "{")?;
+        fs::write(directory.join("00000000000000000000000000000000.json"), "{")?;
         Ok(())
     }
 

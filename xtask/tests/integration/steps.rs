@@ -40,16 +40,22 @@ async fn corrupt_save(world: &mut GameWorld) -> Result<()> {
     world.game().corrupt_save().await
 }
 
-#[then("History has the previous playthrough with its clues, entry, and timer")]
-async fn see_archived_playthrough(world: &mut GameWorld) -> Result<()> {
-    let history = world.game().saved_history().await?;
-    if let [archive] = history.as_slice() {
-        let session = &archive["session"];
-        if session["seed"] == "test"
-            && session["puzzle"]["givens"][0][0] == 5
-            && session["puzzle"]["givens"][0][1].is_null()
-            && session["puzzle"]["entries"][0][1] == 6
-            && session["elapsed"]["secs"]
+#[then("History has separate saves for the previous and current playthroughs")]
+async fn see_saved_playthroughs(world: &mut GameWorld) -> Result<()> {
+    let mut history = world.game().saved_history().await?;
+    history.sort_by_key(|record| record["updated_at_ms"].as_u64());
+    if let [previous, current] = history.as_slice() {
+        let old = &previous["session"];
+        let new = &current["session"];
+        if previous["updated_at_ms"].as_u64().is_some()
+            && previous["updated_at_ms"].as_u64() < current["updated_at_ms"].as_u64()
+            && old["seed"] == "test"
+            && new["seed"] == "test"
+            && old["playthrough_id"] != new["playthrough_id"]
+            && old["puzzle"]["givens"][0][0] == 5
+            && old["puzzle"]["entries"][0][1] == 6
+            && new["puzzle"]["entries"][0][1].is_null()
+            && old["elapsed"]["secs"]
                 .as_u64()
                 .is_some_and(|secs| secs >= 3)
         {
@@ -57,7 +63,7 @@ async fn see_archived_playthrough(world: &mut GameWorld) -> Result<()> {
         }
     }
     Err(format!(
-        "Expected one archived playthrough for seed 'test' with its progress, got {history:?}"
+        "Expected two saved playthroughs for seed 'test' with separate progress, got {history:?}"
     )
     .into())
 }

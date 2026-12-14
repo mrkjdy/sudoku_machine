@@ -11,7 +11,7 @@ use crate::{
         text::{ThemedFontWeight, ThemedTextColor},
     },
     plugins::keyboard_navigation::{HomeMenu, MenuTarget},
-    plugins::puzzles::ActiveGame,
+    plugins::puzzles::{continue_latest_game, ActiveGame},
     APP_TITLE,
 };
 
@@ -120,12 +120,14 @@ fn activate_home_button(
     buttons: Query<&HomeMenuButton>,
     active_game: Option<Res<ActiveGame>>,
     mut screen_state: ResMut<NextState<ScreenState>>,
+    mut commands: Commands,
 ) {
     if !matches!(*screen_state, NextState::Unchanged) {
         return;
     }
     match buttons.get(activation.entity) {
         Ok(HomeMenuButton::Continue) if can_continue(active_game.as_deref()) => {
+            commands.queue(continue_latest_game);
             screen_state.set(ScreenState::Game);
         }
         Ok(HomeMenuButton::NewPuzzle) => screen_state.set(ScreenState::NewPuzzle),

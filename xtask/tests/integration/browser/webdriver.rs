@@ -89,7 +89,7 @@ impl GameBrowser {
     pub(crate) async fn corrupt_save(&self) -> Result<()> {
         self.driver
             .execute(
-                "localStorage.setItem('sudoku-machine.active-game', '{');",
+                "localStorage.setItem('sudoku-machine.history.00000000000000000000000000000000', '{');",
                 vec![],
             )
             .await?;
