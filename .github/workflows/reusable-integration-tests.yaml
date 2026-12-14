@@ -51,7 +51,8 @@ jobs:
         id: suite
         env:
           CHROME_FOR_TESTING_VERSION: ${{ steps.chrome.outputs.version }}
-        run: cargo test --locked -p xtask --test integration --features integration-tests -- --backend browser
+        # TODO(#273): Revisit the two-scenario limit if browser CI becomes slow.
+        run: cargo test --locked -p xtask --test integration --features integration-tests -- --backend browser --concurrency 2
       - name: Upload browser screenshots
         if: ${{ failure() && steps.suite.outcome == 'failure' }}
         uses: actions/upload-artifact@v7
