@@ -54,7 +54,8 @@ jobs:
         run: cargo test --locked -p sudoku_machine --features native-test-ui --lib plugins::test_ui::native
       - name: Smoke-test benchmarks
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
-        run: cargo test --locked --bench '*' -- --test
+        # Match the workspace test build so Cargo can reuse its dependencies.
+        run: cargo test --workspace --locked --bench '*' -- --test
 
   rust-wasm:
     name: Rust Wasm
