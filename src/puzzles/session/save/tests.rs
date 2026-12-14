@@ -53,6 +53,7 @@ fn classic_save_round_trips() {
 
     let restored = GameSession::from_save_json(&session.to_save_json().unwrap()).unwrap();
 
+    assert_eq!(restored.playthrough_id(), session.playthrough_id());
     assert_eq!(restored.puzzle_type(), session.puzzle_type());
     assert_eq!(restored.seed(), session.seed());
     assert_eq!(
@@ -75,9 +76,15 @@ fn restores_the_v1_board_even_when_its_seed_generates_a_different_board() {
     assert_eq!(session.value(0, 2), Some(5));
     assert_eq!(session.value(8, 0), Some(3));
     assert_eq!(session.elapsed(), Duration::new(12, 345_678_901));
+    let mut saved: Value = serde_json::from_str(&session.to_save_json().unwrap()).unwrap();
+    let playthrough_id = saved.as_object_mut().unwrap().remove("playthrough_id");
+    assert_eq!(playthrough_id, Some(json!(session.playthrough_id())));
+    assert_eq!(saved, serde_json::from_str::<Value>(CLASSIC_V1).unwrap());
     assert_eq!(
-        serde_json::from_str::<Value>(&session.to_save_json().unwrap()).unwrap(),
-        serde_json::from_str::<Value>(CLASSIC_V1).unwrap()
+        session.playthrough_id(),
+        GameSession::from_save_json(CLASSIC_V1)
+            .unwrap()
+            .playthrough_id()
     );
 
     assert!(!session.set_entry(0, 1, None));

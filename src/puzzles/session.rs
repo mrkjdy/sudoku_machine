@@ -7,12 +7,14 @@ use super::{
 
 mod save;
 
+pub(crate) use save::ArchivedSession;
 pub use save::SessionSaveError;
 
 pub type ClassicDefinition = Puzzle<ClassicRules, NUM_ROWS>;
 
 /// The state of one playthrough, independent of the screen showing it.
 pub struct GameSession {
+    playthrough_id: [u8; 16],
     puzzle_type: PuzzleType,
     seed: String,
     classic: Option<ClassicDefinition>,
@@ -31,12 +33,17 @@ impl GameSession {
             PuzzleType::FullKropki | PuzzleType::Knight => None,
         };
         Self {
+            playthrough_id: rand::random(),
             puzzle_type,
             seed,
             classic,
             entries: Grid::default(),
             elapsed: Duration::ZERO,
         }
+    }
+
+    pub(crate) fn playthrough_id(&self) -> [u8; 16] {
+        self.playthrough_id
     }
 
     pub fn puzzle_type(&self) -> PuzzleType {
