@@ -11,6 +11,7 @@ use tempfile::NamedTempFile;
 use crate::puzzles::SavedPlaythrough;
 
 const HISTORY_DIRECTORY: &str = "history";
+const HISTORY_CLOCK: &str = ".history-clock";
 
 #[derive(Resource)]
 pub(super) struct SaveStorage {
@@ -47,7 +48,40 @@ impl SaveStorage {
             .collect()
     }
 
-    pub(super) fn try_write_lock(&self, exiting: bool) -> io::Result<Option<File>> {
+    pub(super) fn load_playthrough(&self, key: &str) -> Option<SavedPlaythrough> {
+        let bytes = fs::read(
+            self.directory
+                .join(HISTORY_DIRECTORY)
+                .join(format!("{key}.json")),
+        )
+        .ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    pub(super) fn read_clock(&self) -> Option<u64> {
+        fs::read_to_string(self.directory.join(HISTORY_CLOCK))
+            .ok()?
+            .parse()
+            .ok()
+    }
+
+    pub(super) fn reserve_timestamp(&self, timestamp: u64) -> bool {
+        replace_save(&self.directory, HISTORY_CLOCK, &timestamp.to_string())
+    }
+
+    pub(super) fn with_write_lock(
+        &self,
+        exiting: bool,
+        write: impl FnOnce(&Self, io::Result<bool>),
+    ) {
+        match self.try_write_lock(exiting) {
+            Ok(Some(_lock)) => write(self, Ok(true)),
+            Ok(None) => write(self, Ok(false)),
+            Err(error) => write(self, Err(error)),
+        }
+    }
+
+    fn try_write_lock(&self, exiting: bool) -> io::Result<Option<File>> {
         fs::create_dir_all(&self.directory)?;
         let lock = OpenOptions::new()
             .write(true)
@@ -343,6 +377,27 @@ mod tests {
                 .playthrough_id(),
             id
         );
+    }
+
+    #[test]
+    fn later_save_advances_past_an_uncommitted_timestamp_reservation() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = app_with_storage(directory.path());
+        let storage = app.world().resource::<SaveStorage>();
+        let future = u64::MAX / 2;
+        assert!(storage.reserve_timestamp(future));
+
+        let session = classic_playthrough();
+        let id = session.playthrough_id();
+        replace_active_game(app.world_mut(), session);
+        app.update();
+
+        assert_eq!(record_for(&app, id).updated_at_ms(), future + 1);
+        assert_eq!(
+            app.world().resource::<SaveStorage>().read_clock(),
+            Some(future + 1)
+        );
+        assert_eq!(stored_records(directory.path()).len(), 1);
     }
 
     #[test]

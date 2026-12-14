@@ -1,4 +1,8 @@
-use std::{cmp::Reverse, time::Duration};
+use std::{
+    cmp::Reverse,
+    sync::{Arc, Mutex, MutexGuard},
+    time::Duration,
+};
 
 use bevy::{app::OnAppExitSystems, ecs::system::SystemParam, prelude::*};
 use web_time::{Instant, SystemTime, UNIX_EPOCH};
@@ -53,12 +57,14 @@ fn install_storage(app: &mut App, storage: SaveStorage) {
     // Home's initial OnEnter runs before PreStartup and reads ActiveGame.
     let mut state = SaveState::default();
     if let Some((updated_at_ms, session)) = latest_saved_playthrough(&storage) {
-        state.latest_updated_at_ms = updated_at_ms;
         state.checkpoint = SaveCheckpoint::new(&session, updated_at_ms);
         app.insert_resource(ActiveGame(session));
     }
+    let persistence = Persistence(Arc::new(Mutex::new(state)));
+    #[cfg(target_family = "wasm")]
+    storage.install_flush_handler(app, &persistence);
     app.insert_resource(storage)
-        .insert_resource(state)
+        .insert_resource(persistence)
         .add_systems(Last, save_active_game.in_set(OnAppExitSystems));
 }
 
@@ -77,7 +83,8 @@ fn saved_in_play_order(storage: &SaveStorage) -> Vec<SavedPlaythrough> {
 
 pub(in crate::plugins) fn replace_active_game(world: &mut World, mut session: GameSession) {
     let outgoing = world.remove_resource::<ActiveGame>();
-    if let Some(mut state) = world.get_resource_mut::<SaveState>() {
+    if let Some(persistence) = world.get_resource::<Persistence>() {
+        let mut state = persistence.lock();
         let checkpoint = state.checkpoint.take();
         if let Some(outgoing) = outgoing {
             if outgoing.playthrough_id() != session.playthrough_id()
@@ -106,6 +113,7 @@ pub(in crate::plugins) fn replace_active_game(world: &mut World, mut session: Ga
             state.checkpoint = pending.checkpoint;
         }
         state.request_active_save();
+        state.active = session.definition().is_some().then(|| session.clone());
     }
     world.insert_resource(ActiveGame(session));
 }
@@ -114,9 +122,10 @@ pub(in crate::plugins) fn continue_latest_game(world: &mut World) {
     let latest = world
         .get_resource::<SaveStorage>()
         .and_then(latest_saved_playthrough);
-    let Some(mut state) = world.get_resource_mut::<SaveState>() else {
+    let Some(persistence) = world.get_resource::<Persistence>().cloned() else {
         return;
     };
+    let mut state = persistence.lock();
     state.request_active_save();
     let Some((updated_at_ms, session)) = latest else {
         return;
@@ -131,22 +140,70 @@ pub(in crate::plugins) fn continue_latest_game(world: &mut World) {
     }
 
     // Another instance may have saved while this one was on Home.
-    state.latest_updated_at_ms = state.latest_updated_at_ms.max(updated_at_ms);
     state.unsaved_playthroughs.retain(|pending| {
         pending.session.playthrough_id() != id || !pending.is_superseded_by(updated_at_ms)
     });
     let checkpoint = SaveCheckpoint::new(&session, updated_at_ms);
+    drop(state);
     replace_active_game(world, session);
-    let mut state = world.resource_mut::<SaveState>();
+    let mut state = persistence.lock();
     if state.checkpoint.is_none() {
         state.checkpoint = checkpoint;
     }
 }
 
-#[derive(Default, Resource)]
+#[derive(Clone, Resource)]
+struct Persistence(Arc<Mutex<SaveState>>);
+
+impl Persistence {
+    fn lock(&self) -> MutexGuard<'_, SaveState> {
+        self.0.lock().expect("save state should be available")
+    }
+
+    fn save_when_ready(&self, storage: &SaveStorage, flush: bool) {
+        let mut state = self.lock();
+        state.flush_requested |= flush;
+        let now = Instant::now();
+        if state.write_pending {
+            return;
+        }
+        if !state.active_due(now) && !state.outgoing_due(now) {
+            state.flush_requested = false;
+            return;
+        }
+        state.write_pending = true;
+        drop(state);
+
+        let persistence = self.clone();
+        storage.with_write_lock(flush, move |storage, locked| {
+            let mut state = persistence.lock();
+            let now = Instant::now();
+            state.write_pending = false;
+            match locked {
+                Ok(true) => state.write_pending_saves(storage, now),
+                Ok(false) => return,
+                Err(error) => {
+                    debug!("Could not lock save storage: {error}");
+                    if state.outgoing_due(now) {
+                        state.outgoing_retry_at = Some(now + SAVE_RETRY_DELAY);
+                    }
+                    if state.active_due(now) {
+                        state.active_retry_at = Some(now + SAVE_RETRY_DELAY);
+                    }
+                }
+            }
+            state.flush_requested = false;
+        });
+    }
+}
+
+#[derive(Default)]
 struct SaveState {
+    active: Option<GameSession>,
+    playing: bool,
+    write_pending: bool,
+    flush_requested: bool,
     checkpoint: Option<SaveCheckpoint>,
-    latest_updated_at_ms: u64,
     active_save_requested: bool,
     active_retry_at: Option<Instant>,
     unsaved_playthroughs: Vec<UnsavedPlaythrough>,
@@ -159,31 +216,61 @@ impl SaveState {
         self.active_retry_at = None;
     }
 
-    fn save(&mut self, storage: &SaveStorage, session: &GameSession) -> bool {
-        let wall_time = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
-        let updated_at_ms = wall_time.max(self.latest_updated_at_ms.saturating_add(1));
-        let written = SavedPlaythrough::new(session, updated_at_ms)
-            .is_ok_and(|record| write_playthrough(storage, &record));
-        if written {
-            self.latest_updated_at_ms = updated_at_ms;
-        }
-        written
+    fn active_due(&self, now: Instant) -> bool {
+        self.active.as_ref().is_some_and(|session| {
+            (self.flush_requested || self.active_retry_at.is_none_or(|retry_at| now >= retry_at))
+                && (self.active_save_requested
+                    || !self.checkpoint.as_ref().is_some_and(|saved| {
+                        saved.matches(session, self.playing && !self.flush_requested)
+                    }))
+        })
     }
 
-    fn retry_outgoing(&mut self, storage: &SaveStorage, saved: &[SavedPlaythrough]) {
-        let mut unsaved = std::mem::take(&mut self.unsaved_playthroughs);
-        unsaved.retain(|pending| {
-            let superseded = saved.iter().any(|record| {
-                record.playthrough_id() == pending.session.playthrough_id()
-                    && pending.is_superseded_by(record.updated_at_ms())
-                    && record.restore().is_ok()
-            });
-            !superseded && !self.save(storage, &pending.session)
+    fn outgoing_due(&self, now: Instant) -> bool {
+        !self.unsaved_playthroughs.is_empty()
+            && (self.flush_requested
+                || self
+                    .outgoing_retry_at
+                    .is_none_or(|retry_at| now >= retry_at))
+    }
+
+    fn write_pending_saves(&mut self, storage: &SaveStorage, now: Instant) {
+        let outgoing_due = self.outgoing_due(now);
+        let active_due = self.active_due(now);
+        if !outgoing_due && !active_due {
+            return;
+        }
+        // Re-read the shared clock under the write lock. Scan history only to rebuild it.
+        let mut latest = storage.read_clock().unwrap_or_else(|| {
+            latest_saved_playthrough(storage).map_or(0, |(timestamp, _)| timestamp)
         });
-        self.unsaved_playthroughs = unsaved;
+        if outgoing_due {
+            self.retry_outgoing(storage, &mut latest);
+            self.outgoing_retry_at = Some(now + SAVE_RETRY_DELAY);
+        }
+        if let Some(session) = self.active.as_ref().filter(|_| active_due) {
+            if let Some(updated_at_ms) = save(storage, session, &mut latest) {
+                self.checkpoint = SaveCheckpoint::new(session, updated_at_ms);
+                self.active_save_requested = false;
+                self.active_retry_at = None;
+            } else {
+                self.active_retry_at = Some(now + SAVE_RETRY_DELAY);
+            }
+        }
+    }
+
+    fn retry_outgoing(&mut self, storage: &SaveStorage, latest: &mut u64) {
+        self.unsaved_playthroughs.retain(|pending| {
+            let id = pending.session.playthrough_id();
+            let superseded = storage
+                .load_playthrough(&playthrough_key(id))
+                .is_some_and(|record| {
+                    record.playthrough_id() == id
+                        && pending.is_superseded_by(record.updated_at_ms())
+                        && record.restore().is_ok()
+                });
+            !superseded && save(storage, &pending.session, latest).is_none()
+        });
     }
 }
 
@@ -201,8 +288,28 @@ impl UnsavedPlaythrough {
     }
 }
 
+fn playthrough_key(id: [u8; 16]) -> String {
+    format!("{:032x}", u128::from_be_bytes(id))
+}
+
+fn save(storage: &SaveStorage, session: &GameSession, latest: &mut u64) -> Option<u64> {
+    let wall_time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let updated_at_ms = wall_time.max(latest.saturating_add(1));
+    let record = SavedPlaythrough::new(session, updated_at_ms).ok()?;
+    // Reserve before publishing the record so interruption can leave a gap but cannot
+    // leave a published timestamp ahead of the shared clock.
+    if !storage.reserve_timestamp(updated_at_ms) {
+        return None;
+    }
+    *latest = updated_at_ms;
+    write_playthrough(storage, &record).then_some(updated_at_ms)
+}
+
 fn write_playthrough(storage: &SaveStorage, record: &SavedPlaythrough) -> bool {
-    let key = format!("{:032x}", u128::from_be_bytes(record.playthrough_id()));
+    let key = playthrough_key(record.playthrough_id());
     serde_json::to_string(record).is_ok_and(|json| storage.save_playthrough(&key, &json))
 }
 
@@ -245,66 +352,20 @@ impl SaveCheckpoint {
 
 fn save_active_game(
     storage: Res<SaveStorage>,
-    mut state: ResMut<SaveState>,
+    persistence: Res<Persistence>,
     active_game: Option<Res<ActiveGame>>,
     screen: Res<State<ScreenState>>,
     mut exits: MessageReader<AppExit>,
 ) {
     let exiting = exits.read().next().is_some();
-    let now = Instant::now();
-    let playing = *screen.get() == ScreenState::Game && !exiting;
-    let active_save = active_game.filter(|session| {
-        session.definition().is_some()
-            && (exiting || state.active_retry_at.is_none_or(|retry_at| now >= retry_at))
-            && (state.active_save_requested
-                || !state
-                    .checkpoint
-                    .as_ref()
-                    .is_some_and(|saved| saved.matches(session, playing)))
-    });
-    let outgoing_due = !state.unsaved_playthroughs.is_empty()
-        && (exiting
-            || state
-                .outgoing_retry_at
-                .is_none_or(|retry_at| now >= retry_at));
-    if active_save.is_none() && !outgoing_due {
-        return;
-    }
-
-    let _lock = match storage.try_write_lock(exiting) {
-        Ok(Some(lock)) => lock,
-        Ok(None) => return,
-        Err(error) => {
-            debug!("Could not lock save storage: {error}");
-            if outgoing_due {
-                state.outgoing_retry_at = Some(now + SAVE_RETRY_DELAY);
-            }
-            if active_save.is_some() {
-                state.active_retry_at = Some(now + SAVE_RETRY_DELAY);
-            }
-            return;
-        }
-    };
-    // Allocate the next timestamp and commit the save under the same lock.
-    let saved = saved_in_play_order(&storage);
-    let latest_external = saved
-        .iter()
-        .take_while(|record| record.updated_at_ms() > state.latest_updated_at_ms)
-        .find(|record| record.restore().is_ok());
-    if let Some(record) = latest_external {
-        state.latest_updated_at_ms = record.updated_at_ms();
-    }
-    if outgoing_due {
-        state.retry_outgoing(&storage, &saved);
-        state.outgoing_retry_at = Some(now + SAVE_RETRY_DELAY);
-    }
-    if let Some(session) = active_save {
-        if state.save(&storage, &session) {
-            state.checkpoint = SaveCheckpoint::new(&session, state.latest_updated_at_ms);
-            state.active_save_requested = false;
-            state.active_retry_at = None;
-        } else {
-            state.active_retry_at = Some(now + SAVE_RETRY_DELAY);
+    {
+        let mut state = persistence.lock();
+        state.playing = *screen.get() == ScreenState::Game;
+        if state.active.is_none() || active_game.as_ref().is_none_or(|game| game.is_changed()) {
+            state.active = active_game
+                .filter(|game| game.definition().is_some())
+                .map(|game| game.0.clone());
         }
     }
+    persistence.save_when_ready(&storage, exiting);
 }

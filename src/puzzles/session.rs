@@ -12,6 +12,7 @@ pub(crate) use save::SavedPlaythrough;
 pub type ClassicDefinition = Puzzle<ClassicRules, NUM_ROWS>;
 
 /// The state of one playthrough, independent of the screen showing it.
+#[derive(Clone)]
 pub struct GameSession {
     playthrough_id: [u8; 16],
     puzzle_type: PuzzleType,
