@@ -1,5 +1,8 @@
+use std::time::Duration;
+
 use bevy::{
-    picking::Pickable, prelude::*, text::LineBreak, ui::InteractionDisabled, ui_widgets::Activate,
+    picking::Pickable, prelude::*, text::LineBreak, time::common_conditions::on_real_timer,
+    ui::InteractionDisabled, ui_widgets::Activate,
 };
 use strum::IntoEnumIterator;
 use strum_macros::{Display, EnumIter};
@@ -11,14 +14,20 @@ use crate::{
         text::{ThemedFontWeight, ThemedTextColor},
     },
     plugins::keyboard_navigation::{HomeMenu, MenuTarget},
-    plugins::puzzles::{continue_latest_game, ActiveGame},
+    plugins::puzzles::{continue_latest_game, ActiveGame, ContinueAvailability},
     APP_TITLE,
 };
 
 use super::{ScreenState, MENU_CONTROL_MIN_HEIGHT};
 
 pub fn home_menu_plugin(app: &mut App) {
-    app.add_systems(OnEnter(ScreenState::Home), home_menu_setup);
+    app.add_systems(OnEnter(ScreenState::Home), home_menu_setup)
+        .add_systems(
+            Update,
+            refresh_continue_button
+                .run_if(in_state(ScreenState::Home))
+                .run_if(on_real_timer(Duration::from_secs(1))),
+        );
 }
 
 #[derive(Component, Clone, Copy, Display, EnumIter)]
@@ -36,8 +45,8 @@ enum HomeMenuButton {
     History,
 }
 
-fn home_menu_setup(mut commands: Commands, active_game: Option<Res<ActiveGame>>) {
-    let can_continue = can_continue(active_game.as_deref());
+fn home_menu_setup(mut commands: Commands, availability: ContinueAvailability) {
+    let can_continue = availability.is_available();
     let buttons: Vec<_> = HomeMenuButton::iter()
         .map(|button| home_button(button, can_continue))
         .collect();
@@ -65,6 +74,23 @@ fn home_menu_setup(mut commands: Commands, active_game: Option<Res<ActiveGame>>)
             {buttons}
         ]
     });
+}
+
+fn refresh_continue_button(
+    mut commands: Commands,
+    buttons: Query<(Entity, &HomeMenuButton, Has<InteractionDisabled>)>,
+    availability: ContinueAvailability,
+) {
+    for (entity, button, disabled) in &buttons {
+        if matches!(button, HomeMenuButton::Continue) {
+            let can_continue = availability.is_available();
+            if disabled && can_continue {
+                commands.entity(entity).remove::<InteractionDisabled>();
+            } else if !disabled && !can_continue {
+                commands.entity(entity).insert(InteractionDisabled);
+            }
+        }
+    }
 }
 
 fn home_button(button: HomeMenuButton, can_continue: bool) -> impl Scene {
@@ -117,8 +143,7 @@ fn home_button(button: HomeMenuButton, can_continue: bool) -> impl Scene {
 
 fn activate_home_button(
     activation: On<Activate>,
-    buttons: Query<&HomeMenuButton>,
-    active_game: Option<Res<ActiveGame>>,
+    buttons: Query<&HomeMenuButton, Without<InteractionDisabled>>,
     mut screen_state: ResMut<NextState<ScreenState>>,
     mut commands: Commands,
 ) {
@@ -126,18 +151,29 @@ fn activate_home_button(
         return;
     }
     match buttons.get(activation.entity) {
-        Ok(HomeMenuButton::Continue) if can_continue(active_game.as_deref()) => {
-            commands.queue(continue_latest_game);
-            screen_state.set(ScreenState::Game);
-        }
+        Ok(HomeMenuButton::Continue) => commands.queue(activate_continue),
         Ok(HomeMenuButton::NewPuzzle) => screen_state.set(ScreenState::NewPuzzle),
         Ok(HomeMenuButton::History) => screen_state.set(ScreenState::History),
         _ => {}
     }
 }
 
-fn can_continue(active_game: Option<&ActiveGame>) -> bool {
-    active_game.is_some_and(|session| session.definition().is_some())
+fn activate_continue(world: &mut World) {
+    if !matches!(
+        *world.resource::<NextState<ScreenState>>(),
+        NextState::Unchanged
+    ) {
+        return;
+    }
+    continue_latest_game(world);
+    if world
+        .get_resource::<ActiveGame>()
+        .is_some_and(|game| game.definition().is_some())
+    {
+        world
+            .resource_mut::<NextState<ScreenState>>()
+            .set(ScreenState::Game);
+    }
 }
 
 #[cfg(test)]

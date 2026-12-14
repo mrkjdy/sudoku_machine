@@ -1,5 +1,5 @@
 use std::{
-    fs,
+    fs::{self, File, OpenOptions, TryLockError},
     io::{self, Write},
     path::{Path, PathBuf},
 };
@@ -47,6 +47,25 @@ impl SaveStorage {
             .collect()
     }
 
+    pub(super) fn try_write_lock(&self, exiting: bool) -> io::Result<Option<File>> {
+        fs::create_dir_all(&self.directory)?;
+        let lock = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.directory.join(".history.lock"))?;
+        if exiting {
+            lock.lock()?;
+        } else {
+            match lock.try_lock() {
+                Ok(()) => {}
+                Err(TryLockError::WouldBlock) => return Ok(None),
+                Err(TryLockError::Error(error)) => return Err(error),
+            }
+        }
+        Ok(Some(lock))
+    }
+
     pub(super) fn save_playthrough(&self, key: &str, json: &str) -> bool {
         replace_save(
             &self.directory.join(HISTORY_DIRECTORY),
@@ -78,19 +97,24 @@ fn write_save(directory: &Path, destination: &Path, json: &str) -> io::Result<()
 mod tests {
     use std::time::Duration;
 
-    use bevy::{prelude::*, state::app::StatesPlugin};
+    use bevy::{
+        input::InputPlugin, input_focus::InputFocusPlugin, prelude::*, scene::ScenePlugin,
+        state::app::StatesPlugin, text::TextPlugin, time::TimeUpdateStrategy,
+        ui::InteractionDisabled, ui_widgets::Activate,
+    };
     use serde_json::json;
 
     use super::*;
     use crate::{
         plugins::{
+            keyboard_navigation::MenuTarget,
             puzzles::{
                 persistence::{
                     continue_latest_game, install_storage, replace_active_game, write_playthrough,
                 },
                 ActiveGame,
             },
-            screens::ScreenState,
+            screens::{screen_plugin, ScreenState},
         },
         puzzles::{GameSession, PuzzleType},
     };
@@ -288,6 +312,107 @@ mod tests {
         let active = app.world().resource::<ActiveGame>();
         assert_eq!(active.playthrough_id(), newer_id);
         assert_eq!(active.entries()[0][1], Some(7));
+    }
+
+    #[test]
+    fn later_save_advances_past_another_instances_future_timestamp() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = app_with_storage(directory.path());
+        let storage = app.world().resource::<SaveStorage>();
+        let future = u64::MAX / 2;
+        let newer = SavedPlaythrough::new(&classic_playthrough(), future).unwrap();
+        assert!(write_playthrough(storage, &newer));
+
+        let mut invalid = serde_json::to_value(
+            SavedPlaythrough::new(&classic_playthrough(), future + 2).unwrap(),
+        )
+        .unwrap();
+        invalid["session"]["puzzle"]["entries"][0][0] = json!(9);
+        assert!(storage.save_playthrough("invalid", &invalid.to_string()));
+
+        let session = classic_playthrough();
+        let id = session.playthrough_id();
+        replace_active_game(app.world_mut(), session);
+        app.update();
+
+        assert_eq!(record_for(&app, id).updated_at_ms(), future + 1);
+        assert_eq!(
+            app_with_storage(directory.path())
+                .world()
+                .resource::<ActiveGame>()
+                .playthrough_id(),
+            id
+        );
+    }
+
+    #[test]
+    fn save_waits_for_another_writer_and_retries_after_release() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = app_with_storage(directory.path());
+        let lock = app
+            .world()
+            .resource::<SaveStorage>()
+            .try_write_lock(false)
+            .unwrap()
+            .unwrap();
+        replace_active_game(app.world_mut(), classic_playthrough());
+        app.update();
+        assert!(stored_records(directory.path()).is_empty());
+
+        drop(lock);
+        app.update();
+        assert_eq!(stored_records(directory.path()).len(), 1);
+    }
+
+    #[test]
+    fn home_enables_continue_when_another_instance_writes_its_first_save() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut home = App::new();
+        home.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            ScenePlugin,
+            StatesPlugin,
+            InputPlugin,
+            InputFocusPlugin,
+            TextPlugin,
+            screen_plugin,
+        ))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(1)));
+        install_storage(
+            &mut home,
+            SaveStorage {
+                directory: directory.path().into(),
+            },
+        );
+        home.update();
+        let world = home.world_mut();
+        let button = world
+            .query::<(Entity, &MenuTarget)>()
+            .iter(world)
+            .find_map(|(entity, target)| (*target == MenuTarget::Continue).then_some(entity))
+            .unwrap();
+        assert!(world.get::<InteractionDisabled>(button).is_some());
+
+        let mut writer = app_with_storage(directory.path());
+        let mut session = classic_playthrough();
+        let id = session.playthrough_id();
+        assert!(session.set_entry(0, 1, Some(7)));
+        replace_active_game(writer.world_mut(), session);
+        writer.update();
+        home.update();
+
+        let world = home.world_mut();
+        assert!(world.get::<InteractionDisabled>(button).is_none());
+        world.trigger(Activate { entity: button });
+        world.flush();
+        let active = world.resource::<ActiveGame>();
+        assert_eq!(active.playthrough_id(), id);
+        assert_eq!(active.entries()[0][1], Some(7));
+        assert!(matches!(
+            world.resource::<NextState<ScreenState>>(),
+            NextState::Pending(ScreenState::Game)
+        ));
     }
 
     #[test]

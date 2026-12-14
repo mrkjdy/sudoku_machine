@@ -1,6 +1,6 @@
 use std::{cmp::Reverse, time::Duration};
 
-use bevy::{app::OnAppExitSystems, prelude::*};
+use bevy::{app::OnAppExitSystems, ecs::system::SystemParam, prelude::*};
 use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 use super::ActiveGame;
@@ -24,6 +24,25 @@ use native::SaveStorage;
 
 const SAVE_RETRY_DELAY: Duration = Duration::from_secs(1);
 
+#[derive(SystemParam)]
+pub(in crate::plugins) struct ContinueAvailability<'w> {
+    active_game: Option<Res<'w, ActiveGame>>,
+    storage: Option<Res<'w, SaveStorage>>,
+}
+
+impl ContinueAvailability<'_> {
+    pub(in crate::plugins) fn is_available(&self) -> bool {
+        self.active_game
+            .as_ref()
+            .is_some_and(|game| game.definition().is_some())
+            || self
+                .storage
+                .as_deref()
+                .and_then(latest_saved_playthrough)
+                .is_some()
+    }
+}
+
 pub fn persistence_plugin(app: &mut App) {
     if let Some(storage) = SaveStorage::new() {
         install_storage(app, storage);
@@ -44,12 +63,16 @@ fn install_storage(app: &mut App, storage: SaveStorage) {
 }
 
 fn latest_saved_playthrough(storage: &SaveStorage) -> Option<(u64, GameSession)> {
+    saved_in_play_order(storage)
+        .into_iter()
+        .find_map(|record| Some((record.updated_at_ms(), record.restore().ok()?)))
+}
+
+fn saved_in_play_order(storage: &SaveStorage) -> Vec<SavedPlaythrough> {
     let mut records = storage.load_playthroughs();
     records
         .sort_unstable_by_key(|record| Reverse((record.updated_at_ms(), record.playthrough_id())));
     records
-        .into_iter()
-        .find_map(|record| Some((record.updated_at_ms(), record.restore().ok()?)))
 }
 
 pub(in crate::plugins) fn replace_active_game(world: &mut World, mut session: GameSession) {
@@ -150,31 +173,17 @@ impl SaveState {
         written
     }
 
-    fn retry_outgoing(&mut self, storage: &SaveStorage, now: Instant, exiting: bool) {
-        if self.unsaved_playthroughs.is_empty()
-            || (!exiting
-                && self
-                    .outgoing_retry_at
-                    .is_some_and(|retry_at| now < retry_at))
-        {
-            return;
-        }
-        let saved = storage.load_playthroughs();
+    fn retry_outgoing(&mut self, storage: &SaveStorage, saved: &[SavedPlaythrough]) {
         let mut unsaved = std::mem::take(&mut self.unsaved_playthroughs);
         unsaved.retain(|pending| {
-            let newer_save = saved.iter().find(|record| {
+            let superseded = saved.iter().any(|record| {
                 record.playthrough_id() == pending.session.playthrough_id()
                     && pending.is_superseded_by(record.updated_at_ms())
                     && record.restore().is_ok()
             });
-            if let Some(record) = newer_save {
-                self.latest_updated_at_ms = self.latest_updated_at_ms.max(record.updated_at_ms());
-                return false;
-            }
-            !self.save(storage, &pending.session)
+            !superseded && !self.save(storage, &pending.session)
         });
         self.unsaved_playthroughs = unsaved;
-        self.outgoing_retry_at = Some(now + SAVE_RETRY_DELAY);
     }
 }
 
@@ -243,26 +252,59 @@ fn save_active_game(
 ) {
     let exiting = exits.read().next().is_some();
     let now = Instant::now();
-    state.retry_outgoing(&storage, now, exiting);
-
-    let Some(session) = active_game.filter(|game| game.definition().is_some()) else {
-        return;
-    };
     let playing = *screen.get() == ScreenState::Game && !exiting;
-    let already_saved = !state.active_save_requested
-        && state
-            .checkpoint
-            .as_ref()
-            .is_some_and(|saved| saved.matches(&session, playing));
-    if already_saved || (!exiting && state.active_retry_at.is_some_and(|retry_at| now < retry_at)) {
+    let active_save = active_game.filter(|session| {
+        session.definition().is_some()
+            && (exiting || state.active_retry_at.is_none_or(|retry_at| now >= retry_at))
+            && (state.active_save_requested
+                || !state
+                    .checkpoint
+                    .as_ref()
+                    .is_some_and(|saved| saved.matches(session, playing)))
+    });
+    let outgoing_due = !state.unsaved_playthroughs.is_empty()
+        && (exiting
+            || state
+                .outgoing_retry_at
+                .is_none_or(|retry_at| now >= retry_at));
+    if active_save.is_none() && !outgoing_due {
         return;
     }
 
-    if state.save(&storage, &session) {
-        state.checkpoint = SaveCheckpoint::new(&session, state.latest_updated_at_ms);
-        state.active_save_requested = false;
-        state.active_retry_at = None;
-    } else {
-        state.active_retry_at = Some(now + SAVE_RETRY_DELAY);
+    let _lock = match storage.try_write_lock(exiting) {
+        Ok(Some(lock)) => lock,
+        Ok(None) => return,
+        Err(error) => {
+            debug!("Could not lock save storage: {error}");
+            if outgoing_due {
+                state.outgoing_retry_at = Some(now + SAVE_RETRY_DELAY);
+            }
+            if active_save.is_some() {
+                state.active_retry_at = Some(now + SAVE_RETRY_DELAY);
+            }
+            return;
+        }
+    };
+    // Allocate the next timestamp and commit the save under the same lock.
+    let saved = saved_in_play_order(&storage);
+    let latest_external = saved
+        .iter()
+        .take_while(|record| record.updated_at_ms() > state.latest_updated_at_ms)
+        .find(|record| record.restore().is_ok());
+    if let Some(record) = latest_external {
+        state.latest_updated_at_ms = record.updated_at_ms();
+    }
+    if outgoing_due {
+        state.retry_outgoing(&storage, &saved);
+        state.outgoing_retry_at = Some(now + SAVE_RETRY_DELAY);
+    }
+    if let Some(session) = active_save {
+        if state.save(&storage, &session) {
+            state.checkpoint = SaveCheckpoint::new(&session, state.latest_updated_at_ms);
+            state.active_save_requested = false;
+            state.active_retry_at = None;
+        } else {
+            state.active_retry_at = Some(now + SAVE_RETRY_DELAY);
+        }
     }
 }
