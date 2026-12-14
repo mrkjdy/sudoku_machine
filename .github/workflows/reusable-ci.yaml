@@ -11,26 +11,28 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  rust:
-    name: Rust
-    runs-on: ubuntu-latest
+  rust-native:
+    name: Rust native
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      CARGO_TARGET_DIR: target/ci-native
     steps:
       - name: Checkout sources
         uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Install Rust toolchain
-        id: toolchain
         uses: ./.github/actions/install-rust-toolchain
         with:
           profile: minimal
           components: clippy,rustfmt
-          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: rust-ci
-          cache-bin: true
+          # Native integration restores this cache on the same runner image.
+          shared-key: rust-ci-native
+          workspaces: . -> ${{ env.CARGO_TARGET_DIR }}
+          cache-bin: false
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           cmd-format: bash "${{ github.workspace }}/.github/scripts/rust-cache-command.sh" {0}
       - name: Install Linux dependencies
@@ -44,12 +46,6 @@ jobs:
       - name: Run cargo clippy with native-test-ui
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: cargo clippy --locked -p sudoku_machine --features native-test-ui --tests -- -D warnings
-      - name: Run cargo clippy for Wasm
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo clippyww --locked --profile ci -- -D warnings
-      - name: Run cargo clippy for Wasm with browser-test-ui
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo clippyww --locked --profile ci --features browser-test-ui -- -D warnings
       - name: Run cargo test
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: cargo test --workspace --locked
@@ -59,29 +55,66 @@ jobs:
       - name: Smoke-test benchmarks
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: cargo test --locked --bench '*' -- --test
-      - name: Cache wasm-bindgen tools
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        uses: actions/cache@v6
+
+  rust-wasm:
+    name: Rust Wasm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_TARGET_DIR: target/ci-wasm
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v7
         with:
-          path: target/wasm-bindgen-cli
-          key: wasm-bindgen-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-      - name: Resolve Chrome for Testing version
-        id: chrome
+          persist-credentials: false
+      - name: Install Rust toolchain
+        id: toolchain
+        uses: ./.github/actions/install-rust-toolchain
+        with:
+          profile: minimal
+          components: clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-ci-wasm
+          workspaces: . -> ${{ env.CARGO_TARGET_DIR }}
+          cache-bin: false
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          cmd-format: bash "${{ github.workspace }}/.github/scripts/rust-cache-command.sh" {0}
+      - name: Run cargo clippy for Wasm
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo clippyww --locked --profile ci -- -D warnings
+      - name: Run cargo clippy for Wasm with browser-test-ui
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo clippyww --locked --profile ci --features browser-test-ui -- -D warnings
+      - name: Resolve browser test tool versions
+        id: tools
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: |
-          chrome_version="$(cargo xtask wasm info --json | jq -er '.chrome')"
-          printf 'version=%s\n' "$chrome_version" >> "$GITHUB_OUTPUT"
+          versions="$(cargo xtask wasm info --json)"
+          chrome_version="$(jq -er '.chrome' <<< "$versions")"
+          wasm_bindgen_version="$(jq -er '.wasm_bindgen' <<< "$versions")"
+          printf 'chrome=%s\nwasm-bindgen=%s\n' "$chrome_version" "$wasm_bindgen_version" >> "$GITHUB_OUTPUT"
+      - name: Cache wasm-bindgen test runner
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        uses: actions/cache@v6
+        with:
+          path: target/wasm-bindgen-cli/${{ steps.tools.outputs.wasm-bindgen }}
+          key: wasm-bindgen-test-runner-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.wasm-bindgen }}-${{ hashFiles('rust-toolchain.toml') }}
       - name: Cache Chrome for Testing
-        if: ${{ !cancelled() && steps.chrome.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
         uses: actions/cache@v6
         with:
           path: target/chrome-for-testing
-          key: chrome-for-testing-rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.chrome.outputs.version }}
+          key: chrome-for-testing-rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.chrome }}
       - name: Run browser tests in headless Chrome
-        if: ${{ !cancelled() && steps.chrome.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
         env:
-          CHROME_FOR_TESTING_VERSION: ${{ steps.chrome.outputs.version }}
+          CHROME_FOR_TESTING_VERSION: ${{ steps.tools.outputs.chrome }}
         run: cargo testww
+      - name: Prune wasm-bindgen installer build artifacts
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: cargo clean --release
 
   github:
     name: GitHub
