@@ -19,11 +19,13 @@ use web_time::Instant;
 use super::ActiveGame;
 use crate::{
     plugins::screens::ScreenState,
-    puzzles::{timestamp_ms, GameSession, PlaythroughRecord, SavedPlaythrough},
+    puzzles::{
+        timestamp_ms, GameSession, PlaythroughId, PlaythroughRecord, PuzzleType, SavedPlaythrough,
+    },
 };
 
 mod repository;
-use repository::{latest, PlaythroughRepository, Repository, RepositoryResult};
+use repository::{latest, save_order, PlaythroughRepository, Repository, RepositoryResult};
 
 const SAVE_RETRY_DELAY: Duration = Duration::from_secs(1);
 
@@ -37,13 +39,15 @@ fn install_repository(app: &mut App, repository: Repository) {
         has_saved_game: false,
         switch_failed: false,
         refresh: true,
+        history_saves: HistorySaves::Loading,
+        history_resume_failed: false,
         game_request: None,
         pending: None,
         checkpoint: None,
         retry_at: None,
     })
     .add_systems(OnEnter(ScreenState::Home), refresh_on_enter)
-    .add_systems(OnEnter(ScreenState::History), refresh_on_enter)
+    .add_systems(OnEnter(ScreenState::History), refresh_history_on_enter)
     .add_systems(OnExit(ScreenState::Game), flush_on_pause)
     .add_systems(Last, update_persistence.in_set(OnAppExitSystems));
 }
@@ -54,14 +58,40 @@ pub(in crate::plugins) struct PlaythroughPersistence {
     has_saved_game: bool,
     pub(in crate::plugins) switch_failed: bool,
     refresh: bool,
+    pub(in crate::plugins) history_saves: HistorySaves,
+    pub(in crate::plugins) history_resume_failed: bool,
     game_request: Option<GameRequest>,
     pending: Option<async_channel::Receiver<Completion>>,
     checkpoint: Option<PlaythroughRecord>,
     retry_at: Option<Instant>,
 }
 
+pub(in crate::plugins) enum HistorySaves {
+    Loading,
+    Ready(Vec<HistoryEntry>),
+    Unavailable,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(in crate::plugins) struct HistoryEntry {
+    pub id: PlaythroughId,
+    pub puzzle_type: PuzzleType,
+    pub seed: String,
+}
+
+impl From<&GameSession> for HistoryEntry {
+    fn from(session: &GameSession) -> Self {
+        Self {
+            id: session.playthrough_id(),
+            puzzle_type: session.puzzle_type(),
+            seed: session.seed().to_owned(),
+        }
+    }
+}
+
 enum GameRequest {
     Continue,
+    Resume(PlaythroughId),
     Switch {
         source: ScreenState,
         session: Box<GameSession>,
@@ -72,6 +102,7 @@ impl GameRequest {
     fn source(&self) -> ScreenState {
         match self {
             Self::Continue => ScreenState::Home,
+            Self::Resume(_) => ScreenState::History,
             Self::Switch { source, .. } => source.clone(),
         }
     }
@@ -81,6 +112,11 @@ enum Completion {
     Save(RepositoryResult<PlaythroughRecord>),
     Read {
         resume: bool,
+        result: RepositoryResult<Option<SavedPlaythrough>>,
+    },
+    History(RepositoryResult<Vec<HistoryEntry>>),
+    Resume {
+        id: PlaythroughId,
         result: RepositoryResult<Option<SavedPlaythrough>>,
     },
 }
@@ -115,6 +151,12 @@ impl PlaythroughPersistence {
         self.game_request = Some(GameRequest::Continue);
     }
 
+    pub(in crate::plugins) fn request_resume(&mut self, id: PlaythroughId) {
+        self.game_request = Some(GameRequest::Resume(id));
+        self.switch_failed = false;
+        self.history_resume_failed = false;
+    }
+
     fn request_switch(&mut self, source: ScreenState, session: GameSession) {
         self.game_request = Some(GameRequest::Switch {
             source,
@@ -145,6 +187,30 @@ impl PlaythroughPersistence {
             Completion::Read {
                 resume,
                 result: repository.list().await.map(latest),
+            }
+        }));
+    }
+
+    fn read_history(&mut self) {
+        let repository = self.repository.clone();
+        self.refresh = false;
+        self.pending = Some(run_operation(async move {
+            Completion::History(repository.list().await.map(|mut records| {
+                records.sort_unstable_by_key(|record| std::cmp::Reverse(save_order(record)));
+                records
+                    .iter()
+                    .map(|record| HistoryEntry::from(&record.session))
+                    .collect()
+            }))
+        }));
+    }
+
+    fn read_playthrough(&mut self, id: PlaythroughId) {
+        let repository = self.repository.clone();
+        self.pending = Some(run_operation(async move {
+            Completion::Resume {
+                id,
+                result: repository.load(id).await,
             }
         }));
     }
@@ -189,10 +255,59 @@ impl PlaythroughPersistence {
         self.retry_at = None;
         enter_game(world);
     }
+
+    fn finish_history(&mut self, result: RepositoryResult<Vec<HistoryEntry>>) {
+        self.history_saves = match result {
+            Ok(entries) => {
+                self.has_saved_game = !entries.is_empty();
+                HistorySaves::Ready(entries)
+            }
+            Err(error) => {
+                warn!("Could not read playthrough history: {error}");
+                HistorySaves::Unavailable
+            }
+        };
+    }
+
+    fn finish_resume(
+        &mut self,
+        id: PlaythroughId,
+        result: RepositoryResult<Option<SavedPlaythrough>>,
+    ) {
+        if self.refresh
+            || !matches!(self.game_request, Some(GameRequest::Resume(requested)) if requested == id)
+        {
+            return;
+        }
+        if let Ok(Some(record)) = result {
+            self.request_switch(ScreenState::History, record.session);
+        } else {
+            if let Err(error) = result {
+                warn!("Could not read playthrough: {error}");
+            }
+            self.game_request = None;
+            self.history_resume_failed = true;
+            self.refresh = true;
+        }
+    }
+
+    fn switching_away(&self, active: Option<&ActiveGame>) -> bool {
+        match self.game_request {
+            Some(GameRequest::Switch { .. }) => true,
+            Some(GameRequest::Resume(id)) => active.is_some_and(|game| game.playthrough_id() != id),
+            _ => false,
+        }
+    }
 }
 
 fn refresh_on_enter(mut persistence: ResMut<PlaythroughPersistence>) {
     persistence.refresh = true;
+}
+
+fn refresh_history_on_enter(mut persistence: ResMut<PlaythroughPersistence>) {
+    persistence.refresh = true;
+    persistence.history_saves = HistorySaves::Loading;
+    persistence.history_resume_failed = false;
 }
 
 fn flush_on_pause(mut persistence: ResMut<PlaythroughPersistence>) {
@@ -233,7 +348,7 @@ fn update_persistence(world: &mut World, mut exits: Local<MessageCursor<AppExit>
         );
 
     world.resource_scope(|world, mut persistence: Mut<PlaythroughPersistence>| {
-        if !can_navigate || screen != ScreenState::NewPuzzle {
+        if !can_navigate || !matches!(screen, ScreenState::NewPuzzle | ScreenState::History) {
             persistence.switch_failed = false;
         }
         if persistence
@@ -261,7 +376,7 @@ fn update_persistence(world: &mut World, mut exits: Local<MessageCursor<AppExit>
                     Completion::Save(Err(error)) => {
                         warn!("Could not save playthrough: {error}");
                         persistence.retry_at = Some(Instant::now() + SAVE_RETRY_DELAY);
-                        if matches!(persistence.game_request, Some(GameRequest::Switch { .. })) {
+                        if persistence.switching_away(world.get_resource::<ActiveGame>()) {
                             persistence.game_request = None;
                             persistence.switch_failed = true;
                         }
@@ -272,6 +387,12 @@ fn update_persistence(world: &mut World, mut exits: Local<MessageCursor<AppExit>
                     Completion::Read { resume, result } => {
                         persistence.finish_read(world, resume, result);
                     }
+                    Completion::History(result) => {
+                        if screen == ScreenState::History && !persistence.refresh {
+                            persistence.finish_history(result);
+                        }
+                    }
+                    Completion::Resume { id, result } => persistence.finish_resume(id, result),
                 }
             }
 
@@ -290,8 +411,23 @@ fn update_persistence(world: &mut World, mut exits: Local<MessageCursor<AppExit>
                 continue;
             }
 
+            if let Some(GameRequest::Resume(id)) = persistence.game_request {
+                if active.is_some_and(|game| game.playthrough_id() == id) {
+                    persistence.game_request = None;
+                    persistence.open_game(world);
+                    continue;
+                }
+                if !dirty && !persistence.refresh {
+                    persistence.read_playthrough(id);
+                    continue;
+                }
+            }
+
             if !dirty {
-                if let Some(GameRequest::Switch { session, .. }) = persistence.game_request.take() {
+                if let Some(GameRequest::Switch { session, .. }) = persistence
+                    .game_request
+                    .take_if(|request| matches!(request, GameRequest::Switch { .. }))
+                {
                     world.insert_resource(ActiveGame(*session));
                     persistence.checkpoint = None;
                     persistence.open_game(world);
@@ -299,8 +435,7 @@ fn update_persistence(world: &mut World, mut exits: Local<MessageCursor<AppExit>
                 }
             }
 
-            let force_save =
-                exiting || matches!(persistence.game_request, Some(GameRequest::Switch { .. }));
+            let force_save = exiting || persistence.switching_away(active);
             let retry_ready = persistence
                 .retry_at
                 .is_none_or(|retry_at| Instant::now() >= retry_at);
@@ -312,7 +447,11 @@ fn update_persistence(world: &mut World, mut exits: Local<MessageCursor<AppExit>
             }
 
             if persistence.refresh && !exiting {
-                persistence.read_latest(false);
+                if screen == ScreenState::History {
+                    persistence.read_history();
+                } else {
+                    persistence.read_latest(false);
+                }
                 continue;
             }
             return;

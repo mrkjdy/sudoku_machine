@@ -32,6 +32,11 @@ pub(in crate::plugins) struct ThemedButton;
 #[require(ThemedButton, PointerFocusable)]
 pub(in crate::plugins) struct ActionButton;
 
+/// A button whose screen handles pointer activation on release.
+#[derive(Component, Default)]
+#[require(ActionButton)]
+pub(in crate::plugins) struct ActivateOnRelease;
+
 pub fn themed_button_plugin(app: &mut App) {
     app.add_message::<WindowEvent>()
         .add_observer(activate_on_primary_press)
@@ -164,7 +169,7 @@ fn update_button_backgrounds(
 
 fn activate_on_primary_press(
     mut press: On<PointerPress>,
-    buttons: Query<Has<InteractionDisabled>, With<ActionButton>>,
+    buttons: Query<Has<InteractionDisabled>, (With<ActionButton>, Without<ActivateOnRelease>)>,
     screen: Option<Res<State<ScreenState>>>,
     mut commands: Commands,
 ) {

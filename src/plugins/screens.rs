@@ -1,12 +1,14 @@
 use bevy::prelude::*;
 
 mod game;
+mod history;
 mod home;
 mod new_puzzle;
 
 pub fn screen_plugin(app: &mut App) {
     app.init_state::<ScreenState>().add_plugins((
         home::home_menu_plugin,
+        history::history_menu_plugin,
         new_puzzle::new_puzzle_menu_plugin,
         game::game_plugin,
     ));
@@ -88,7 +90,12 @@ mod tests {
         let mut screen_roots =
             world.query_filtered::<Entity, (With<Node>, Without<ChildOf>, Without<NavButton>)>();
 
-        for screen in [ScreenState::NewPuzzle, ScreenState::Game, ScreenState::Home] {
+        for screen in [
+            ScreenState::History,
+            ScreenState::NewPuzzle,
+            ScreenState::Game,
+            ScreenState::Home,
+        ] {
             let old_root = screen_roots.single(world).unwrap();
             let old_child = world.get::<Children>(old_root).unwrap()[0];
             if screen == ScreenState::Game {
@@ -133,7 +140,7 @@ mod tests {
             }
             assert_eq!(
                 world.contains_resource::<ActiveGame>(),
-                screen != ScreenState::NewPuzzle
+                matches!(screen, ScreenState::Game | ScreenState::Home)
             );
             if screen == ScreenState::NewPuzzle {
                 let seed = world

@@ -29,13 +29,6 @@ pub(super) type RepositoryResult<T> = Result<T, String>;
 pub(super) trait PlaythroughRepository {
     async fn save(&self, record: &PlaythroughRecord) -> RepositoryResult<()>;
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "History actions will load an individual playthrough"
-        )
-    )]
     async fn load(&self, id: PlaythroughId) -> RepositoryResult<Option<SavedPlaythrough>>;
 
     async fn list(&self) -> RepositoryResult<Vec<SavedPlaythrough>>;
@@ -45,9 +38,11 @@ pub(super) trait PlaythroughRepository {
 /// This is not a global commit sequence: clock changes and overlapping writes
 /// can affect the ordering. No cross-instance timestamp coordination is needed.
 pub(super) fn latest(records: Vec<SavedPlaythrough>) -> Option<SavedPlaythrough> {
-    records
-        .into_iter()
-        .max_by_key(|record| (record.saved_at_ms, record.session.playthrough_id()))
+    records.into_iter().max_by_key(save_order)
+}
+
+pub(super) fn save_order(record: &SavedPlaythrough) -> (u64, PlaythroughId) {
+    (record.saved_at_ms, record.session.playthrough_id())
 }
 
 fn storage_key(id: PlaythroughId) -> String {
