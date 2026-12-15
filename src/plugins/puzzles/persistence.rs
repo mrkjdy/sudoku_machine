@@ -221,7 +221,9 @@ fn update_persistence(world: &mut World, mut exits: Local<MessageCursor<AppExit>
                         }
                     }
                     Completion::Read { resume, result } => {
-                        let resume = resume && persistence.continue_requested;
+                        // Re-entering Home queues a refresh and invalidates the earlier resume.
+                        let resume =
+                            resume && persistence.continue_requested && !persistence.refresh;
                         persistence.finish_read(world, resume, result);
                     }
                 }

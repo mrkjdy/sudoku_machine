@@ -227,6 +227,70 @@ async fn failed_save_keeps_local_progress_and_switch_retries_with_the_latest_edi
     Rexie::delete(&repository.database).await.unwrap();
 }
 
+#[wasm_bindgen_test]
+async fn returning_home_requires_a_fresh_continue_read() {
+    let repository = test_repository();
+    let older = GameSession::from_seed(PuzzleType::Classic, "older".into());
+    repository
+        .save(&PlaythroughRecord::capture(&older, 10).unwrap())
+        .await
+        .unwrap();
+
+    let mut app = App::new();
+    app.add_plugins(StatesPlugin)
+        .insert_state(ScreenState::Home);
+    install_repository(&mut app, repository.clone());
+    app.update();
+    let (ready, initial_read) = hold_completion(&mut app).await;
+    assert!(ready.try_send(initial_read).is_ok());
+    app.update();
+    assert!(app
+        .world()
+        .resource::<PlaythroughPersistence>()
+        .can_continue(None));
+
+    app.world_mut()
+        .resource_mut::<PlaythroughPersistence>()
+        .request_continue();
+    app.update();
+    // IndexedDB has read the old snapshot, but Bevy has yet to receive it.
+    let (ready, first_continue) = hold_completion(&mut app).await;
+    for screen in [ScreenState::History, ScreenState::Home] {
+        app.world_mut()
+            .resource_mut::<NextState<ScreenState>>()
+            .set(screen);
+        app.update();
+    }
+
+    let newer = GameSession::from_seed(PuzzleType::Classic, "newer".into());
+    let newer_id = newer.playthrough_id();
+    repository
+        .save(&PlaythroughRecord::capture(&newer, 20).unwrap())
+        .await
+        .unwrap();
+    app.world_mut()
+        .resource_mut::<PlaythroughPersistence>()
+        .request_continue();
+    assert!(ready.try_send(first_continue).is_ok());
+    app.update();
+    assert!(!app.world().contains_resource::<ActiveGame>());
+
+    let (ready, second_continue) = hold_completion(&mut app).await;
+    assert!(ready.try_send(second_continue).is_ok());
+    app.update();
+    assert_eq!(
+        app.world().resource::<ActiveGame>().playthrough_id(),
+        newer_id
+    );
+    await_save_completion(&mut app).await;
+    app.update();
+    assert_eq!(
+        app.world().resource::<State<ScreenState>>().get(),
+        &ScreenState::Game
+    );
+    Rexie::delete(&repository.database).await.unwrap();
+}
+
 fn checkpoint(app: &App) -> &PlaythroughRecord {
     app.world()
         .resource::<PlaythroughPersistence>()
@@ -236,19 +300,19 @@ fn checkpoint(app: &App) -> &PlaythroughRecord {
 }
 
 async fn await_save_completion(app: &mut App) {
+    let (sender, completion) = hold_completion(app).await;
+    assert!(matches!(completion, Completion::Save(Ok(_))));
+    assert!(sender.try_send(completion).is_ok());
+}
+
+async fn hold_completion(app: &mut App) -> (async_channel::Sender<Completion>, Completion) {
+    // Wait for IndexedDB while controlling when Bevy receives the result.
+    let (sender, ready) = async_channel::bounded(1);
     let pending = app
         .world_mut()
         .resource_mut::<PlaythroughPersistence>()
         .pending
-        .take()
+        .replace(ready)
         .unwrap();
-    let completion = pending.recv().await.unwrap();
-    assert!(matches!(completion, Completion::Save(Ok(_))));
-
-    // Wait for IndexedDB, then hand its result back to the normal Bevy save system.
-    let (sender, ready) = async_channel::bounded(1);
-    assert!(sender.try_send(completion).is_ok());
-    app.world_mut()
-        .resource_mut::<PlaythroughPersistence>()
-        .pending = Some(ready);
+    (sender, pending.recv().await.unwrap())
 }
