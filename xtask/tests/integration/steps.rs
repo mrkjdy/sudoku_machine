@@ -148,13 +148,23 @@ async fn choose_start(world: &mut GameWorld) -> Result<()> {
     world.game().click_control("Start").await
 }
 
-#[when(regex = r"^I choose (Pause|Continue)$")]
-async fn choose_game_control(world: &mut GameWorld, control: String) -> Result<()> {
+#[when("I choose Continue")]
+async fn choose_continue(world: &mut GameWorld) -> Result<()> {
     let game = world.game();
-    if control == "Continue" {
-        game.wait_for_continue_disabled(false).await?;
-    }
-    game.click_control(&control).await
+    game.wait_for_continue_disabled(false).await?;
+    game.click_control("Continue").await
+}
+
+#[when("I click the disabled Continue button")]
+async fn click_disabled_continue(world: &mut GameWorld) -> Result<()> {
+    let game = world.game();
+    game.wait_for_continue_disabled(true).await?;
+    game.click_control("Continue").await
+}
+
+#[when("I choose Pause")]
+async fn choose_pause(world: &mut GameWorld) -> Result<()> {
+    world.game().click_control("Pause").await
 }
 
 #[then(regex = r"^the (Game|Home) screen is shown$")]
