@@ -63,7 +63,7 @@ pub(in crate::plugins) fn request_start(world: &mut World, session: GameSession)
         return;
     }
     if let Some(mut persistence) = world.get_resource_mut::<PlaythroughPersistence>() {
-        persistence.start_requested.get_or_insert(session);
+        persistence.start_requested = Some(session);
         persistence.switch_failed = false;
     } else {
         world.insert_resource(ActiveGame(session));

@@ -6,7 +6,9 @@ use super::*;
 use crate::{
     plugins::{
         puzzles::{
-            persistence::{install_repository, latest, request_start, PlaythroughPersistence},
+            persistence::{
+                install_repository, latest, request_start, Completion, PlaythroughPersistence,
+            },
             ActiveGame,
         },
         screens::ScreenState,
@@ -229,5 +231,56 @@ fn failed_switch_preserves_committed_and_unsaved_progress_for_retry() {
         app.world().resource::<ActiveGame>().playthrough_id(),
         retry_id
     );
+    assert_eq!(block_on(repository.list()).unwrap().len(), 2);
+}
+
+#[test]
+fn latest_start_request_waits_for_the_outgoing_save() {
+    let directory = tempfile::tempdir().unwrap();
+    let repository = Repository::at(directory.path());
+    let mut app = app_with_repository(repository.clone(), ScreenState::NewPuzzle);
+    let original = session();
+    let original_id = original.playthrough_id();
+    app.insert_resource(ActiveGame(original));
+    app.update();
+
+    let mut active = app.world_mut().resource_mut::<ActiveGame>();
+    assert!(active.set_entry(0, 1, Some(6)));
+    let outgoing = PlaythroughRecord::capture(&active, 10).unwrap();
+    let (completion, pending) = async_channel::bounded(1);
+    app.world_mut()
+        .resource_mut::<PlaythroughPersistence>()
+        .pending = Some(pending);
+
+    request_start(
+        app.world_mut(),
+        GameSession::from_seed(PuzzleType::Classic, "first seed".into()),
+    );
+    app.update();
+    request_start(
+        app.world_mut(),
+        GameSession::from_seed(PuzzleType::Classic, "latest seed".into()),
+    );
+    app.update();
+    assert_eq!(
+        app.world().resource::<ActiveGame>().playthrough_id(),
+        original_id
+    );
+    assert_eq!(
+        app.world().resource::<State<ScreenState>>().get(),
+        &ScreenState::NewPuzzle
+    );
+
+    block_on(repository.save(&outgoing)).unwrap();
+    assert!(completion.try_send(Completion::Save(Ok(outgoing))).is_ok());
+    app.update();
+    app.update();
+    assert_eq!(
+        app.world().resource::<State<ScreenState>>().get(),
+        &ScreenState::Game
+    );
+    assert_eq!(app.world().resource::<ActiveGame>().seed(), "latest seed");
+    let saved = block_on(repository.load(original_id)).unwrap().unwrap();
+    assert_eq!(saved.session.value(0, 1), Some(6));
     assert_eq!(block_on(repository.list()).unwrap().len(), 2);
 }
