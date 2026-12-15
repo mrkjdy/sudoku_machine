@@ -174,6 +174,58 @@ fn continue_refreshes_and_pause_and_exit_save_exact_time() {
 }
 
 #[test]
+fn continue_stays_home_when_a_record_cannot_be_read() {
+    let directory = tempfile::tempdir().unwrap();
+    let repository = Repository::at(directory.path());
+    let mut app = app_with_repository(repository.clone(), ScreenState::Home);
+    let original = session();
+    let original_id = original.playthrough_id();
+    app.insert_resource(ActiveGame(original));
+    app.update();
+
+    let newer = session();
+    let newer_id = newer.playthrough_id();
+    let filename = format!("{}.json", storage_key(newer_id));
+    let path = repository.directory().unwrap().join(&filename);
+    // Reading a directory as a record produces an I/O error without relying on permissions.
+    fs::create_dir(&path).unwrap();
+
+    app.world_mut()
+        .resource_mut::<PlaythroughPersistence>()
+        .request_continue();
+    app.update();
+    app.update();
+    assert_eq!(
+        app.world().resource::<State<ScreenState>>().get(),
+        &ScreenState::Home
+    );
+    assert_eq!(
+        app.world().resource::<ActiveGame>().playthrough_id(),
+        original_id
+    );
+    let error = block_on(repository.list())
+        .err()
+        .expect("record read error");
+    assert!(error.contains(&filename));
+
+    fs::remove_dir(&path).unwrap();
+    block_on(repository.save(&PlaythroughRecord::capture(&newer, u64::MAX).unwrap())).unwrap();
+    app.world_mut()
+        .resource_mut::<PlaythroughPersistence>()
+        .request_continue();
+    app.update();
+    app.update();
+    assert_eq!(
+        app.world().resource::<State<ScreenState>>().get(),
+        &ScreenState::Game
+    );
+    assert_eq!(
+        app.world().resource::<ActiveGame>().playthrough_id(),
+        newer_id
+    );
+}
+
+#[test]
 fn failed_switch_preserves_committed_and_unsaved_progress_for_retry() {
     let directory = tempfile::tempdir().unwrap();
     let repository = Repository::at(directory.path());

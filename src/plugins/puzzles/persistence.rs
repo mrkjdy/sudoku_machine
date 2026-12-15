@@ -112,29 +112,27 @@ impl PlaythroughPersistence {
         resume: bool,
         result: RepositoryResult<Option<SavedPlaythrough>>,
     ) {
-        match result {
-            Ok(record) => {
-                self.has_saved_game = record.is_some();
-                if resume {
-                    if let Some(record) = record {
-                        world.insert_resource(ActiveGame(record.session));
-                    } else {
-                        world.remove_resource::<ActiveGame>();
-                    }
-                }
-            }
-            Err(error) => warn!("Could not read playthroughs: {error}"),
-        }
         if resume {
             self.continue_requested = false;
-            if world
-                .get_resource::<ActiveGame>()
-                .is_some_and(|game| game.definition().is_some())
-            {
-                self.checkpoint = None;
-                self.retry_at = None;
-                enter_game(world);
+        }
+        let record = match result {
+            Ok(record) => record,
+            Err(error) => {
+                warn!("Could not read playthroughs: {error}");
+                return;
             }
+        };
+        self.has_saved_game = record.is_some();
+        if !resume {
+            return;
+        }
+        if let Some(record) = record {
+            world.insert_resource(ActiveGame(record.session));
+            self.checkpoint = None;
+            self.retry_at = None;
+            enter_game(world);
+        } else {
+            world.remove_resource::<ActiveGame>();
         }
     }
 }

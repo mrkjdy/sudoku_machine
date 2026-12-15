@@ -55,11 +55,7 @@ impl PlaythroughRepository for Repository {
     async fn load(&self, id: PlaythroughId) -> RepositoryResult<Option<SavedPlaythrough>> {
         let key = storage_key(id);
         let path = self.directory()?.join(format!("{key}.json"));
-        match fs::read(&path) {
-            Ok(json) => Ok(decode(&key, &json)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(format!("{}: {error}", path.display())),
-        }
+        read_record(&path, &key)
     }
 
     async fn list(&self) -> RepositoryResult<Vec<SavedPlaythrough>> {
@@ -69,16 +65,27 @@ impl PlaythroughRepository for Repository {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(format!("{}: {error}", directory.display())),
         };
-        Ok(files
-            .filter_map(|entry| {
-                let path = entry.ok()?.path();
-                if path.extension()?.to_str()? != "json" {
-                    return None;
-                }
-                let key = path.file_stem()?.to_str()?;
-                decode(key, &fs::read(&path).ok()?)
-            })
-            .collect())
+        let mut records = Vec::new();
+        for entry in files {
+            let path = entry
+                .map_err(|error| format!("{}: {error}", directory.display()))?
+                .path();
+            if path.extension().is_none_or(|extension| extension != "json") {
+                continue;
+            }
+            if let Some(key) = path.file_stem().and_then(|stem| stem.to_str()) {
+                records.extend(read_record(&path, key)?);
+            }
+        }
+        Ok(records)
+    }
+}
+
+fn read_record(path: &Path, key: &str) -> RepositoryResult<Option<SavedPlaythrough>> {
+    match fs::read(path) {
+        Ok(json) => Ok(decode(key, &json)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{}: {error}", path.display())),
     }
 }
 
