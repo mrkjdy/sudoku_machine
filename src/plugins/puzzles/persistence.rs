@@ -37,8 +37,7 @@ fn install_repository(app: &mut App, repository: Repository) {
         has_saved_game: false,
         switch_failed: false,
         refresh: true,
-        continue_requested: false,
-        start_requested: None,
+        game_request: None,
         pending: None,
         checkpoint: None,
         retry_at: None,
@@ -55,11 +54,27 @@ pub(in crate::plugins) struct PlaythroughPersistence {
     has_saved_game: bool,
     pub(in crate::plugins) switch_failed: bool,
     refresh: bool,
-    continue_requested: bool,
-    start_requested: Option<GameSession>,
+    game_request: Option<GameRequest>,
     pending: Option<async_channel::Receiver<Completion>>,
     checkpoint: Option<PlaythroughRecord>,
     retry_at: Option<Instant>,
+}
+
+enum GameRequest {
+    Continue,
+    Switch {
+        source: ScreenState,
+        session: Box<GameSession>,
+    },
+}
+
+impl GameRequest {
+    fn source(&self) -> ScreenState {
+        match self {
+            Self::Continue => ScreenState::Home,
+            Self::Switch { source, .. } => source.clone(),
+        }
+    }
 }
 
 enum Completion {
@@ -76,8 +91,7 @@ pub(in crate::plugins) fn request_start(world: &mut World, session: GameSession)
         return;
     }
     if let Some(mut persistence) = world.get_resource_mut::<PlaythroughPersistence>() {
-        persistence.start_requested = Some(session);
-        persistence.switch_failed = false;
+        persistence.request_switch(ScreenState::NewPuzzle, session);
     } else {
         world.insert_resource(ActiveGame(session));
         enter_game(world);
@@ -98,7 +112,15 @@ impl PlaythroughPersistence {
     }
 
     pub(in crate::plugins) fn request_continue(&mut self) {
-        self.continue_requested = true;
+        self.game_request = Some(GameRequest::Continue);
+    }
+
+    fn request_switch(&mut self, source: ScreenState, session: GameSession) {
+        self.game_request = Some(GameRequest::Switch {
+            source,
+            session: Box::new(session),
+        });
+        self.switch_failed = false;
     }
 
     fn dirty(&self, session: &GameSession, playing: bool) -> bool {
@@ -133,8 +155,11 @@ impl PlaythroughPersistence {
         resume: bool,
         result: RepositoryResult<Option<SavedPlaythrough>>,
     ) {
+        // Re-entering Home queues a refresh and invalidates the earlier resume.
+        let resume =
+            resume && matches!(self.game_request, Some(GameRequest::Continue)) && !self.refresh;
         if resume {
-            self.continue_requested = false;
+            self.game_request = None;
         }
         let record = match result {
             Ok(record) => record,
@@ -147,14 +172,22 @@ impl PlaythroughPersistence {
         if !resume {
             return;
         }
-        if let Some(record) = record {
-            world.insert_resource(ActiveGame(record.session));
-            self.checkpoint = None;
-            self.retry_at = None;
-            enter_game(world);
+        // Recheck local progress after an asynchronous read.
+        if world
+            .get_resource::<ActiveGame>()
+            .is_some_and(|active| self.dirty(active, false))
+        {
+            self.open_game(world);
+        } else if let Some(record) = record {
+            self.request_switch(ScreenState::Home, record.session);
         } else {
             world.remove_resource::<ActiveGame>();
         }
+    }
+
+    fn open_game(&mut self, world: &mut World) {
+        self.retry_at = None;
+        enter_game(world);
     }
 }
 
@@ -193,20 +226,22 @@ fn update_persistence(world: &mut World, mut exits: Local<MessageCursor<AppExit>
         .next()
         .is_some();
     let screen = world.resource::<State<ScreenState>>().get().clone();
-    let staying = matches!(
-        world.resource::<NextState<ScreenState>>(),
-        NextState::Unchanged
-    );
-    let can_start = !exiting && staying && screen == ScreenState::NewPuzzle;
-    let can_continue = !exiting && staying && screen == ScreenState::Home;
+    let can_navigate = !exiting
+        && matches!(
+            world.resource::<NextState<ScreenState>>(),
+            NextState::Unchanged
+        );
 
     world.resource_scope(|world, mut persistence: Mut<PlaythroughPersistence>| {
-        if !can_start {
-            persistence.start_requested = None;
+        if !can_navigate || screen != ScreenState::NewPuzzle {
             persistence.switch_failed = false;
         }
-        if !can_continue {
-            persistence.continue_requested = false;
+        if persistence
+            .game_request
+            .as_ref()
+            .is_some_and(|request| !can_navigate || request.source() != screen)
+        {
+            persistence.game_request = None;
         }
 
         // At most one operation is in flight. Build the next snapshot from the live
@@ -226,7 +261,8 @@ fn update_persistence(world: &mut World, mut exits: Local<MessageCursor<AppExit>
                     Completion::Save(Err(error)) => {
                         warn!("Could not save playthrough: {error}");
                         persistence.retry_at = Some(Instant::now() + SAVE_RETRY_DELAY);
-                        if persistence.start_requested.take().is_some() {
+                        if matches!(persistence.game_request, Some(GameRequest::Switch { .. })) {
+                            persistence.game_request = None;
                             persistence.switch_failed = true;
                         }
                         if exiting {
@@ -234,9 +270,6 @@ fn update_persistence(world: &mut World, mut exits: Local<MessageCursor<AppExit>
                         }
                     }
                     Completion::Read { resume, result } => {
-                        // Re-entering Home queues a refresh and invalidates the earlier resume.
-                        let resume =
-                            resume && persistence.continue_requested && !persistence.refresh;
                         persistence.finish_read(world, resume, result);
                     }
                 }
@@ -246,29 +279,28 @@ fn update_persistence(world: &mut World, mut exits: Local<MessageCursor<AppExit>
             let playing = screen == ScreenState::Game && !exiting;
             let dirty = active.is_some_and(|session| persistence.dirty(session, playing));
 
-            if persistence.continue_requested {
+            if matches!(persistence.game_request, Some(GameRequest::Continue)) {
                 if dirty {
                     // A storage refresh must never replace unsaved local progress.
-                    persistence.continue_requested = false;
-                    persistence.retry_at = None;
-                    enter_game(world);
-                    continue;
+                    persistence.game_request = None;
+                    persistence.open_game(world);
+                } else {
+                    persistence.read_latest(true);
                 }
-                persistence.read_latest(true);
                 continue;
             }
 
             if !dirty {
-                if let Some(session) = persistence.start_requested.take() {
-                    world.insert_resource(ActiveGame(session));
+                if let Some(GameRequest::Switch { session, .. }) = persistence.game_request.take() {
+                    world.insert_resource(ActiveGame(*session));
                     persistence.checkpoint = None;
-                    persistence.retry_at = None;
-                    enter_game(world);
+                    persistence.open_game(world);
                     continue;
                 }
             }
 
-            let force_save = exiting || persistence.start_requested.is_some();
+            let force_save =
+                exiting || matches!(persistence.game_request, Some(GameRequest::Switch { .. }));
             let retry_ready = persistence
                 .retry_at
                 .is_none_or(|retry_at| Instant::now() >= retry_at);
