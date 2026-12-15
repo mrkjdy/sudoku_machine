@@ -76,6 +76,14 @@ impl PlaythroughPersistence {
         self.has_saved_game || active.is_some_and(|game| self.dirty(game, false))
     }
 
+    #[cfg(any(
+        all(target_family = "wasm", feature = "browser-test-ui"),
+        all(not(target_family = "wasm"), feature = "native-test-ui"),
+    ))]
+    pub(in crate::plugins) fn refresh_complete(&self) -> bool {
+        !self.refresh && self.pending.is_none()
+    }
+
     pub(in crate::plugins) fn request_continue(&mut self) {
         self.continue_requested = true;
     }
