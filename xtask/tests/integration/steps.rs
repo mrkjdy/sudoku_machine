@@ -94,7 +94,7 @@ async fn remember_history_attempts(world: &mut GameWorld, seed: String) -> Resul
             && first["playthrough_id"] != second["playthrough_id"]
             && first["puzzle"]["givens"] == second["puzzle"]["givens"]
             && first["puzzle"]["entries"][0][1] != second["puzzle"]["entries"][0][1]
-            && first["elapsed"]["secs"] != second["elapsed"]["secs"]
+            && first["elapsed"] != second["elapsed"]
         {
             world.history_attempts = attempts;
             return Ok(());
