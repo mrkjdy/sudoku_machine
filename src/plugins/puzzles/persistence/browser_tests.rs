@@ -1,9 +1,19 @@
-use bevy::tasks::futures_lite::future::zip;
+use std::time::Duration;
+
+use bevy::{prelude::*, state::app::StatesPlugin, tasks::futures_lite::future::zip};
 use wasm_bindgen_test::wasm_bindgen_test;
 
 use super::*;
 use crate::{
-    plugins::puzzles::persistence::latest,
+    plugins::{
+        puzzles::{
+            persistence::{
+                install_repository, latest, request_start, Completion, PlaythroughPersistence,
+            },
+            ActiveGame,
+        },
+        screens::ScreenState,
+    },
     puzzles::{GameSession, PuzzleType},
 };
 
@@ -110,4 +120,135 @@ async fn failed_open_leaves_the_last_committed_record_intact() {
     );
     database.close();
     Rexie::delete(&repository.database).await.unwrap();
+}
+
+#[wasm_bindgen_test]
+async fn failed_save_keeps_local_progress_and_switch_retries_with_the_latest_edits() {
+    let repository = test_repository();
+    let mut app = App::new();
+    app.add_plugins(StatesPlugin)
+        .insert_state(ScreenState::Game);
+    install_repository(&mut app, repository.clone());
+    // This test starts in Game and exercises only save operations.
+    app.world_mut()
+        .resource_mut::<PlaythroughPersistence>()
+        .refresh = false;
+
+    let mut original = GameSession::from_seed(PuzzleType::Classic, "test".into());
+    assert!(original.set_entry(0, 1, Some(5)));
+    let original_id = original.playthrough_id();
+    app.insert_resource(ActiveGame(original));
+    app.update();
+    await_save_completion(&mut app).await;
+    app.update();
+    let committed = repository.load(original_id).await.unwrap().unwrap();
+
+    let tick = Duration::from_millis(125);
+    let mut active = app.world_mut().resource_mut::<ActiveGame>();
+    assert!(active.set_entry(0, 1, Some(6)));
+    active.advance_time(tick);
+    // Hold the first edit's save in flight while the later edits are made.
+    let (failure, pending) = async_channel::bounded(1);
+    app.world_mut()
+        .resource_mut::<PlaythroughPersistence>()
+        .pending = Some(pending);
+    for digit in [7, 8] {
+        let mut active = app.world_mut().resource_mut::<ActiveGame>();
+        assert!(active.set_entry(0, 1, Some(digit)));
+        active.advance_time(tick);
+        app.update();
+    }
+    assert!(checkpoint(&app).matches(&committed.session, false));
+
+    app.world_mut()
+        .resource_mut::<NextState<ScreenState>>()
+        .set(ScreenState::NewPuzzle);
+    app.update();
+    request_start(
+        app.world_mut(),
+        GameSession::from_seed(PuzzleType::Classic, "replacement".into()),
+    );
+    app.update();
+    assert_eq!(
+        app.world().resource::<ActiveGame>().playthrough_id(),
+        original_id
+    );
+
+    assert!(failure
+        .try_send(Completion::Save(Err("injected save failure".into())))
+        .is_ok());
+    app.update();
+    assert!(
+        app.world()
+            .resource::<PlaythroughPersistence>()
+            .switch_failed
+    );
+    assert_eq!(
+        app.world().resource::<State<ScreenState>>().get(),
+        &ScreenState::NewPuzzle
+    );
+    let active = app.world().resource::<ActiveGame>();
+    assert_eq!(active.playthrough_id(), original_id);
+    assert_eq!(active.value(0, 1), Some(8));
+    let elapsed = tick * 3;
+    assert_eq!(active.elapsed(), elapsed);
+    assert!(checkpoint(&app).matches(&committed.session, false));
+    let saved = repository.load(original_id).await.unwrap().unwrap();
+    assert_eq!(saved.saved_at_ms, committed.saved_at_ms);
+    assert_eq!(saved.session.value(0, 1), Some(5));
+    assert_eq!(saved.session.elapsed(), Duration::ZERO);
+
+    let replacement = GameSession::from_seed(PuzzleType::Classic, "replacement".into());
+    let replacement_id = replacement.playthrough_id();
+    request_start(app.world_mut(), replacement);
+    app.update();
+    assert_eq!(
+        app.world().resource::<ActiveGame>().playthrough_id(),
+        original_id
+    );
+    assert!(checkpoint(&app).matches(&committed.session, false));
+
+    await_save_completion(&mut app).await;
+    let retried = repository.load(original_id).await.unwrap().unwrap();
+    assert_eq!(retried.session.value(0, 1), Some(8));
+    assert_eq!(retried.session.elapsed(), elapsed);
+    app.update();
+
+    await_save_completion(&mut app).await;
+    app.update();
+    assert_eq!(
+        app.world().resource::<State<ScreenState>>().get(),
+        &ScreenState::Game
+    );
+    let active = app.world().resource::<ActiveGame>();
+    assert_eq!(active.playthrough_id(), replacement_id);
+    assert!(checkpoint(&app).matches(active, false));
+    assert_eq!(repository.list().await.unwrap().len(), 2);
+    Rexie::delete(&repository.database).await.unwrap();
+}
+
+fn checkpoint(app: &App) -> &PlaythroughRecord {
+    app.world()
+        .resource::<PlaythroughPersistence>()
+        .checkpoint
+        .as_ref()
+        .unwrap()
+}
+
+async fn await_save_completion(app: &mut App) {
+    let pending = app
+        .world_mut()
+        .resource_mut::<PlaythroughPersistence>()
+        .pending
+        .take()
+        .unwrap();
+    let completion = pending.recv().await.unwrap();
+    assert!(matches!(completion, Completion::Save(Ok(_))));
+
+    // Wait for IndexedDB, then hand its result back to the normal Bevy save system.
+    let (sender, ready) = async_channel::bounded(1);
+    assert!(sender.try_send(completion).is_ok());
+    app.world_mut()
+        .resource_mut::<PlaythroughPersistence>()
+        .pending = Some(ready);
 }
