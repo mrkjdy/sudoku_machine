@@ -13,6 +13,8 @@ const INTERACTION_DISABLED: &str = "bevy_ui::interaction_states::InteractionDisa
 const BOUNDS: &str = "sudoku_machine::plugins::test_ui::UiBounds";
 pub(crate) const SEED_INPUT_VALUE: &str = "sudoku_machine::plugins::test_ui::SeedInputValue";
 pub(crate) const GAME_SEED_LABEL: &str = "sudoku_machine::plugins::test_ui::GameSeedLabel";
+const GAME_TIMER_START: &str = "sudoku_machine::plugins::test_ui::GameTimerStart";
+const CELL_KIND: &str = "sudoku_machine::plugins::common::bundles::puzzle_cell::PuzzleCellKind";
 pub(crate) const CELL_POSITION: &str =
     "sudoku_machine::plugins::common::bundles::puzzle_cell::PuzzleCellPosition";
 pub(crate) const CELL_VALUE: &str =
@@ -26,6 +28,11 @@ pub(crate) const POLL_INTERVAL: Duration = Duration::from_millis(100);
 pub(crate) struct TargetBounds {
     pub(crate) entity: u64,
     pub(crate) bounds: Value,
+}
+
+pub(crate) struct SavedBoard {
+    pub(crate) givens: [[Option<u8>; 9]; 9],
+    pub(crate) entries: [[Option<u8>; 9]; 9],
 }
 
 pub(crate) trait Game {
@@ -95,6 +102,41 @@ pub(crate) trait Game {
             .ok_or("The game timer has no text")?;
         let (minutes, seconds) = text.split_once(':').ok_or("Expected minutes and seconds")?;
         Ok(minutes.parse::<u64>()? * 60 + seconds.parse::<u64>()?)
+    }
+
+    async fn wait_for_timer_start(&self, expected: Duration) -> Result<()> {
+        wait_for_ui("timer at game start", json!(expected), async || {
+            let rows = self.query(&[CONTROL, GAME_TIMER_START], &[]).await?;
+            let timer = matching_row(&rows, CONTROL, &json!("GameTimer"), "game timer")?;
+            Ok(timer["components"][GAME_TIMER_START].clone())
+        })
+        .await
+    }
+
+    async fn check_saved_board(&self, board: &SavedBoard) -> Result<()> {
+        let cells = self.query(&[CELL_POSITION, CELL_KIND], &[]).await?;
+        let values = self.query(&[CHILD_OF, TEXT], &[CELL_VALUE]).await?;
+        for (row, (givens, entries)) in board.givens.iter().zip(&board.entries).enumerate() {
+            for (col, (&given, &entry)) in givens.iter().zip(entries).enumerate() {
+                let label = format!("row {}, column {}", row + 1, col + 1);
+                let position = cell_position(row + 1, col + 1)?;
+                let cell = matching_row(&cells, CELL_POSITION, &position, &label)?;
+                let value = matching_row(&values, CHILD_OF, &cell["entity"], &label)?;
+                let kind = if given.is_some() { "Given" } else { "Editable" };
+                let text = given
+                    .or(entry)
+                    .map_or_else(String::new, |digit| digit.to_string());
+                let observed_kind = &cell["components"][CELL_KIND];
+                let observed_text = &value["components"][TEXT];
+                if observed_kind != kind || observed_text.as_str() != Some(&text) {
+                    return Err(format!(
+                        "Expected {label} to be {kind} with text {text:?}, got {observed_kind} with text {observed_text}"
+                    )
+                    .into());
+                }
+            }
+        }
+        Ok(())
     }
 
     async fn wait_for_seed_input(&self, expected: &str) -> Result<()> {

@@ -3,13 +3,14 @@ use serde_json::{json, Value};
 use xtask::Result;
 
 use crate::{
-    game_ui::{wait_for_ui, Game},
+    game_ui::{wait_for_ui, Game, SavedBoard, CONTROL},
     session::GameSession,
 };
 
 #[derive(Debug, Default, World)]
 pub(crate) struct GameWorld {
     pub(crate) game: Option<GameSession>,
+    history_attempts: Vec<Value>,
 }
 
 impl GameWorld {
@@ -82,6 +83,68 @@ async fn see_saved_playthroughs(world: &mut GameWorld) -> Result<()> {
         "Expected two separate attempts for seed 'test' with their progress, got {records:?}"
     )
     .into())
+}
+
+#[then(expr = "the two saved attempts for seed {string} have distinct entries and timers")]
+async fn remember_history_attempts(world: &mut GameWorld, seed: String) -> Result<()> {
+    let attempts = world.game().saved_playthroughs().await?;
+    if let [first, second] = attempts.as_slice() {
+        if first["seed"] == seed
+            && second["seed"] == seed
+            && first["playthrough_id"] != second["playthrough_id"]
+            && first["puzzle"]["givens"] == second["puzzle"]["givens"]
+            && first["puzzle"]["entries"][0][1] != second["puzzle"]["entries"][0][1]
+            && first["elapsed"] != second["elapsed"]
+        {
+            world.history_attempts = attempts;
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "Expected two separate saves for {seed:?} with the same clues and distinct progress, got {attempts:?}"
+    )
+    .into())
+}
+
+#[when("I choose History")]
+async fn choose_history(world: &mut GameWorld) -> Result<()> {
+    world.game().click_control("History").await
+}
+
+#[when(expr = "I choose History attempt {int}")]
+async fn choose_history_attempt(world: &mut GameWorld, number: usize) -> Result<()> {
+    let index = number
+        .checked_sub(1)
+        .ok_or("History attempt numbers start at 1")?;
+    world
+        .game()
+        .click_target(
+            &format!("History attempt {number}"),
+            CONTROL,
+            json!({ "HistoryRow": index }),
+        )
+        .await
+}
+
+#[then(expr = "the attempt with {int} in row 1, column 2 is restored")]
+async fn see_restored_history_attempt(world: &mut GameWorld, digit: u8) -> Result<()> {
+    let attempt = world
+        .history_attempts
+        .iter()
+        .find(|attempt| attempt["puzzle"]["entries"][0][1] == digit)
+        .ok_or_else(|| format!("No saved History attempt has {digit} in row 1, column 2"))?;
+    let seed = attempt["seed"].as_str().ok_or("Missing saved seed")?;
+    let puzzle = &attempt["puzzle"];
+    let board = SavedBoard {
+        givens: serde_json::from_value(puzzle["givens"].clone())?,
+        entries: serde_json::from_value(puzzle["entries"].clone())?,
+    };
+    let elapsed = serde_json::from_value(attempt["elapsed"].clone())?;
+    let game = world.game();
+    game.wait_for_screen("Game").await?;
+    game.wait_for_game_seed(seed).await?;
+    game.check_saved_board(&board).await?;
+    game.wait_for_timer_start(elapsed).await
 }
 
 #[then("Continue is disabled")]
@@ -167,7 +230,7 @@ async fn choose_pause(world: &mut GameWorld) -> Result<()> {
     world.game().click_control("Pause").await
 }
 
-#[then(regex = r"^the (Game|Home) screen is shown$")]
+#[then(regex = r"^the (Game|History|Home) screen is shown$")]
 async fn see_screen(world: &mut GameWorld, screen: String) -> Result<()> {
     world.game().wait_for_screen(&screen).await
 }

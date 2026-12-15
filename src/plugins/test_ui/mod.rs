@@ -14,7 +14,7 @@ use bevy_remote::{
 
 use super::{
     common::{
-        bundles::puzzle_cell::{PuzzleCellPosition, PuzzleCellValue},
+        bundles::puzzle_cell::{PuzzleCellKind, PuzzleCellPosition, PuzzleCellValue},
         theme::Theme,
     },
     puzzles::PlaythroughPersistence,
@@ -47,6 +47,14 @@ pub(super) struct SeedInputValue(String);
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub(super) struct GameSeedLabel;
+
+/// The elapsed time used to initialize the timer when the Game screen opened.
+#[derive(Component, Clone, Reflect)]
+#[reflect(Component)]
+pub(super) struct GameTimerStart {
+    pub(super) secs: u64,
+    pub(super) nanos: u32,
+}
 
 #[derive(Component, Reflect)]
 #[reflect(Component)]
@@ -85,7 +93,9 @@ pub fn test_ui_plugin(app: &mut App) {
     register_snapshot_component::<UiBounds>(app);
     register_snapshot_component::<SeedInputValue>(app);
     register_snapshot_component::<GameSeedLabel>(app);
+    register_snapshot_component::<GameTimerStart>(app);
     register_snapshot_component::<ContinueRefreshed>(app);
+    register_snapshot_component::<PuzzleCellKind>(app);
     register_snapshot_component::<PuzzleCellPosition>(app);
     register_snapshot_component::<PuzzleCellValue>(app);
     register_snapshot_component::<ChildOf>(app);
