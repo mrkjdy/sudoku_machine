@@ -48,6 +48,14 @@ pub(in crate::plugins) const PUZZLE_BOARD_LABEL: &str = "Sudoku board";
 pub const PUZZLE_CELL_NEIGHBOR_HIGHLIGHT_COLOR: Color = Color::srgba(0.45, 0.55, 0.95, 0.35);
 
 #[derive(Component, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(
+    any(
+        all(target_family = "wasm", feature = "browser-test-ui"),
+        all(not(target_family = "wasm"), feature = "native-test-ui"),
+    ),
+    derive(Reflect),
+    reflect(Component)
+)]
 pub enum PuzzleCellKind {
     #[default]
     Editable,
