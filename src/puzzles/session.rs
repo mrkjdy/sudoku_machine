@@ -1,4 +1,5 @@
 use std::time::Duration;
+use web_time::{SystemTime, UNIX_EPOCH};
 
 use super::{
     classic::{grid::NUM_ROWS, ClassicRules},
@@ -7,14 +8,22 @@ use super::{
 
 mod save;
 
-pub(crate) use save::ArchivedSession;
-pub use save::SessionSaveError;
+pub(crate) use save::{PlaythroughRecord, SavedPlaythrough};
 
 pub type ClassicDefinition = Puzzle<ClassicRules, NUM_ROWS>;
+pub(crate) type PlaythroughId = [u8; 16];
+
+pub(crate) fn timestamp_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
 
 /// The state of one playthrough, independent of the screen showing it.
 pub struct GameSession {
-    playthrough_id: [u8; 16],
+    playthrough_id: PlaythroughId,
+    created_at_ms: u64,
     puzzle_type: PuzzleType,
     seed: String,
     classic: Option<ClassicDefinition>,
@@ -34,6 +43,7 @@ impl GameSession {
         };
         Self {
             playthrough_id: rand::random(),
+            created_at_ms: timestamp_ms(),
             puzzle_type,
             seed,
             classic,
@@ -42,8 +52,12 @@ impl GameSession {
         }
     }
 
-    pub(crate) fn playthrough_id(&self) -> [u8; 16] {
+    pub(crate) fn playthrough_id(&self) -> PlaythroughId {
         self.playthrough_id
+    }
+
+    pub(crate) fn created_at_ms(&self) -> u64 {
+        self.created_at_ms
     }
 
     pub fn puzzle_type(&self) -> PuzzleType {

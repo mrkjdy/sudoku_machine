@@ -11,14 +11,18 @@ use crate::{
         text::{ThemedFontWeight, ThemedTextColor},
     },
     plugins::keyboard_navigation::{HomeMenu, MenuTarget},
-    plugins::puzzles::ActiveGame,
+    plugins::puzzles::{ActiveGame, PlaythroughPersistence},
     APP_TITLE,
 };
 
 use super::{ScreenState, MENU_CONTROL_MIN_HEIGHT};
 
 pub fn home_menu_plugin(app: &mut App) {
-    app.add_systems(OnEnter(ScreenState::Home), home_menu_setup);
+    app.add_systems(OnEnter(ScreenState::Home), home_menu_setup)
+        .add_systems(
+            Update,
+            refresh_continue_button.run_if(in_state(ScreenState::Home)),
+        );
 }
 
 #[derive(Component, Clone, Copy, Display, EnumIter)]
@@ -36,8 +40,12 @@ enum HomeMenuButton {
     History,
 }
 
-fn home_menu_setup(mut commands: Commands, active_game: Option<Res<ActiveGame>>) {
-    let can_continue = can_continue(active_game.as_deref());
+fn home_menu_setup(
+    mut commands: Commands,
+    active_game: Option<Res<ActiveGame>>,
+    persistence: Option<Res<PlaythroughPersistence>>,
+) {
+    let can_continue = can_continue(active_game.as_deref(), persistence.as_deref());
     let buttons: Vec<_> = HomeMenuButton::iter()
         .map(|button| home_button(button, can_continue))
         .collect();
@@ -65,6 +73,26 @@ fn home_menu_setup(mut commands: Commands, active_game: Option<Res<ActiveGame>>)
             {buttons}
         ]
     });
+}
+
+fn refresh_continue_button(
+    mut commands: Commands,
+    buttons: Query<(Entity, &HomeMenuButton, Has<InteractionDisabled>)>,
+    active_game: Option<Res<ActiveGame>>,
+    persistence: Option<Res<PlaythroughPersistence>>,
+) {
+    // The startup refresh can finish after Home has already been drawn.
+    let enabled = can_continue(active_game.as_deref(), persistence.as_deref());
+    for (entity, button, disabled) in &buttons {
+        if !matches!(button, HomeMenuButton::Continue) || disabled != enabled {
+            continue;
+        }
+        if enabled {
+            commands.entity(entity).remove::<InteractionDisabled>();
+        } else {
+            commands.entity(entity).insert(InteractionDisabled);
+        }
+    }
 }
 
 fn home_button(button: HomeMenuButton, can_continue: bool) -> impl Scene {
@@ -119,14 +147,21 @@ fn activate_home_button(
     activation: On<Activate>,
     buttons: Query<&HomeMenuButton>,
     active_game: Option<Res<ActiveGame>>,
+    persistence: Option<ResMut<PlaythroughPersistence>>,
     mut screen_state: ResMut<NextState<ScreenState>>,
 ) {
     if !matches!(*screen_state, NextState::Unchanged) {
         return;
     }
     match buttons.get(activation.entity) {
-        Ok(HomeMenuButton::Continue) if can_continue(active_game.as_deref()) => {
-            screen_state.set(ScreenState::Game);
+        Ok(HomeMenuButton::Continue)
+            if can_continue(active_game.as_deref(), persistence.as_deref()) =>
+        {
+            if let Some(mut persistence) = persistence {
+                persistence.request_continue();
+            } else {
+                screen_state.set(ScreenState::Game);
+            }
         }
         Ok(HomeMenuButton::NewPuzzle) => screen_state.set(ScreenState::NewPuzzle),
         Ok(HomeMenuButton::History) => screen_state.set(ScreenState::History),
@@ -134,8 +169,14 @@ fn activate_home_button(
     }
 }
 
-fn can_continue(active_game: Option<&ActiveGame>) -> bool {
-    active_game.is_some_and(|session| session.definition().is_some())
+fn can_continue(
+    active_game: Option<&ActiveGame>,
+    persistence: Option<&PlaythroughPersistence>,
+) -> bool {
+    match persistence {
+        Some(persistence) => persistence.can_continue(active_game),
+        None => active_game.is_some_and(|session| session.definition().is_some()),
+    }
 }
 
 #[cfg(test)]

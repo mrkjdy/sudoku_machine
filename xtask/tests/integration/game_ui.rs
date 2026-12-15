@@ -57,18 +57,24 @@ pub(crate) trait Game {
         .await
     }
 
-    async fn wait_for_continue_disabled(&self) -> Result<()> {
-        wait_for_ui("disabled Continue button", json!(true), async || {
-            let buttons = self
-                .query(
-                    &[CONTROL],
-                    &["bevy_ui::interaction_states::InteractionDisabled"],
-                )
-                .await?;
-            Ok(json!(buttons
-                .iter()
-                .any(|row| row["components"][CONTROL] == "Continue")))
-        })
+    async fn wait_for_continue_disabled(&self, disabled: bool) -> Result<()> {
+        wait_for_ui(
+            "whether Continue is disabled",
+            json!(disabled),
+            async || {
+                let controls = self.query(&[CONTROL], &[]).await?;
+                matching_row(&controls, CONTROL, &json!("Continue"), "Continue button")?;
+                let buttons = self
+                    .query(
+                        &[CONTROL],
+                        &["bevy_ui::interaction_states::InteractionDisabled"],
+                    )
+                    .await?;
+                Ok(json!(buttons
+                    .iter()
+                    .any(|row| row["components"][CONTROL] == "Continue")))
+            },
+        )
         .await
     }
 

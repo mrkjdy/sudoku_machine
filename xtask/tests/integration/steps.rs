@@ -1,5 +1,5 @@
 use cucumber::{given, then, when, World};
-use serde_json::json;
+use serde_json::{json, Value};
 use xtask::Result;
 
 use crate::{
@@ -40,31 +40,53 @@ async fn corrupt_save(world: &mut GameWorld) -> Result<()> {
     world.game().corrupt_save().await
 }
 
-#[then("History has the previous playthrough with its clues, entry, and timer")]
-async fn see_archived_playthrough(world: &mut GameWorld) -> Result<()> {
-    let history = world.game().saved_history().await?;
-    if let [archive] = history.as_slice() {
-        let session = &archive["session"];
-        if session["seed"] == "test"
-            && session["puzzle"]["givens"][0][0] == 5
-            && session["puzzle"]["givens"][0][1].is_null()
-            && session["puzzle"]["entries"][0][1] == 6
-            && session["elapsed"]["secs"]
-                .as_u64()
-                .is_some_and(|secs| secs >= 3)
+#[then(
+    expr = "the playthrough is saved with {string} in row 1, column 2 and at least {int} seconds"
+)]
+async fn wait_for_save(world: &mut GameWorld, entry: String, elapsed: u64) -> Result<()> {
+    let entry = entry
+        .parse::<u8>()
+        .ok()
+        .map_or(Value::Null, |digit| json!(digit));
+    wait_for_ui("committed playthrough", json!(true), async || {
+        let records = world.game().saved_playthroughs().await?;
+        Ok(json!(records.iter().any(|record| {
+            record["puzzle"]["entries"][0][1] == entry
+                && record["elapsed"]["secs"]
+                    .as_u64()
+                    .is_some_and(|secs| secs >= elapsed)
+        })))
+    })
+    .await
+}
+
+#[then("storage has two independent playthroughs with the same seed")]
+async fn see_saved_playthroughs(world: &mut GameWorld) -> Result<()> {
+    let records = world.game().saved_playthroughs().await?;
+    if let [first, second] = records.as_slice() {
+        let same_puzzle = [first, second].into_iter().all(|record| {
+            record["seed"] == "test"
+                && record["puzzle"]["givens"][0][0] == 5
+                && record["puzzle"]["givens"][0][1].is_null()
+        });
+        let entries = [first, second].map(|record| record["puzzle"]["entries"][0][1].clone());
+        if same_puzzle
+            && first["playthrough_id"] != second["playthrough_id"]
+            && entries.contains(&json!(6))
+            && entries.contains(&Value::Null)
         {
             return Ok(());
         }
     }
     Err(format!(
-        "Expected one archived playthrough for seed 'test' with its progress, got {history:?}"
+        "Expected two separate attempts for seed 'test' with their progress, got {records:?}"
     )
     .into())
 }
 
 #[then("Continue is disabled")]
 async fn see_disabled_continue(world: &mut GameWorld) -> Result<()> {
-    world.game().wait_for_continue_disabled().await
+    world.game().wait_for_continue_disabled(true).await
 }
 
 #[when(expr = "the game timer reaches {int} seconds")]
@@ -128,7 +150,11 @@ async fn choose_start(world: &mut GameWorld) -> Result<()> {
 
 #[when(regex = r"^I choose (Pause|Continue)$")]
 async fn choose_game_control(world: &mut GameWorld, control: String) -> Result<()> {
-    world.game().click_control(&control).await
+    let game = world.game();
+    if control == "Continue" {
+        game.wait_for_continue_disabled(false).await?;
+    }
+    game.click_control(&control).await
 }
 
 #[then(regex = r"^the (Game|Home) screen is shown$")]

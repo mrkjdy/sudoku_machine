@@ -5,6 +5,9 @@ use super::*;
 // A fixed board with a seed that generates different givens today.
 const CLASSIC_V1: &str = r#"{
     "version": "1",
+    "playthrough_id": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    "created_at_ms": 10,
+    "saved_at_ms": 20,
     "seed": "test",
     "elapsed": {"secs": 12, "nanos": 345678901},
     "puzzle": {
@@ -34,7 +37,8 @@ const CLASSIC_V1: &str = r#"{
     }
 }"#;
 
-#[test]
+#[cfg_attr(not(target_family = "wasm"), test)]
+#[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
 fn classic_save_round_trips() {
     let mut session = GameSession::from_seed(PuzzleType::Classic, "café 🧩".into());
     let givens = session.definition().unwrap().givens();
@@ -51,7 +55,11 @@ fn classic_save_round_trips() {
     assert!(session.set_entry(row, col, Some(7)));
     session.advance_time(Duration::new(123, 456_789_012));
 
-    let restored = GameSession::from_save_json(&session.to_save_json().unwrap()).unwrap();
+    let record = capture(&session, 20);
+    let saved = restore(&record).unwrap();
+    assert_eq!(saved.saved_at_ms, 20);
+    let restored = saved.session;
+    assert_eq!(restored.created_at_ms, session.created_at_ms);
 
     assert_eq!(restored.playthrough_id(), session.playthrough_id());
     assert_eq!(restored.puzzle_type(), session.puzzle_type());
@@ -64,9 +72,10 @@ fn classic_save_round_trips() {
     assert_eq!(restored.elapsed(), session.elapsed());
 }
 
-#[test]
+#[cfg_attr(not(target_family = "wasm"), test)]
+#[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
 fn restores_the_v1_board_even_when_its_seed_generates_a_different_board() {
-    let mut session = GameSession::from_save_json(CLASSIC_V1).unwrap();
+    let mut session = restore(CLASSIC_V1).unwrap().session;
     let generated = GameSession::from_seed(PuzzleType::Classic, session.seed().into());
     assert_ne!(
         session.definition().unwrap().givens(),
@@ -76,15 +85,9 @@ fn restores_the_v1_board_even_when_its_seed_generates_a_different_board() {
     assert_eq!(session.value(0, 2), Some(5));
     assert_eq!(session.value(8, 0), Some(3));
     assert_eq!(session.elapsed(), Duration::new(12, 345_678_901));
-    let mut saved: Value = serde_json::from_str(&session.to_save_json().unwrap()).unwrap();
-    let playthrough_id = saved.as_object_mut().unwrap().remove("playthrough_id");
-    assert_eq!(playthrough_id, Some(json!(session.playthrough_id())));
-    assert_eq!(saved, serde_json::from_str::<Value>(CLASSIC_V1).unwrap());
     assert_eq!(
-        session.playthrough_id(),
-        GameSession::from_save_json(CLASSIC_V1)
-            .unwrap()
-            .playthrough_id()
+        serde_json::from_str::<Value>(&capture(&session, 20)).unwrap(),
+        serde_json::from_str::<Value>(CLASSIC_V1).unwrap()
     );
 
     assert!(!session.set_entry(0, 1, None));
@@ -94,13 +97,11 @@ fn restores_the_v1_board_even_when_its_seed_generates_a_different_board() {
     assert_eq!(session.elapsed(), Duration::new(13, 345_678_901));
 }
 
-#[test]
+#[cfg_attr(not(target_family = "wasm"), test)]
+#[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
 fn rejects_missing_malformed_and_unsupported_records() {
     for json in ["", "null", "{", "{}"] {
-        assert!(matches!(
-            GameSession::from_save_json(json),
-            Err(SessionSaveError::Json(_))
-        ));
+        assert!(restore(json).is_none());
     }
 
     for (field, value) in [
@@ -113,52 +114,44 @@ fn rejects_missing_malformed_and_unsupported_records() {
         let mut record: Value = serde_json::from_str(CLASSIC_V1).unwrap();
         *record.pointer_mut(field).unwrap() = value;
         assert!(
-            matches!(
-                GameSession::from_save_json(&record.to_string()),
-                Err(SessionSaveError::Json(_))
-            ),
+            restore(&record.to_string()).is_none(),
             "accepted invalid {field}"
         );
     }
 }
 
-#[test]
+#[cfg_attr(not(target_family = "wasm"), test)]
+#[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
 fn rejects_invalid_givens_and_entries() {
     let mut record: Value = serde_json::from_str(CLASSIC_V1).unwrap();
     for digit in [5, 10] {
         record["puzzle"]["givens"][0][1] = json!(digit);
-        assert!(matches!(
-            GameSession::from_save_json(&record.to_string()),
-            Err(SessionSaveError::InvalidGivens(_))
-        ));
+        assert!(restore(&record.to_string()).is_none());
     }
     record["puzzle"]["givens"][0][1] = json!(3);
 
     for (col, digit) in [(0, 5), (2, 0), (2, 10)] {
         record["puzzle"]["entries"][0][col] = json!(digit);
-        assert!(
-            matches!(GameSession::from_save_json(&record.to_string()), Err(SessionSaveError::InvalidEntry { row: 0, col: actual_col, digit: actual_digit }) if actual_col == col && actual_digit == digit)
-        );
+        assert!(restore(&record.to_string()).is_none());
         record["puzzle"]["entries"][0][col] = Value::Null;
     }
 }
 
-#[test]
+#[cfg_attr(not(target_family = "wasm"), test)]
+#[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
 fn rejects_consistent_givens_with_no_solution() {
     let mut record: Value = serde_json::from_str(CLASSIC_V1).unwrap();
     record["puzzle"]["givens"][0][3] = json!(2);
 
-    assert!(matches!(
-        GameSession::from_save_json(&record.to_string()),
-        Err(SessionSaveError::InvalidGivens(PuzzleError::NoSolution))
-    ));
+    assert!(restore(&record.to_string()).is_none());
 }
 
-#[test]
+#[cfg_attr(not(target_family = "wasm"), test)]
+#[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
 fn advancing_restored_time_cannot_overflow() {
-    let mut session = GameSession::from_save_json(CLASSIC_V1).unwrap();
+    let mut session = restore(CLASSIC_V1).unwrap().session;
     session.advance_time(Duration::MAX - session.elapsed());
-    let mut restored = GameSession::from_save_json(&session.to_save_json().unwrap()).unwrap();
+    let mut restored = restore(&capture(&session, 20)).unwrap().session;
 
     restored.advance_time(Duration::from_secs(1));
 
@@ -166,11 +159,19 @@ fn advancing_restored_time_cannot_overflow() {
 }
 
 #[cfg(debug_assertions)]
-#[test]
+#[cfg_attr(not(target_family = "wasm"), test)]
+#[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
 fn cannot_save_an_unplayable_session() {
     let session = GameSession::from_seed(PuzzleType::Knight, "test".into());
-    assert!(matches!(
-        session.to_save_json(),
-        Err(SessionSaveError::UnsupportedPuzzleType(PuzzleType::Knight))
-    ));
+    assert!(PlaythroughRecord::capture(&session, 20).is_none());
+}
+
+fn capture(session: &GameSession, saved_at_ms: u64) -> String {
+    serde_json::to_string(&PlaythroughRecord::capture(session, saved_at_ms).unwrap()).unwrap()
+}
+
+fn restore(json: &str) -> Option<SavedPlaythrough> {
+    serde_json::from_str::<PlaythroughRecord>(json)
+        .ok()?
+        .restore()
 }

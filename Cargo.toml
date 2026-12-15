@@ -11,12 +11,13 @@ repository = "https://github.com/mrkjdy/sudoku_machine"
 members = ["xtask"]
 
 [features]
-browser-test-ui = ["dep:async-channel", "dep:bevy_remote", "dep:js-sys"]
+browser-test-ui = ["dep:bevy_remote", "dep:js-sys"]
 native-test-ui = ["dep:bevy_remote"]
 
 [dependencies]
 accesskit = "0.24"
 arrayvec = "0.7.6"
+async-channel = "2.5"
 bevy = { version = "0.20", default-features = false, features = ["ui"] }
 dark-light = "3.0"
 fastrand = "2.1.1"
@@ -44,12 +45,12 @@ directories = "6.0"
 tempfile = "3"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-async-channel = { version = "2.5", optional = true }
 bevy_remote = { version = "0.20", default-features = false, optional = true }
 getrandom = { version = "0.4", features = ["wasm_js"] }
 js-sys = { version = "0.3", optional = true }
+rexie = "0.6.2"
 wasm-bindgen = "0.2"
-web-sys = { version = "0.3", features = ["Clipboard", "Document", "Element", "Navigator", "Node", "Storage", "Window", "console"] }
+web-sys = { version = "0.3", features = ["Clipboard", "Document", "Element", "Navigator", "Node", "Window", "console"] }
 wasm-bindgen-futures = "0.4"
 
 [target.'cfg(target_family = "wasm")'.dev-dependencies]

@@ -123,16 +123,24 @@ impl GameNative {
     }
 
     pub(crate) fn corrupt_save(&self) -> Result<()> {
-        let directory = self.artifacts.join("save");
+        let directory = self.artifacts.join("save/playthroughs");
         fs::create_dir_all(&directory)?;
-        fs::write(directory.join("active-game.json"), "{")?;
+        fs::write(directory.join("00000000000000000000000000000000.json"), "{")?;
         Ok(())
     }
 
-    pub(crate) fn saved_history(&self) -> Result<Vec<Value>> {
-        fs::read_dir(self.artifacts.join("save/history"))?
-            .map(|entry| Ok(serde_json::from_slice(&fs::read(entry?.path())?)?))
-            .collect()
+    pub(crate) fn saved_playthroughs(&self) -> Result<Vec<Value>> {
+        let mut records = Vec::new();
+        for entry in fs::read_dir(self.artifacts.join("save/playthroughs"))? {
+            let path = entry?.path();
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "json")
+            {
+                records.push(serde_json::from_slice(&fs::read(path)?)?);
+            }
+        }
+        Ok(records)
     }
 
     async fn wait_for_startup(&mut self) -> Result<()> {

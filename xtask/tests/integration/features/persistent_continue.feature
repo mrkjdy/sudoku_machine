@@ -7,13 +7,15 @@ Feature: Continue a saved puzzle after closing the game
     And row 1, column 1 displays "5"
     And row 1, column 2 is empty
     When the game timer reaches 3 seconds
-    And I close and reopen the game
+    Then the playthrough is saved with "" in row 1, column 2 and at least 3 seconds
+    When I close and reopen the game
     And I choose Continue
     Then the Game screen is shown
     And the game timer already shows at least 3 seconds
     When I click row 1, column 2
     And I type "6"
     Then row 1, column 2 displays "6"
+    And the playthrough is saved with "6" in row 1, column 2 and at least 3 seconds
     When I close and reopen the game
     Then the Home screen is shown
     When I choose Continue
@@ -29,8 +31,9 @@ Feature: Continue a saved puzzle after closing the game
     When I enter the seed "test"
     And I choose Start
     Then the Game screen is shown
+    And the playthrough is saved with "" in row 1, column 2 and at least 0 seconds
     When I close and reopen the game
-    Then History has the previous playthrough with its clues, entry, and timer
+    Then storage has two independent playthroughs with the same seed
     When I choose Continue
     Then the Game screen is shown
     And row 1, column 2 is empty

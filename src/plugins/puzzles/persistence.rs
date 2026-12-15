@@ -1,210 +1,268 @@
-use std::{collections::VecDeque, time::Duration};
+use std::{future::Future, time::Duration};
 
-use bevy::{app::OnAppExitSystems, prelude::*};
-use web_time::{Instant, SystemTime, UNIX_EPOCH};
+use bevy::{app::OnAppExitSystems, ecs::message::MessageCursor, prelude::*};
+use web_time::Instant;
 
 use super::ActiveGame;
 use crate::{
     plugins::screens::ScreenState,
-    puzzles::{
-        classic::grid::{NUM_COLS, NUM_ROWS},
-        ArchivedSession, GameSession, Grid,
-    },
+    puzzles::{timestamp_ms, GameSession, PlaythroughRecord, SavedPlaythrough},
 };
 
-#[cfg(target_family = "wasm")]
-mod browser;
-#[cfg(not(target_family = "wasm"))]
-mod native;
-
-#[cfg(target_family = "wasm")]
-use browser::SaveStorage;
-#[cfg(not(target_family = "wasm"))]
-use native::SaveStorage;
+mod repository;
+use repository::{latest, PlaythroughRepository, Repository, RepositoryResult};
 
 const SAVE_RETRY_DELAY: Duration = Duration::from_secs(1);
 
 pub fn persistence_plugin(app: &mut App) {
-    let Some(storage) = SaveStorage::new() else {
+    install_repository(app, Repository::new());
+}
+
+fn install_repository(app: &mut App, repository: Repository) {
+    app.insert_resource(PlaythroughPersistence {
+        repository,
+        has_saved_game: false,
+        switch_failed: false,
+        refresh: true,
+        continue_requested: false,
+        start_requested: None,
+        pending: None,
+        checkpoint: None,
+        retry_at: None,
+    })
+    .add_systems(OnEnter(ScreenState::Home), refresh_on_enter)
+    .add_systems(OnEnter(ScreenState::History), refresh_on_enter)
+    .add_systems(OnExit(ScreenState::Game), flush_on_pause)
+    .add_systems(Last, update_persistence.in_set(OnAppExitSystems));
+}
+
+#[derive(Resource)]
+pub(in crate::plugins) struct PlaythroughPersistence {
+    repository: Repository,
+    has_saved_game: bool,
+    pub(in crate::plugins) switch_failed: bool,
+    refresh: bool,
+    continue_requested: bool,
+    start_requested: Option<GameSession>,
+    pending: Option<async_channel::Receiver<Completion>>,
+    checkpoint: Option<PlaythroughRecord>,
+    retry_at: Option<Instant>,
+}
+
+enum Completion {
+    Save(RepositoryResult<PlaythroughRecord>),
+    Read {
+        resume: bool,
+        result: RepositoryResult<Option<SavedPlaythrough>>,
+    },
+}
+
+pub(in crate::plugins) fn request_start(world: &mut World, session: GameSession) {
+    let next = world.resource::<NextState<ScreenState>>();
+    if !matches!(next, NextState::Unchanged) {
         return;
-    };
-    install_storage(app, storage);
-}
-
-fn install_storage(app: &mut App, storage: SaveStorage) {
-    // Home's initial OnEnter runs before PreStartup and reads ActiveGame.
-    let save_state = storage
-        .load()
-        .map(|json| restore_save(app.world_mut(), &json))
-        .unwrap_or_default();
-    app.insert_resource(storage)
-        .insert_resource(save_state)
-        .add_systems(Last, save_active_game.in_set(OnAppExitSystems));
-}
-
-pub(in crate::plugins) fn replace_active_game(world: &mut World, session: GameSession) {
-    let outgoing = world.remove_resource::<ActiveGame>();
-    if let Some(mut save_state) = world.get_resource_mut::<SaveState>() {
-        save_state.active_retry_at = None;
-        if let Some(outgoing) = outgoing {
-            save_state.queue_archive(&outgoing);
-        }
     }
-    world.insert_resource(ActiveGame(session));
+    if let Some(mut persistence) = world.get_resource_mut::<PlaythroughPersistence>() {
+        persistence.start_requested.get_or_insert(session);
+        persistence.switch_failed = false;
+    } else {
+        world.insert_resource(ActiveGame(session));
+        enter_game(world);
+    }
 }
 
-#[derive(Default, Resource)]
-struct SaveState {
-    pending_archives: VecDeque<ArchivedSession>,
-    // Only the prefix already written alongside Continue may be published to History.
-    staged_archive_count: usize,
-    archive_retry_at: Option<Instant>,
-    active_retry_at: Option<Instant>,
-    checkpoint: Option<SaveCheckpoint>,
-}
-
-impl SaveState {
-    fn queue_archive(&mut self, session: &GameSession) {
-        let archived_at_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
-        if let Ok(archive) = ArchivedSession::new(session, archived_at_ms) {
-            self.pending_archives.push_back(archive);
-        }
+impl PlaythroughPersistence {
+    pub(in crate::plugins) fn can_continue(&self, active: Option<&ActiveGame>) -> bool {
+        self.has_saved_game || active.is_some_and(|game| self.dirty(game, false))
     }
 
-    fn flush_archives(&mut self, storage: &SaveStorage, now: Instant, exiting: bool) {
-        if !exiting && self.archive_retry_at.is_some_and(|retry_at| now < retry_at) {
-            return;
-        }
-        for _ in 0..self.staged_archive_count {
-            let archive = self
-                .pending_archives
-                .front()
-                .expect("staged archives are in the pending queue");
-            if let Some(id) = archive.playthrough_id() {
-                let id = u128::from_be_bytes(id);
-                let saved = serde_json::to_string(archive)
-                    .is_ok_and(|json| storage.save_archive(&format!("{id:032x}"), &json));
-                if !saved {
-                    self.archive_retry_at = Some(now + SAVE_RETRY_DELAY);
-                    return;
+    pub(in crate::plugins) fn request_continue(&mut self) {
+        self.continue_requested = true;
+    }
+
+    fn dirty(&self, session: &GameSession, playing: bool) -> bool {
+        session.definition().is_some()
+            && !self
+                .checkpoint
+                .as_ref()
+                .is_some_and(|saved| saved.matches(session, playing))
+    }
+
+    fn save(&mut self, record: PlaythroughRecord) {
+        let repository = self.repository.clone();
+        self.pending = Some(run_operation(async move {
+            Completion::Save(repository.save(&record).await.map(|()| record))
+        }));
+    }
+
+    fn read_latest(&mut self, resume: bool) {
+        let repository = self.repository.clone();
+        self.refresh = false;
+        self.pending = Some(run_operation(async move {
+            Completion::Read {
+                resume,
+                result: repository.list().await.map(latest),
+            }
+        }));
+    }
+
+    fn finish_read(
+        &mut self,
+        world: &mut World,
+        resume: bool,
+        result: RepositoryResult<Option<SavedPlaythrough>>,
+    ) {
+        match result {
+            Ok(record) => {
+                self.has_saved_game = record.is_some();
+                if resume {
+                    if let Some(record) = record {
+                        world.insert_resource(ActiveGame(record.session));
+                    } else {
+                        world.remove_resource::<ActiveGame>();
+                    }
                 }
             }
-            self.pending_archives.pop_front();
-            self.staged_archive_count -= 1;
+            Err(error) => warn!("Could not read playthroughs: {error}"),
         }
-        self.archive_retry_at = None;
-    }
-}
-
-struct SaveCheckpoint {
-    playthrough_id: [u8; 16],
-    seed: String,
-    givens: Grid<NUM_COLS, NUM_ROWS>,
-    entries: Grid<NUM_COLS, NUM_ROWS>,
-    elapsed: Duration,
-    pending_archive_count: usize,
-}
-
-impl SaveCheckpoint {
-    fn new(
-        session: &GameSession,
-        givens: &Grid<NUM_COLS, NUM_ROWS>,
-        pending_archive_count: usize,
-    ) -> Self {
-        Self {
-            playthrough_id: session.playthrough_id(),
-            seed: session.seed().to_owned(),
-            givens: *givens,
-            entries: *session.entries(),
-            elapsed: session.elapsed(),
-            pending_archive_count,
+        if resume {
+            self.continue_requested = false;
+            if world
+                .get_resource::<ActiveGame>()
+                .is_some_and(|game| game.definition().is_some())
+            {
+                self.checkpoint = None;
+                self.retry_at = None;
+                enter_game(world);
+            }
         }
     }
-
-    fn matches(
-        &self,
-        session: &GameSession,
-        givens: &Grid<NUM_COLS, NUM_ROWS>,
-        playing: bool,
-        pending_archive_count: usize,
-    ) -> bool {
-        let elapsed = session.elapsed();
-        // While playing, save when the displayed second advances. Save the exact
-        // duration when paused, on exit, or when a replacement resets the timer.
-        let same_time = self.elapsed == elapsed
-            || (playing && self.elapsed < elapsed && self.elapsed.as_secs() == elapsed.as_secs());
-        same_time
-            && self.playthrough_id == session.playthrough_id()
-            && self.seed == session.seed()
-            && self.givens == *givens
-            && self.entries == *session.entries()
-            && self.pending_archive_count == pending_archive_count
-    }
 }
 
-fn restore_save(world: &mut World, json: &str) -> SaveState {
-    let pending_archives = ArchivedSession::pending_from_save_json(json);
-    let mut save_state = SaveState {
-        staged_archive_count: pending_archives.len(),
-        pending_archives,
-        ..default()
-    };
-    if let Ok(session) = GameSession::from_save_json(json) {
-        save_state.checkpoint = session.definition().map(|puzzle| {
-            SaveCheckpoint::new(&session, puzzle.givens(), save_state.pending_archives.len())
-        });
-        world.insert_resource(ActiveGame(session));
-    }
-    save_state
+fn refresh_on_enter(mut persistence: ResMut<PlaythroughPersistence>) {
+    persistence.refresh = true;
 }
 
-fn save_active_game(
-    storage: Res<SaveStorage>,
-    mut save_state: ResMut<SaveState>,
-    active_game: Option<Res<ActiveGame>>,
-    screen: Res<State<ScreenState>>,
-    mut exits: MessageReader<AppExit>,
-) {
-    let exiting = exits.read().next().is_some();
-    let now = Instant::now();
-    save_state.flush_archives(&storage, now, exiting);
+fn flush_on_pause(mut persistence: ResMut<PlaythroughPersistence>) {
+    persistence.retry_at = None;
+}
 
-    let Some(session) = active_game.as_deref() else {
-        return;
-    };
-    let Some(puzzle) = session.definition() else {
-        return;
-    };
-    let givens = puzzle.givens();
-    let playing = *screen.get() == ScreenState::Game && !exiting;
-    let pending_archive_count = save_state.pending_archives.len();
-    if save_state
-        .checkpoint
-        .as_ref()
-        .is_some_and(|saved| saved.matches(session, givens, playing, pending_archive_count))
-    {
-        return;
-    }
-    if !exiting
-        && save_state
-            .active_retry_at
-            .is_some_and(|retry_at| now < retry_at)
-    {
-        return;
-    }
+fn enter_game(world: &mut World) {
+    world
+        .resource_mut::<NextState<ScreenState>>()
+        .set(ScreenState::Game);
+}
 
-    // Pending archives travel with Continue until their individual writes succeed.
-    let saved = session
-        .to_save_json_with_pending_archives(&save_state.pending_archives)
-        .is_ok_and(|json| storage.save(&json));
-    if saved {
-        save_state.checkpoint = Some(SaveCheckpoint::new(session, givens, pending_archive_count));
-        save_state.staged_archive_count = pending_archive_count;
-        save_state.active_retry_at = None;
-    } else {
-        save_state.active_retry_at = Some(now + SAVE_RETRY_DELAY);
-    }
+fn run_operation(
+    operation: impl Future<Output = Completion> + 'static,
+) -> async_channel::Receiver<Completion> {
+    let (sender, receiver) = async_channel::bounded(1);
+    let run = async move {
+        let _ = sender.try_send(operation.await);
+    };
+    // The desktop write completes before Bevy exits. IndexedDB must yield to the browser.
+    #[cfg(not(target_family = "wasm"))]
+    bevy::tasks::block_on(run);
+    #[cfg(target_family = "wasm")]
+    wasm_bindgen_futures::spawn_local(run);
+    receiver
+}
+
+fn update_persistence(world: &mut World, mut exits: Local<MessageCursor<AppExit>>) {
+    let exiting = exits
+        .read(world.resource::<Messages<AppExit>>())
+        .next()
+        .is_some();
+    let screen = world.resource::<State<ScreenState>>().get().clone();
+    let staying = matches!(
+        world.resource::<NextState<ScreenState>>(),
+        NextState::Unchanged
+    );
+    let can_start = !exiting && staying && screen == ScreenState::NewPuzzle;
+    let can_continue = !exiting && staying && screen == ScreenState::Home;
+
+    world.resource_scope(|world, mut persistence: Mut<PlaythroughPersistence>| {
+        if !can_start {
+            persistence.start_requested = None;
+            persistence.switch_failed = false;
+        }
+        if !can_continue {
+            persistence.continue_requested = false;
+        }
+
+        // At most one operation is in flight. Build the next snapshot from the live
+        // session only after the previous operation completes, coalescing intervening edits.
+        loop {
+            if let Some(pending) = &persistence.pending {
+                let Ok(completion) = pending.try_recv() else {
+                    return;
+                };
+                persistence.pending = None;
+                match completion {
+                    Completion::Save(Ok(record)) => {
+                        persistence.checkpoint = Some(record);
+                        persistence.has_saved_game = true;
+                        persistence.retry_at = None;
+                    }
+                    Completion::Save(Err(error)) => {
+                        warn!("Could not save playthrough: {error}");
+                        persistence.retry_at = Some(Instant::now() + SAVE_RETRY_DELAY);
+                        if persistence.start_requested.take().is_some() {
+                            persistence.switch_failed = true;
+                        }
+                        if exiting {
+                            return;
+                        }
+                    }
+                    Completion::Read { resume, result } => {
+                        let resume = resume && persistence.continue_requested;
+                        persistence.finish_read(world, resume, result);
+                    }
+                }
+            }
+
+            let active = world.get_resource::<ActiveGame>();
+            let playing = screen == ScreenState::Game && !exiting;
+            let dirty = active.is_some_and(|session| persistence.dirty(session, playing));
+
+            if persistence.continue_requested {
+                if dirty {
+                    // A storage refresh must never replace unsaved local progress.
+                    persistence.continue_requested = false;
+                    persistence.retry_at = None;
+                    enter_game(world);
+                    continue;
+                }
+                persistence.read_latest(true);
+                continue;
+            }
+
+            if !dirty {
+                if let Some(session) = persistence.start_requested.take() {
+                    world.insert_resource(ActiveGame(session));
+                    persistence.checkpoint = None;
+                    persistence.retry_at = None;
+                    enter_game(world);
+                    continue;
+                }
+            }
+
+            let force_save = exiting || persistence.start_requested.is_some();
+            let retry_ready = persistence
+                .retry_at
+                .is_none_or(|retry_at| Instant::now() >= retry_at);
+            if dirty && (force_save || retry_ready) {
+                let record = PlaythroughRecord::capture(active.unwrap(), timestamp_ms())
+                    .expect("only playable sessions can be dirty");
+                persistence.save(record);
+                continue;
+            }
+
+            if persistence.refresh && !exiting {
+                persistence.read_latest(false);
+                continue;
+            }
+            return;
+        }
+    });
 }

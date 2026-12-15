@@ -1,59 +1,26 @@
-use std::{collections::VecDeque, error::Error, fmt, time::Duration};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::{ClassicDefinition, ClassicRules, GameSession, Grid, PuzzleType, NUM_ROWS};
-use crate::puzzles::PuzzleError;
+use super::{
+    ClassicDefinition, ClassicRules, GameSession, Grid, PlaythroughId, PuzzleType, NUM_ROWS,
+};
 
-#[derive(Debug)]
-pub enum SessionSaveError {
-    Json(serde_json::Error),
-    UnsupportedPuzzleType(PuzzleType),
-    InvalidGivens(PuzzleError),
-    InvalidEntry { row: usize, col: usize, digit: u8 },
-}
-
-impl fmt::Display for SessionSaveError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Json(error) => write!(f, "Invalid save record: {error}"),
-            Self::UnsupportedPuzzleType(puzzle_type) => {
-                write!(f, "Saving {puzzle_type:?} sessions is unsupported")
-            }
-            Self::InvalidGivens(error) => write!(f, "Invalid saved givens: {error}"),
-            Self::InvalidEntry { row, col, digit } => {
-                write!(
-                    f,
-                    "Invalid saved entry {digit} at row {}, column {}",
-                    row + 1,
-                    col + 1
-                )
-            }
-        }
-    }
-}
-
-impl Error for SessionSaveError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Json(error) => Some(error),
-            Self::InvalidGivens(error) => Some(error),
-            _ => None,
-        }
-    }
+#[derive(Serialize, Deserialize)]
+pub(crate) struct PlaythroughRecord {
+    version: RecordVersion,
+    playthrough_id: PlaythroughId,
+    created_at_ms: u64,
+    saved_at_ms: u64,
+    seed: String,
+    elapsed: Duration,
+    puzzle: SavedPuzzle,
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(tag = "version")]
-enum SaveRecord {
+enum RecordVersion {
     #[serde(rename = "1")]
-    V1 {
-        #[serde(default)]
-        playthrough_id: Option<[u8; 16]>,
-        seed: String,
-        elapsed: Duration,
-        puzzle: SavedPuzzle,
-    },
+    V1,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -65,114 +32,69 @@ enum SavedPuzzle {
     },
 }
 
-#[derive(Serialize, Deserialize)]
-pub(crate) struct ArchivedSession {
-    archived_at_ms: u64,
-    session: SaveRecord,
+pub(crate) struct SavedPlaythrough {
+    pub(crate) session: GameSession,
+    pub(crate) saved_at_ms: u64,
 }
 
-impl ArchivedSession {
-    pub(crate) fn new(
-        session: &GameSession,
-        archived_at_ms: u64,
-    ) -> Result<Self, SessionSaveError> {
-        Ok(Self {
-            archived_at_ms,
-            session: session.save_record()?,
-        })
-    }
-
-    pub(crate) fn playthrough_id(&self) -> Option<[u8; 16]> {
-        let SaveRecord::V1 { playthrough_id, .. } = &self.session;
-        *playthrough_id
-    }
-
-    pub(crate) fn pending_from_save_json(json: &str) -> VecDeque<Self> {
-        serde_json::from_str::<PendingArchiveRecords>(json)
-            .unwrap_or_default()
-            .pending_archives
-    }
-}
-
-#[derive(Serialize)]
-struct ActiveSave<'a> {
-    #[serde(flatten)]
-    session: SaveRecord,
-    #[serde(skip_serializing_if = "VecDeque::is_empty")]
-    pending_archives: &'a VecDeque<ArchivedSession>,
-}
-
-#[derive(Default, Deserialize)]
-struct PendingArchiveRecords {
-    #[serde(default)]
-    pending_archives: VecDeque<ArchivedSession>,
-}
-
-impl GameSession {
-    /// Encodes a playable session as versioned JSON for storage.
-    pub fn to_save_json(&self) -> Result<String, SessionSaveError> {
-        self.to_save_json_with_pending_archives(&VecDeque::new())
-    }
-
-    pub(crate) fn to_save_json_with_pending_archives(
-        &self,
-        pending_archives: &VecDeque<ArchivedSession>,
-    ) -> Result<String, SessionSaveError> {
-        let save = ActiveSave {
-            session: self.save_record()?,
-            pending_archives,
-        };
-        serde_json::to_string(&save).map_err(SessionSaveError::Json)
-    }
-
-    fn save_record(&self) -> Result<SaveRecord, SessionSaveError> {
-        let definition = self
-            .definition()
-            .ok_or(SessionSaveError::UnsupportedPuzzleType(self.puzzle_type()))?;
-        Ok(SaveRecord::V1 {
-            playthrough_id: Some(self.playthrough_id()),
-            seed: self.seed().to_owned(),
-            elapsed: self.elapsed(),
+impl PlaythroughRecord {
+    pub(crate) fn capture(session: &GameSession, saved_at_ms: u64) -> Option<Self> {
+        Some(Self {
+            version: RecordVersion::V1,
+            playthrough_id: session.playthrough_id(),
+            created_at_ms: session.created_at_ms(),
+            saved_at_ms,
+            seed: session.seed().to_owned(),
+            elapsed: session.elapsed(),
             puzzle: SavedPuzzle::Classic {
-                givens: *definition.givens(),
-                entries: *self.entries(),
+                givens: *session.definition()?.givens(),
+                entries: *session.entries(),
             },
         })
     }
 
-    /// Restores the saved givens and entries, keeping the seed for display and sharing.
-    pub fn from_save_json(json: &str) -> Result<Self, SessionSaveError> {
-        let SaveRecord::V1 {
-            playthrough_id,
-            seed,
-            elapsed,
-            puzzle,
-        } = serde_json::from_str(json).map_err(SessionSaveError::Json)?;
-        let SavedPuzzle::Classic { givens, entries } = puzzle;
-        let classic = ClassicDefinition::new(givens, ClassicRules)
-            .map_err(SessionSaveError::InvalidGivens)?;
+    pub(crate) fn id(&self) -> PlaythroughId {
+        self.playthrough_id
+    }
+
+    pub(crate) fn matches(&self, session: &GameSession, playing: bool) -> bool {
+        let SavedPuzzle::Classic { entries, .. } = &self.puzzle;
+        let elapsed = session.elapsed();
+        // The clues, seed and creation timestamp are fixed for a playthrough.
+        self.id() == session.playthrough_id()
+            && entries == session.entries()
+            && (self.elapsed == elapsed
+                || (playing
+                    && self.elapsed < elapsed
+                    && self.elapsed.as_secs() == elapsed.as_secs()))
+    }
+
+    pub(crate) fn restore(self) -> Option<SavedPlaythrough> {
+        let SavedPuzzle::Classic { givens, entries } = self.puzzle;
+        let classic = ClassicDefinition::new(givens, ClassicRules).ok()?;
         if classic.count_solutions_bounded(1) == 0 {
-            return Err(SessionSaveError::InvalidGivens(PuzzleError::NoSolution));
+            return None;
         }
-        let mut session = Self {
-            // If a legacy save is reopened before its next autosave, reuse the same archive ID.
-            playthrough_id: playthrough_id
-                .unwrap_or_else(|| rand_seeder::Seeder::from(json).make_seed()),
+        let mut session = GameSession {
+            playthrough_id: self.playthrough_id,
+            created_at_ms: self.created_at_ms,
             puzzle_type: PuzzleType::Classic,
-            seed,
+            seed: self.seed,
             classic: Some(classic),
             entries: Grid::default(),
-            elapsed,
+            elapsed: self.elapsed,
         };
         for (row, values) in entries.into_iter().enumerate() {
             for (col, value) in values.into_iter().enumerate() {
-                let Some(digit) = value else { continue };
-                if !session.set_entry(row, col, value) {
-                    return Err(SessionSaveError::InvalidEntry { row, col, digit });
+                if value.is_some() && !session.set_entry(row, col, value) {
+                    return None;
                 }
             }
         }
-        Ok(session)
+        Some(SavedPlaythrough {
+            session,
+            saved_at_ms: self.saved_at_ms,
+        })
     }
 }
 

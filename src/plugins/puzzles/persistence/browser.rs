@@ -1,34 +1,85 @@
-use bevy::prelude::Resource;
-use web_sys::Storage;
+use rexie::{ObjectStore, Rexie, Store, TransactionMode};
+use wasm_bindgen::JsValue;
 
-const SAVE_KEY: &str = "sudoku-machine.active-game";
-const HISTORY_KEY_PREFIX: &str = "sudoku-machine.history.";
+use super::{decode, storage_key, PlaythroughRepository, RepositoryResult};
+use crate::puzzles::{PlaythroughId, PlaythroughRecord, SavedPlaythrough};
 
-#[derive(Resource)]
-pub(super) struct SaveStorage;
+const DATABASE: &str = "sudoku-machine";
+const STORE: &str = "playthroughs";
 
-impl SaveStorage {
-    pub(super) fn new() -> Option<Self> {
-        web_sys::window().map(|_| Self)
+#[derive(Clone)]
+pub(in crate::plugins::puzzles::persistence) struct Repository {
+    database: String,
+}
+
+impl Repository {
+    pub(in crate::plugins::puzzles::persistence) fn new() -> Self {
+        Self {
+            database: DATABASE.into(),
+        }
     }
 
-    pub(super) fn load(&self) -> Option<String> {
-        local_storage()?.get_item(SAVE_KEY).ok().flatten()
+    async fn transact<T>(
+        &self,
+        mode: TransactionMode,
+        operation: impl AsyncFnOnce(Store) -> rexie::Result<T>,
+    ) -> RepositoryResult<T> {
+        let database = Rexie::builder(&self.database)
+            .version(1)
+            .add_object_store(ObjectStore::new(STORE))
+            .build()
+            .await
+            .map_err(|error| error.to_string())?;
+        let result = async {
+            let transaction = database.transaction(&[STORE], mode)?;
+            let result = operation(transaction.store(STORE)?).await;
+            let completion = transaction.done().await;
+            Ok::<_, rexie::Error>((result?, completion?))
+        }
+        .await;
+        database.close();
+        let (value, completion) = result.map_err(|error| error.to_string())?;
+        if !completion.is_committed() {
+            return Err("IndexedDB transaction aborted".into());
+        }
+        Ok(value)
     }
+}
 
-    pub(super) fn save(&self, json: &str) -> bool {
-        local_storage().is_some_and(|storage| storage.set_item(SAVE_KEY, json).is_ok())
-    }
-
-    pub(super) fn save_archive(&self, key: &str, json: &str) -> bool {
-        local_storage().is_some_and(|storage| {
-            storage
-                .set_item(&format!("{HISTORY_KEY_PREFIX}{key}"), json)
-                .is_ok()
+impl PlaythroughRepository for Repository {
+    async fn save(&self, record: &PlaythroughRecord) -> RepositoryResult<()> {
+        let key = JsValue::from_str(&storage_key(record.id()));
+        let json = serde_json::to_string(record).map_err(|error| error.to_string())?;
+        self.transact(TransactionMode::ReadWrite, async |store| {
+            store.put(&JsValue::from_str(&json), Some(&key)).await?;
+            Ok(())
         })
+        .await
+    }
+
+    async fn load(&self, id: PlaythroughId) -> RepositoryResult<Option<SavedPlaythrough>> {
+        let key = storage_key(id);
+        let value = self
+            .transact(TransactionMode::ReadOnly, async |store| {
+                store.get(JsValue::from_str(&key)).await
+            })
+            .await?;
+        Ok(value.and_then(|value| decode(&key, value.as_string()?.as_bytes())))
+    }
+
+    async fn list(&self) -> RepositoryResult<Vec<SavedPlaythrough>> {
+        let records = self
+            .transact(TransactionMode::ReadOnly, async |store| {
+                store.scan(None, None, None, None).await
+            })
+            .await?;
+        Ok(records
+            .into_iter()
+            .filter_map(|(key, value)| decode(&key.as_string()?, value.as_string()?.as_bytes()))
+            .collect())
     }
 }
 
-fn local_storage() -> Option<Storage> {
-    web_sys::window()?.local_storage().ok().flatten()
-}
+#[cfg(test)]
+#[path = "browser_tests.rs"]
+mod tests;
