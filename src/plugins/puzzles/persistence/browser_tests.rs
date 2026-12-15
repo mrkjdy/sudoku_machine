@@ -291,6 +291,55 @@ async fn returning_home_requires_a_fresh_continue_read() {
     Rexie::delete(&repository.database).await.unwrap();
 }
 
+#[wasm_bindgen_test]
+async fn continue_keeps_local_edits_made_while_the_read_is_pending() {
+    let repository = test_repository();
+    let original = GameSession::from_seed(PuzzleType::Classic, "test".into());
+    let original_id = original.playthrough_id();
+    let another = GameSession::from_seed(PuzzleType::Classic, "another".into());
+    repository
+        .save(&PlaythroughRecord::capture(&another, u64::MAX).unwrap())
+        .await
+        .unwrap();
+
+    let mut app = App::new();
+    app.add_plugins(StatesPlugin)
+        .insert_state(ScreenState::Home)
+        .insert_resource(ActiveGame(original));
+    install_repository(&mut app, repository.clone());
+    app.update();
+    await_save_completion(&mut app).await;
+    app.update();
+    let (sender, refresh) = hold_completion(&mut app).await;
+    assert!(sender.try_send(refresh).is_ok());
+    app.update();
+
+    app.world_mut()
+        .resource_mut::<PlaythroughPersistence>()
+        .request_continue();
+    app.update();
+    let (sender, read) = hold_completion(&mut app).await;
+    let elapsed = Duration::from_millis(375);
+    let mut active = app.world_mut().resource_mut::<ActiveGame>();
+    assert!(active.set_entry(0, 1, Some(6)));
+    active.advance_time(elapsed);
+    assert!(sender.try_send(read).is_ok());
+    app.update();
+    await_save_completion(&mut app).await;
+    app.update();
+
+    assert_eq!(
+        app.world().resource::<State<ScreenState>>().get(),
+        &ScreenState::Game
+    );
+    let active = app.world().resource::<ActiveGame>();
+    assert_eq!(active.playthrough_id(), original_id);
+    let saved = repository.load(original_id).await.unwrap().unwrap();
+    assert_eq!(saved.session.value(0, 1), Some(6));
+    assert_eq!(saved.session.elapsed(), elapsed);
+    Rexie::delete(&repository.database).await.unwrap();
+}
+
 fn checkpoint(app: &App) -> &PlaythroughRecord {
     app.world()
         .resource::<PlaythroughPersistence>()
