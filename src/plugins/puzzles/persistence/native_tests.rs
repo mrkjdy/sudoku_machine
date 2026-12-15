@@ -7,7 +7,8 @@ use crate::{
     plugins::{
         puzzles::{
             persistence::{
-                install_repository, latest, request_start, Completion, PlaythroughPersistence,
+                install_repository, latest, request_start, Completion, HistorySaves,
+                PlaythroughPersistence,
             },
             ActiveGame,
         },
@@ -335,4 +336,75 @@ fn latest_start_request_waits_for_the_outgoing_save() {
     let saved = block_on(repository.load(original_id)).unwrap().unwrap();
     assert_eq!(saved.session.value(0, 1), Some(6));
     assert_eq!(block_on(repository.list()).unwrap().len(), 2);
+}
+
+#[test]
+fn history_resumes_the_selected_attempt_by_id_after_a_failed_switch() {
+    let directory = tempfile::tempdir().unwrap();
+    let repository = Repository::at(directory.path());
+    let mut older = session();
+    assert!(older.set_entry(0, 1, Some(4)));
+    let older_time = Duration::from_secs(37);
+    older.advance_time(older_time);
+    let older_id = older.playthrough_id();
+    let older_clues = *older.definition().unwrap().givens();
+    block_on(repository.save(&PlaythroughRecord::capture(&older, 10).unwrap())).unwrap();
+
+    let newer = session();
+    let newer_id = newer.playthrough_id();
+    let mut app = app_with_repository(repository.clone(), ScreenState::History);
+    app.insert_resource(ActiveGame(newer));
+    app.update();
+    let HistorySaves::Ready(entries) = &app
+        .world()
+        .resource::<PlaythroughPersistence>()
+        .history_saves
+    else {
+        panic!("History should finish loading");
+    };
+    assert_eq!(
+        entries.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+        [newer_id, older_id]
+    );
+
+    let mut active = app.world_mut().resource_mut::<ActiveGame>();
+    assert!(active.set_entry(0, 1, Some(6)));
+    let (completion, pending) = async_channel::bounded(1);
+    let mut persistence = app.world_mut().resource_mut::<PlaythroughPersistence>();
+    persistence.pending = Some(pending);
+    persistence.request_resume(older_id);
+    assert!(completion
+        .try_send(Completion::Save(Err("injected save failure".into())))
+        .is_ok());
+    app.update();
+    app.update();
+    assert_eq!(
+        app.world().resource::<State<ScreenState>>().get(),
+        &ScreenState::History
+    );
+    let active = app.world().resource::<ActiveGame>();
+    assert_eq!(active.playthrough_id(), newer_id);
+    assert_eq!(active.value(0, 1), Some(6));
+    assert!(
+        app.world()
+            .resource::<PlaythroughPersistence>()
+            .switch_failed
+    );
+
+    app.world_mut()
+        .resource_mut::<PlaythroughPersistence>()
+        .request_resume(older_id);
+    app.update();
+    app.update();
+    assert_eq!(
+        app.world().resource::<State<ScreenState>>().get(),
+        &ScreenState::Game
+    );
+    let active = app.world().resource::<ActiveGame>();
+    assert_eq!(active.playthrough_id(), older_id);
+    assert_eq!(active.definition().unwrap().givens(), &older_clues);
+    assert_eq!(active.value(0, 1), Some(4));
+    assert_eq!(active.elapsed(), older_time);
+    let saved = block_on(repository.load(newer_id)).unwrap().unwrap();
+    assert_eq!(saved.session.value(0, 1), Some(6));
 }

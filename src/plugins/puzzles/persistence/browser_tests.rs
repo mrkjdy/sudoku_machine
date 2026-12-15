@@ -340,6 +340,58 @@ async fn continue_keeps_local_edits_made_while_the_read_is_pending() {
     Rexie::delete(&repository.database).await.unwrap();
 }
 
+#[wasm_bindgen_test]
+async fn history_uses_the_latest_selection_while_another_attempt_is_loading() {
+    let repository = test_repository();
+    let first = GameSession::from_seed(PuzzleType::Classic, "test".into());
+    let mut second = GameSession::from_seed(PuzzleType::Classic, "test".into());
+    let elapsed = Duration::from_secs(12);
+    assert!(second.set_entry(0, 1, Some(6)));
+    second.advance_time(elapsed);
+    for (session, saved_at) in [(&first, 10), (&second, 20)] {
+        repository
+            .save(&PlaythroughRecord::capture(session, saved_at).unwrap())
+            .await
+            .unwrap();
+    }
+
+    let mut app = App::new();
+    app.add_plugins(StatesPlugin)
+        .insert_state(ScreenState::History);
+    install_repository(&mut app, repository.clone());
+    app.update();
+    let (sender, history) = hold_completion(&mut app).await;
+    assert!(sender.try_send(history).is_ok());
+    app.update();
+
+    app.world_mut()
+        .resource_mut::<PlaythroughPersistence>()
+        .request_resume(first.playthrough_id());
+    app.update();
+    let (sender, first_read) = hold_completion(&mut app).await;
+    app.world_mut()
+        .resource_mut::<PlaythroughPersistence>()
+        .request_resume(second.playthrough_id());
+    assert!(sender.try_send(first_read).is_ok());
+    app.update();
+    assert!(!app.world().contains_resource::<ActiveGame>());
+
+    let (sender, second_read) = hold_completion(&mut app).await;
+    assert!(sender.try_send(second_read).is_ok());
+    app.update();
+    await_save_completion(&mut app).await;
+    app.update();
+    assert_eq!(
+        app.world().resource::<State<ScreenState>>().get(),
+        &ScreenState::Game
+    );
+    let active = app.world().resource::<ActiveGame>();
+    assert_eq!(active.playthrough_id(), second.playthrough_id());
+    assert_eq!(active.value(0, 1), Some(6));
+    assert_eq!(active.elapsed(), elapsed);
+    Rexie::delete(&repository.database).await.unwrap();
+}
+
 fn checkpoint(app: &App) -> &PlaythroughRecord {
     app.world()
         .resource::<PlaythroughPersistence>()

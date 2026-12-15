@@ -27,6 +27,8 @@ pub(super) enum UiControl {
     Continue,
     NewPuzzle,
     History,
+    HistoryList,
+    HistoryRow(usize),
     Back,
     PuzzleType,
     PuzzleTypeOption(usize),

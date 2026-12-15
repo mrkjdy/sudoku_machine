@@ -48,6 +48,7 @@ pub(super) enum MenuTarget {
     Home,
     Continue,
     Back,
+    HistoryRow(usize),
     PuzzleType,
     Seed,
     Start,
@@ -57,6 +58,7 @@ impl MenuTarget {
     fn order_on(self, screen: &ScreenState) -> Option<usize> {
         match (screen, self) {
             (ScreenState::History | ScreenState::NewPuzzle, Self::Back) => Some(0),
+            (ScreenState::History, Self::HistoryRow(index)) => Some(index + 1),
             (ScreenState::NewPuzzle, Self::PuzzleType) => Some(1),
             (ScreenState::NewPuzzle, Self::Seed) => Some(2),
             (ScreenState::NewPuzzle, Self::Start) => Some(3),
@@ -525,7 +527,11 @@ fn route_key(
                 .game
                 .target(event, current, control_pressed || key.alt, key.shift)
         }
-        Some(screen) if !event.repeat => {
+        Some(screen)
+            if !event.repeat
+                || (*screen == ScreenState::History
+                    && matches!(event.key_code, KeyCode::ArrowUp | KeyCode::ArrowDown)) =>
+        {
             menu_target(&controls, screen, event.key_code, current, key.shift)
         }
         _ => None,
