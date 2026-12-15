@@ -1,3 +1,16 @@
+//! Coordinates local autosaves and navigation over the playthrough repository.
+//!
+//! Keep at most one storage operation in flight per instance. Coalesce edits
+//! into the next snapshot, and advance the checkpoint only on successful saves.
+//! Preserve dirty local progress when switching puzzles or refreshing Continue;
+//! do not add a separate Continue pointer, archive queue, or history index.
+//! Refresh saved records on demand rather than scanning history on every save.
+//!
+//! Save during play rather than depending on exit. Browser shutdown is best
+//! effort: an outstanding asynchronous write may not complete during teardown.
+//! See the repository trait for the intentionally limited cross-instance
+//! consistency contract.
+
 use std::{future::Future, time::Duration};
 
 use bevy::{app::OnAppExitSystems, ecs::message::MessageCursor, prelude::*};
