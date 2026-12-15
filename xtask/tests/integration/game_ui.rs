@@ -8,6 +8,8 @@ pub(crate) const SCREEN: &str =
     "bevy_state::state::resources::State<sudoku_machine::plugins::screens::ScreenState>";
 pub(crate) const FOCUS: &str = "bevy_input_focus::InputFocus";
 pub(crate) const CONTROL: &str = "sudoku_machine::plugins::test_ui::UiControl";
+const CONTINUE_REFRESHED: &str = "sudoku_machine::plugins::test_ui::ContinueRefreshed";
+const INTERACTION_DISABLED: &str = "bevy_ui::interaction_states::InteractionDisabled";
 const BOUNDS: &str = "sudoku_machine::plugins::test_ui::UiBounds";
 pub(crate) const SEED_INPUT_VALUE: &str = "sudoku_machine::plugins::test_ui::SeedInputValue";
 pub(crate) const GAME_SEED_LABEL: &str = "sudoku_machine::plugins::test_ui::GameSeedLabel";
@@ -57,18 +59,31 @@ pub(crate) trait Game {
         .await
     }
 
-    async fn wait_for_continue_disabled(&self) -> Result<()> {
-        wait_for_ui("disabled Continue button", json!(true), async || {
-            let buttons = self
-                .query(
-                    &[CONTROL],
-                    &["bevy_ui::interaction_states::InteractionDisabled"],
-                )
-                .await?;
-            Ok(json!(buttons
-                .iter()
-                .any(|row| row["components"][CONTROL] == "Continue")))
-        })
+    async fn wait_for_continue_disabled(&self, disabled: bool) -> Result<()> {
+        wait_for_ui(
+            "whether Continue is disabled",
+            json!(disabled),
+            async || {
+                let rows = self
+                    .brp_request(
+                        "world.query",
+                        json!({
+                            "data": { "components": [CONTROL], "has": [INTERACTION_DISABLED] },
+                            "filter": { "with": [CONTINUE_REFRESHED] },
+                            "strict": true,
+                        }),
+                    )
+                    .await?;
+                let rows: Vec<Value> = serde_json::from_value(rows)?;
+                let button = matching_row(
+                    &rows,
+                    CONTROL,
+                    &json!("Continue"),
+                    "Continue button after storage refresh",
+                )?;
+                Ok(button["has"][INTERACTION_DISABLED].clone())
+            },
+        )
         .await
     }
 

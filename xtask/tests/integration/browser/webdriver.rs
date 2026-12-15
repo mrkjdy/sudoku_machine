@@ -87,28 +87,50 @@ impl GameBrowser {
     }
 
     pub(crate) async fn corrupt_save(&self) -> Result<()> {
-        self.driver
-            .execute(
-                "localStorage.setItem('sudoku-machine.active-game', '{');",
-                vec![],
-            )
-            .await?;
+        self.playthrough_store(true).await?;
         Ok(())
     }
 
-    pub(crate) async fn saved_history(&self) -> Result<Vec<Value>> {
-        Ok(self
+    pub(crate) async fn saved_playthroughs(&self) -> Result<Vec<Value>> {
+        Ok(serde_json::from_value(
+            self.playthrough_store(false).await?,
+        )?)
+    }
+
+    async fn playthrough_store(&self, corrupt: bool) -> Result<Value> {
+        let response = self
             .driver
-            .execute(
+            .execute_async(
                 r#"
-                    return Object.keys(localStorage)
-                        .filter(key => key.startsWith('sudoku-machine.history.'))
-                        .map(key => JSON.parse(localStorage.getItem(key)));
+                    const [corrupt, done] = arguments;
+                    const open = indexedDB.open('sudoku-machine', 1);
+                    open.onupgradeneeded = () => open.result.createObjectStore('playthroughs');
+                    open.onerror = () => done({error: String(open.error)});
+                    open.onsuccess = () => {
+                        const db = open.result;
+                        const tx = db.transaction('playthroughs', corrupt ? 'readwrite' : 'readonly');
+                        const store = tx.objectStore('playthroughs');
+                        const request = corrupt
+                            ? store.put('{', '00000000000000000000000000000000')
+                            : store.getAll();
+                        tx.onabort = () => {
+                            db.close();
+                            done({error: String(tx.error)});
+                        };
+                        tx.oncomplete = () => {
+                            db.close();
+                            done({records: corrupt ? [] : request.result.map(json => JSON.parse(json))});
+                        };
+                    };
                 "#,
-                vec![],
+                vec![json!(corrupt)],
             )
-            .await?
-            .convert()?)
+            .await?;
+        let response = response.json();
+        if let Some(error) = response["error"].as_str() {
+            return Err(error.to_owned().into());
+        }
+        Ok(response["records"].clone())
     }
 
     async fn mock_clipboard_reads(&self, text: Option<&str>) -> Result<()> {

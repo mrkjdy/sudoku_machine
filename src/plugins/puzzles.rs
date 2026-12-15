@@ -6,7 +6,7 @@ pub mod classic;
 
 mod persistence;
 pub use persistence::persistence_plugin;
-pub(super) use persistence::replace_active_game;
+pub(super) use persistence::{request_start, PlaythroughPersistence};
 
 #[derive(Resource, Deref, DerefMut)]
 pub(in crate::plugins) struct ActiveGame(pub GameSession);

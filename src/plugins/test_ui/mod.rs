@@ -17,6 +17,7 @@ use super::{
         bundles::puzzle_cell::{PuzzleCellPosition, PuzzleCellValue},
         theme::Theme,
     },
+    puzzles::PlaythroughPersistence,
     screens::ScreenState,
 };
 
@@ -45,6 +46,10 @@ pub(super) struct SeedInputValue(String);
 #[reflect(Component)]
 pub(super) struct GameSeedLabel;
 
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+struct ContinueRefreshed;
+
 /// Axis-aligned layout bounds in physical pixels from the window or canvas's top-left corner.
 #[derive(Component, PartialEq, Reflect)]
 #[reflect(Component)]
@@ -68,6 +73,7 @@ pub fn test_ui_plugin(app: &mut App) {
     app.insert_resource(methods)
         .register_type::<State<ScreenState>>()
         .register_type::<InputFocus>()
+        .add_systems(PostUpdate, publish_continue_refresh)
         .add_systems(
             RemoteLast,
             (publish_seed_input, publish_bounds).before(RemoteSystems::ProcessRequests),
@@ -77,11 +83,27 @@ pub fn test_ui_plugin(app: &mut App) {
     register_snapshot_component::<UiBounds>(app);
     register_snapshot_component::<SeedInputValue>(app);
     register_snapshot_component::<GameSeedLabel>(app);
+    register_snapshot_component::<ContinueRefreshed>(app);
     register_snapshot_component::<PuzzleCellPosition>(app);
     register_snapshot_component::<PuzzleCellValue>(app);
     register_snapshot_component::<ChildOf>(app);
     register_snapshot_component::<Text>(app);
     register_snapshot_component::<bevy::ui::InteractionDisabled>(app);
+}
+
+fn publish_continue_refresh(
+    mut commands: Commands,
+    persistence: Option<Res<PlaythroughPersistence>>,
+    controls: Query<(Entity, &UiControl), Without<ContinueRefreshed>>,
+) {
+    // Home updates the button in Update. Persistence can finish a refresh in Last.
+    if persistence.is_some_and(|persistence| persistence.refresh_complete()) {
+        for (entity, control) in &controls {
+            if matches!(control, UiControl::Continue) {
+                commands.entity(entity).insert(ContinueRefreshed);
+            }
+        }
+    }
 }
 
 fn register_snapshot_component<T: Component + GetTypeRegistration>(app: &mut App) {

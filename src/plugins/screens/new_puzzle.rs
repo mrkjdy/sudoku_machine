@@ -18,7 +18,7 @@ use crate::{
     },
     plugins::keyboard_navigation::MenuTarget,
     plugins::nav::{NAV_BUTTON_HEIGHT, NAV_BUTTON_INSET, NAV_BUTTON_WIDTH},
-    plugins::puzzles::replace_active_game,
+    plugins::puzzles::{request_start, PlaythroughPersistence},
     puzzles::{GameSession, PuzzleType},
     utility::seed::SeedRng,
 };
@@ -33,12 +33,15 @@ pub fn new_puzzle_menu_plugin(app: &mut App) {
         .add_plugins((dropdown::dropdown_plugin, text_input_plugin))
         .add_systems(
             Update,
-            description_system.run_if(in_state(ScreenState::NewPuzzle)),
+            (description_system, show_save_error).run_if(in_state(ScreenState::NewPuzzle)),
         );
 }
 
 #[derive(Component)]
 struct PuzzleTypeDropdown;
+
+#[derive(Component, Clone, Default)]
+struct SwitchSaveError;
 
 #[derive(Component, Clone, Default)]
 #[require(Text, ThemedFontWeight::Regular, ThemedTextColor)]
@@ -131,9 +134,29 @@ fn new_puzzle_menu_setup(mut commands: Commands) {
                 @seed_input()
                 --
                 @start_button()
+                --
+                SwitchSaveError
+                Text::default()
+                TextFont { font_size: BODY_FONT_SIZE }
+                ThemedTextColor
             ]
         ]
     });
+}
+
+fn show_save_error(
+    text: Single<&mut Text, With<SwitchSaveError>>,
+    persistence: Option<Res<PlaythroughPersistence>>,
+) {
+    let mut text = text.into_inner();
+    let message = if persistence.is_some_and(|persistence| persistence.switch_failed) {
+        "Could not save the current puzzle. Try Start again or return Home to continue it."
+    } else {
+        ""
+    };
+    if text.0 != message {
+        text.0 = message.into();
+    }
 }
 
 fn section_heading(label: &'static str) -> impl Scene {
@@ -226,7 +249,7 @@ fn start_puzzle(
     dropdown: Single<&DropdownContainer, With<PuzzleTypeDropdown>>,
     mut seed_input: Single<&mut EditableText, With<SeedTextInput>>,
     mut edits: TextInputEdits,
-    mut next_screen_state: ResMut<NextState<ScreenState>>,
+    next_screen_state: Res<NextState<ScreenState>>,
     mut commands: Commands,
 ) {
     if !matches!(*next_screen_state, NextState::Unchanged) || !edits.apply(&mut seed_input) {
@@ -241,8 +264,7 @@ fn start_puzzle(
         seed
     };
     let session = GameSession::from_seed(puzzle_type, seed);
-    commands.queue(move |world: &mut World| replace_active_game(world, session));
-    next_screen_state.set(ScreenState::Game);
+    commands.queue(move |world: &mut World| request_start(world, session));
 }
 
 #[cfg(test)]

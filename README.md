@@ -9,6 +9,20 @@ I'm building this game as a way to learn Rust and Bevy, and to have a fun
 project to work on in my free time. I also plan to build a web version of the
 game using WebAssembly/WebGPU and make it available at https://mrkjdy.dev.
 
+## Saving your progress
+
+Classic Sudoku automatically saves your progress on your device. Choose
+**Continue** to return to your most recently saved puzzle. Each playthrough
+is saved separately, even when two puzzles use the same seed.
+
+- Saves are local to your desktop user account or browser profile and site.
+  They do not sync across devices or browsers.
+- You can play different puzzles in separate windows or tabs. Avoid playing
+  the same saved playthrough in more than one at a time: a later save can
+  overwrite progress made in the other instance.
+- Recent changes may be lost if you close the game before saving finishes,
+  particularly in a browser. Clearing the site's browser data removes its saves.
+
 ## TODO
 
 See [Issues](https://github.com/mrkjdy/sudoku_machine/issues)
