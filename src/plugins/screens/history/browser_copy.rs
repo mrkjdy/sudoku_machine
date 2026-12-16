@@ -6,7 +6,9 @@ use bevy::{
     window::PrimaryWindow,
 };
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
-use web_sys::{Element, Event, HtmlInputElement, KeyboardEvent, PointerEvent};
+use web_sys::{
+    Element, Event, HtmlElement, HtmlInputElement, KeyboardEvent, KeyboardEventInit, PointerEvent,
+};
 
 use crate::plugins::{
     common::{
@@ -16,7 +18,10 @@ use crate::plugins::{
     keyboard_navigation::{history_arrow_target, MenuTarget},
 };
 
-use super::{browser_accessibility::BrowserHistory, InputFocus, ScreenState, TOUCH_DRAG_THRESHOLD};
+use super::{
+    browser_accessibility::BrowserHistory, HistoryList, InputFocus, ScreenState,
+    TOUCH_DRAG_THRESHOLD,
+};
 
 const POINTER_EVENTS: [&str; 5] = [
     "pointerdown",
@@ -37,6 +42,7 @@ pub(super) struct BrowserCopy {
 struct CopyState {
     canvas_size: Vec2,
     controls: Vec<BrowserControl>,
+    rendered_query: String,
     focus: Option<Entity>,
     navigating: bool,
     press: Option<Press>,
@@ -86,15 +92,39 @@ impl BrowserCopy {
         let state = Rc::new(RefCell::new(CopyState::default()));
         let pointer_state = state.clone();
         let pointer_canvas = canvas.clone();
+        let pointer_search = search.clone();
         let pointer_listener = Closure::<dyn FnMut(PointerEvent)>::new(move |event| {
             pointer_state
                 .borrow_mut()
-                .handle_pointer(&pointer_canvas, &search, event);
+                .handle_pointer(&pointer_canvas, &pointer_search, event);
         });
         let key_state = state.clone();
         let key_listener = Closure::<dyn FnMut(KeyboardEvent)>::new(move |event: KeyboardEvent| {
-            if event.is_trusted() && targets_canvas(&canvas, &event) {
-                key_state.borrow_mut().handle_key(event);
+            if !event.is_trusted() || event.is_composing() {
+                return;
+            }
+            if targets_element(&canvas, &event) {
+                key_state.borrow_mut().handle_key(&event);
+            } else if targets_element(&search, &event)
+                && matches!(
+                    event.key().as_str(),
+                    "ArrowUp" | "ArrowDown" | "Enter" | "Escape"
+                )
+                && !event.shift_key()
+                && !event.alt_key()
+                && !event.ctrl_key()
+                && !event.meta_key()
+            {
+                {
+                    let mut state = key_state.borrow_mut();
+                    // The next frame will route these keys against the filtered controls.
+                    let pending_filter = state.rendered_query != search.value();
+                    state.navigating |= pending_filter;
+                    state.handle_key(&event);
+                }
+                if let Err(error) = forward_search_navigation(&canvas, &event) {
+                    warn!("Could not forward History search navigation: {error:?}");
+                }
             }
         });
         let copy = Self {
@@ -136,15 +166,33 @@ impl Drop for BrowserCopy {
     }
 }
 
-fn targets_canvas(canvas: &Element, event: &Event) -> bool {
+fn targets_element(element: &Element, event: &Event) -> bool {
     event
         .target()
-        .is_some_and(|target| canvas.is_same_node(target.dyn_ref()))
+        .is_some_and(|target| element.is_same_node(target.dyn_ref()))
+}
+
+fn forward_search_navigation(canvas: &Element, event: &KeyboardEvent) -> Result<(), JsValue> {
+    let init = KeyboardEventInit::new();
+    let key = event.key();
+    let code = event.code();
+    init.set_key(&key);
+    init.set_code(if code.is_empty() { &key } else { &code });
+    init.set_location(event.location());
+    init.set_repeat(event.repeat());
+    init.set_cancelable(true);
+    let forwarded = KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init)?;
+
+    event.prevent_default();
+    canvas.unchecked_ref::<HtmlElement>().focus()?;
+    // Dispatch immediately so winit orders this key before any following canvas keys.
+    canvas.dispatch_event(&forwarded)?;
+    Ok(())
 }
 
 impl CopyState {
-    fn handle_key(&mut self, event: KeyboardEvent) {
-        if self.navigating || event.is_composing() {
+    fn handle_key(&mut self, event: &KeyboardEvent) {
+        if self.navigating {
             return;
         }
         // Mirror History's queued arrow keys so Enter can use the correct control even
@@ -185,7 +233,7 @@ impl CopyState {
             // A touch tap can generate a mouse press that returns focus to the canvas.
             if std::mem::take(&mut self.search_tap)
                 && event.pointer_type() == "touch"
-                && targets_canvas(canvas, &event)
+                && targets_element(canvas, &event)
             {
                 let _ = search.focus();
             }
@@ -205,7 +253,7 @@ impl CopyState {
             })
         };
         match event_type.as_str() {
-            "pointerdown" if targets_canvas(canvas, &event) => {
+            "pointerdown" if targets_element(canvas, &event) => {
                 self.search_tap = false;
                 let hit = physical_point().and_then(|point| {
                     self.controls
@@ -361,10 +409,11 @@ type HistoryControlLayout<'w, 's> = Query<
 pub(super) fn sync_targets(
     browser: NonSend<Option<BrowserHistory>>,
     window: Single<&Window, With<PrimaryWindow>>,
+    list: Option<Single<&HistoryList>>,
     focus: Res<InputFocus>,
     buttons: HistoryControlLayout,
 ) {
-    let Some(history) = browser.as_ref() else {
+    let (Some(history), Some(list)) = (browser.as_ref(), list) else {
         return;
     };
     let mut state = history.copy.state.borrow_mut();
@@ -373,6 +422,7 @@ pub(super) fn sync_targets(
         window.physical_height() as f32,
     );
     state.focus = focus.get();
+    state.rendered_query.clone_from(&list.query);
     state.navigating = false;
     state.controls.clear();
     state.controls.extend(buttons.iter().filter_map(

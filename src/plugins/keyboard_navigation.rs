@@ -380,7 +380,7 @@ fn screen_transition_pending(world: &World) -> bool {
         .is_some_and(|state| !matches!(state, NextState::Unchanged))
 }
 
-fn route_window_input(world: &mut World) {
+pub(super) fn route_window_input(world: &mut World) {
     let WindowInputBatch { events, mut keys } =
         std::mem::take(&mut *world.resource_mut::<WindowInputBatch>());
     if !screen_transition_pending(world) {

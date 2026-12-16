@@ -81,18 +81,18 @@ Feature: Resume and retry puzzles from History
     And I type "missing"
     And I <gesture> the History clear button
     And I type "older"
-    And I choose History attempt 1
+    And I <resume>
     Then the Game screen is shown
     And the seed "older-puzzle" is displayed
 
     Examples:
-      | pointer | gesture |
-      | a mouse | click   |
+      | pointer | gesture | resume                   |
+      | a mouse | click   | choose History attempt 1 |
 
     @browser
     Examples:
-      | pointer  | gesture |
-      | a touch  | tap     |
+      | pointer | gesture | resume                                                                   |
+      | a touch | tap     | press the key sequence "Arrow Down, Arrow Down, Arrow Down, Arrow Down, Enter" |
 
   @browser
   Scenario: Continue and retry a long-seed History card with the keyboard in a narrow window

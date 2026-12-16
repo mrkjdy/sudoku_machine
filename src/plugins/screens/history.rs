@@ -67,6 +67,14 @@ pub(super) fn history_menu_plugin(app: &mut App) {
             ),
         )
         .add_systems(
+            PreUpdate,
+            (update_history, sync_clear_search)
+                .chain()
+                .before(crate::plugins::keyboard_navigation::route_window_input)
+                .run_if(in_state(ScreenState::History))
+                .run_if(history_query_changed),
+        )
+        .add_systems(
             PostUpdate,
             browser_copy::sync_targets
                 .after(UiSystems::PostLayout)
@@ -390,6 +398,16 @@ fn clear_search(
     let (entity, mut input) = input.into_inner();
     input.clear();
     focus.set(entity, FocusCause::Navigated);
+}
+
+#[cfg(target_family = "wasm")]
+fn history_query_changed(
+    list: Option<Single<&HistoryList>>,
+    search: Option<Single<&EditableText, With<HistorySearch>>>,
+) -> bool {
+    // The DOM can deliver the final edit and the first navigation key in the same frame.
+    list.zip(search)
+        .is_some_and(|(list, search)| search.value() != list.query.as_str())
 }
 
 fn update_history(
