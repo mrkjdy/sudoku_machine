@@ -2,11 +2,11 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use bevy::{
     prelude::*,
-    ui::{CalculatedClip, InteractionDisabled, UiGlobalTransform},
+    ui::{CalculatedClip, ComputedStackIndex, InteractionDisabled, UiGlobalTransform},
     window::PrimaryWindow,
 };
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
-use web_sys::{Element, Event, KeyboardEvent, PointerEvent};
+use web_sys::{Element, Event, HtmlInputElement, KeyboardEvent, PointerEvent};
 
 use crate::plugins::{
     common::{
@@ -18,7 +18,13 @@ use crate::plugins::{
 
 use super::{browser_accessibility::BrowserHistory, InputFocus, ScreenState, TOUCH_DRAG_THRESHOLD};
 
-const POINTER_EVENTS: [&str; 4] = ["pointerdown", "pointermove", "pointerup", "pointercancel"];
+const POINTER_EVENTS: [&str; 5] = [
+    "pointerdown",
+    "pointermove",
+    "pointerup",
+    "pointercancel",
+    "click",
+];
 
 pub(super) struct BrowserCopy {
     state: Rc<RefCell<CopyState>>,
@@ -34,12 +40,15 @@ struct CopyState {
     focus: Option<Entity>,
     navigating: bool,
     press: Option<Press>,
+    search_tap: bool,
     started: HashMap<Entity, async_channel::Receiver<bool>>,
 }
 
 struct BrowserControl {
     entity: Entity,
+    menu: MenuTarget,
     order: usize,
+    stack_index: u32,
     copy: Option<SeedCopy>,
     node: ComputedNode,
     transform: UiGlobalTransform,
@@ -68,10 +77,11 @@ struct Press {
     pointer: i32,
     entity: Entity,
     start: Vec2,
+    restore_search_keyboard: bool,
 }
 
 impl BrowserCopy {
-    pub(super) fn new(canvas: Element) -> Result<Self, JsValue> {
+    pub(super) fn new(canvas: Element, search: HtmlInputElement) -> Result<Self, JsValue> {
         let window = web_sys::window().ok_or_else(|| JsValue::from_str("Window unavailable"))?;
         let state = Rc::new(RefCell::new(CopyState::default()));
         let pointer_state = state.clone();
@@ -79,7 +89,7 @@ impl BrowserCopy {
         let pointer_listener = Closure::<dyn FnMut(PointerEvent)>::new(move |event| {
             pointer_state
                 .borrow_mut()
-                .handle_pointer(&pointer_canvas, event);
+                .handle_pointer(&pointer_canvas, &search, event);
         });
         let key_state = state.clone();
         let key_listener = Closure::<dyn FnMut(KeyboardEvent)>::new(move |event: KeyboardEvent| {
@@ -157,7 +167,7 @@ impl CopyState {
                         // Bevy still handles navigation. Consume only the activation we own.
                         event.prevent_default();
                         event.stop_immediate_propagation();
-                    } else if !event.repeat() {
+                    } else if !event.repeat() && !self.is_search(entity) {
                         self.navigating = true;
                     }
                 }
@@ -166,8 +176,22 @@ impl CopyState {
         }
     }
 
-    fn handle_pointer(&mut self, canvas: &Element, event: PointerEvent) {
-        if !event.is_trusted() || !event.is_primary() {
+    fn handle_pointer(&mut self, canvas: &Element, search: &HtmlInputElement, event: PointerEvent) {
+        if !event.is_trusted() {
+            return;
+        }
+        let event_type = event.type_();
+        if event_type == "click" {
+            // A touch tap can generate a mouse press that returns focus to the canvas.
+            if std::mem::take(&mut self.search_tap)
+                && event.pointer_type() == "touch"
+                && targets_canvas(canvas, &event)
+            {
+                let _ = search.focus();
+            }
+            return;
+        }
+        if !event.is_primary() {
             return;
         }
         let pointer = event.pointer_id();
@@ -180,19 +204,35 @@ impl CopyState {
                 (client - Vec2::new(rect.left() as f32, rect.top() as f32)) * canvas_size / size
             })
         };
-        match event.type_().as_str() {
+        match event_type.as_str() {
             "pointerdown" if targets_canvas(canvas, &event) => {
-                let hit = physical_point()
-                    .and_then(|point| self.controls.iter().find(|control| control.contains(point)));
+                self.search_tap = false;
+                let hit = physical_point().and_then(|point| {
+                    self.controls
+                        .iter()
+                        .filter(|control| control.contains(point))
+                        .max_by_key(|control| control.stack_index)
+                });
                 if event.button() == 0 {
                     self.focus = hit.map(|control| control.entity);
                     self.press = hit.map(|control| Press {
                         pointer,
                         entity: control.entity,
                         start: client,
+                        restore_search_keyboard: control.menu == MenuTarget::HistoryClearSearch
+                            && event.pointer_type() == "touch"
+                            && search
+                                .owner_document()
+                                .and_then(|document| document.active_element())
+                                .is_some_and(|active| search.is_same_node(Some(&active))),
                     });
-                    // Back activates on press. Skip further copy gestures until Bevy updates.
-                    self.navigating |= hit.is_some_and(|control| control.order == 0);
+                    // Back and Clear act on press. Wait for Bevy to publish the updated controls.
+                    self.navigating |= hit.is_some_and(|control| {
+                        matches!(
+                            control.menu,
+                            MenuTarget::Back | MenuTarget::HistoryClearSearch
+                        )
+                    });
                 } else if event.pointer_type() == "mouse" {
                     self.focus = self
                         .focus
@@ -218,7 +258,15 @@ impl CopyState {
                 let Some(press) = self.press.take_if(|press| press.pointer == pointer) else {
                     return;
                 };
-                if self.navigating || Self::dragged(press.start, client) {
+                if Self::dragged(press.start, client) {
+                    return;
+                }
+                if press.restore_search_keyboard {
+                    // Clearing hides the button before the release can be hit-tested.
+                    self.focus_search_after_tap(search);
+                    return;
+                }
+                if self.navigating {
                     return;
                 }
                 if physical_point().is_some_and(|point| {
@@ -228,6 +276,10 @@ impl CopyState {
                 }) {
                     if self.is_copy(press.entity) {
                         self.start_copy(press.entity);
+                    } else if self.is_search(press.entity) {
+                        if event.pointer_type() == "touch" {
+                            self.focus_search_after_tap(search);
+                        }
                     } else {
                         self.navigating = true;
                     }
@@ -235,6 +287,11 @@ impl CopyState {
             }
             _ => {}
         }
+    }
+
+    fn focus_search_after_tap(&mut self, search: &HtmlInputElement) {
+        self.search_tap = true;
+        let _ = search.focus();
     }
 
     fn dragged(start: Vec2, end: Vec2) -> bool {
@@ -245,6 +302,12 @@ impl CopyState {
         self.controls
             .iter()
             .any(|control| control.entity == entity && control.copy.is_some())
+    }
+
+    fn is_search(&self, entity: Entity) -> bool {
+        self.controls
+            .iter()
+            .any(|control| control.entity == entity && control.menu == MenuTarget::HistorySearch)
     }
 
     fn start_copy(&mut self, entity: Entity) {
@@ -286,6 +349,7 @@ type HistoryControlLayout<'w, 's> = Query<
         Entity,
         &'static MenuTarget,
         &'static ComputedNode,
+        &'static ComputedStackIndex,
         &'static UiGlobalTransform,
         &'static InheritedVisibility,
         Option<&'static CalculatedClip>,
@@ -312,10 +376,12 @@ pub(super) fn sync_targets(
     state.navigating = false;
     state.controls.clear();
     state.controls.extend(buttons.iter().filter_map(
-        |(entity, menu, node, transform, visibility, clip, copy)| {
+        |(entity, menu, node, stack_index, transform, visibility, clip, copy)| {
             Some(BrowserControl {
                 entity,
+                menu: *menu,
                 order: menu.order_on(&ScreenState::History)?,
+                stack_index: stack_index.0,
                 copy: copy.map(|(button, feedback)| SeedCopy {
                     value: button.value().to_owned(),
                     ready: !feedback.is_pending(),

@@ -76,6 +76,16 @@ async fn touch_history_seed(world: &mut GameWorld, gesture: String, number: usiz
         .await
 }
 
+#[when("I tap the History search field")]
+async fn tap_history_search(world: &mut GameWorld) -> Result<()> {
+    world.game().browser()?.tap_history_search().await
+}
+
+#[when("I tap the History clear button")]
+async fn tap_history_clear_search(world: &mut GameWorld) -> Result<()> {
+    world.game().browser()?.tap_history_clear_search().await
+}
+
 #[when(expr = "I copy the seed from History attempt {int}")]
 async fn copy_history_seed(world: &mut GameWorld, number: usize) -> Result<()> {
     let index = number

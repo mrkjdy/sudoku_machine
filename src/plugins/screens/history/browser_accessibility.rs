@@ -1,17 +1,28 @@
-use std::{cell::Cell, collections::HashMap, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
 
-use bevy::{prelude::*, window::PrimaryWindow};
+use bevy::{input_focus::FocusCause, prelude::*, text::EditableText, window::PrimaryWindow};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
-use web_sys::{Document, Element, Event};
+use web_sys::{Document, Element, Event, HtmlInputElement};
 
 use super::{
-    action_name, browser_copy::BrowserCopy, elapsed_label, Activate, HistoryActionKind,
-    HistoryCard, HistoryList, InputFocus,
+    action_name, browser_copy::BrowserCopy, elapsed_label, Activate, ClearHistorySearch,
+    HistoryActionKind, HistoryCard, HistoryList, HistorySearch, InputFocus, CLEAR_SEARCH_LABEL,
+    SEARCH_LABEL,
 };
 
 pub(super) struct BrowserHistory {
     canvas: Element,
     group: Element,
+    search: HtmlInputElement,
+    clear_search: BrowserAction,
+    focus_search: Rc<Cell<bool>>,
+    edit_search: Rc<RefCell<Option<String>>>,
+    _on_focus_search: Closure<dyn FnMut(Event)>,
+    _on_edit_search: Closure<dyn FnMut(Event)>,
     actions: Vec<BrowserAction>,
     activate: Rc<Cell<Option<Entity>>>,
     pub(super) copy: BrowserCopy,
@@ -24,19 +35,61 @@ struct BrowserAction {
 }
 
 impl BrowserHistory {
-    fn new(document: &Document, canvas: Element) -> Result<Self, JsValue> {
-        let copy = BrowserCopy::new(canvas.clone())?;
+    fn new(document: &Document, canvas: Element, clear: Entity) -> Result<Self, JsValue> {
         let group = document.create_element("div")?;
         group.set_attribute("role", "group")?;
         group.set_attribute("aria-label", "Saved playthroughs")?;
+        let activate = Rc::new(Cell::new(None));
+        let search = document
+            .create_element("input")?
+            .dyn_into::<HtmlInputElement>()?;
+        search.set_type("search");
+        search.set_tab_index(-1);
+        search.set_id("history-search");
+        search.set_attribute("aria-label", SEARCH_LABEL)?;
+        search.set_attribute("style", "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none;font-size:16px")?;
+        let focus_search = Rc::new(Cell::new(false));
+        let on_focus_search = {
+            let request = focus_search.clone();
+            Closure::<dyn FnMut(Event)>::new(move |_| request.set(true))
+        };
+        search
+            .add_event_listener_with_callback("focus", on_focus_search.as_ref().unchecked_ref())?;
+        let edit_search = Rc::new(RefCell::new(None));
+        let on_edit_search = {
+            let request = edit_search.clone();
+            let search = search.clone();
+            Closure::<dyn FnMut(Event)>::new(move |_| *request.borrow_mut() = Some(search.value()))
+        };
+        search
+            .add_event_listener_with_callback("input", on_edit_search.as_ref().unchecked_ref())?;
+        let copy = BrowserCopy::new(canvas.clone(), search.clone())?;
+        let clear_search = BrowserAction::new(document, clear, activate.clone())?;
+        clear_search
+            .button
+            .set_attribute("aria-label", CLEAR_SEARCH_LABEL)?;
+        clear_search.button.set_attribute("hidden", "")?;
+        group.append_child(&clear_search.button)?;
         canvas.set_attribute("role", "group")?;
         canvas.set_attribute("aria-label", "History")?;
+        canvas.set_attribute("aria-owns", &search.id())?;
         canvas.append_child(&group)?;
+        // A real DOM input can bring up the software keyboard when the canvas field is tapped.
+        let parent = canvas
+            .parent_element()
+            .ok_or_else(|| JsValue::from_str("History canvas is detached"))?;
+        parent.append_child(&search)?;
         Ok(Self {
             canvas,
             group,
+            search,
+            clear_search,
+            focus_search,
+            edit_search,
+            _on_focus_search: on_focus_search,
+            _on_edit_search: on_edit_search,
             actions: Vec::new(),
-            activate: Rc::default(),
+            activate,
             copy,
         })
     }
@@ -45,6 +98,7 @@ impl BrowserHistory {
         &mut self,
         document: &Document,
         list: &HistoryList,
+        search: (Entity, &EditableText),
         focus: Option<Entity>,
     ) -> Result<(), JsValue> {
         let controls = || list.cards.iter().flat_map(HistoryCard::controls);
@@ -81,12 +135,25 @@ impl BrowserHistory {
             action.update(card, kind, index)?;
         }
 
-        if let Some(action) = self
-            .actions
-            .iter()
-            .find(|action| Some(action.entity) == focus)
-        {
-            set_attribute(&self.canvas, "aria-activedescendant", &action.button.id())?;
+        let value = search.1.value().to_string();
+        if self.search.value() != value {
+            self.search.set_value(&value);
+        }
+        if value.is_empty() {
+            self.clear_search.button.set_attribute("hidden", "")?;
+        } else {
+            self.clear_search.button.remove_attribute("hidden")?;
+        }
+        let focused = if focus == Some(search.0) {
+            Some(self.search.id())
+        } else {
+            std::iter::once(&self.clear_search)
+                .chain(&self.actions)
+                .find(|action| Some(action.entity) == focus)
+                .map(|action| action.button.id())
+        };
+        if let Some(id) = focused {
+            set_attribute(&self.canvas, "aria-activedescendant", &id)?;
         } else {
             self.canvas.remove_attribute("aria-activedescendant")?;
         }
@@ -97,7 +164,8 @@ impl BrowserHistory {
 impl Drop for BrowserHistory {
     fn drop(&mut self) {
         self.group.remove();
-        for attr in ["role", "aria-label", "aria-activedescendant"] {
+        self.search.remove();
+        for attr in ["role", "aria-label", "aria-activedescendant", "aria-owns"] {
             let _ = self.canvas.remove_attribute(attr);
         }
     }
@@ -157,18 +225,44 @@ fn set_attribute(element: &Element, key: &str, value: &str) -> Result<(), JsValu
     Ok(())
 }
 
+type HistorySearchInput<'w, 's, Text> = Single<'w, 's, (Entity, Text), With<HistorySearch>>;
+
+pub(super) fn accept_search_input(
+    browser: NonSend<Option<BrowserHistory>>,
+    search: Option<HistorySearchInput<&'static mut EditableText>>,
+    mut focus: ResMut<InputFocus>,
+) {
+    let (Some(browser), Some(search)) = (browser.as_ref(), search) else {
+        return;
+    };
+    let (entity, mut search) = search.into_inner();
+    if browser.focus_search.replace(false) {
+        focus.set(entity, FocusCause::Navigated);
+    }
+    if let Some(value) = browser.edit_search.take() {
+        if search.value() != value.as_str() {
+            search.clear();
+            search.editor_mut().set_text(&value);
+            search.queue_edit(bevy::text::TextEdit::TextEnd(false));
+        }
+    }
+}
+
 pub(super) fn sync_history(
     list: Option<Single<Ref<HistoryList>>>,
+    search: Option<HistorySearchInput<Ref<'static, EditableText>>>,
+    clear_search: Option<Single<Entity, With<ClearHistorySearch>>>,
     focus: Res<InputFocus>,
     window: Query<&Window, With<PrimaryWindow>>,
     browser: NonSendMut<Option<BrowserHistory>>,
     mut commands: Commands,
 ) {
     let browser = browser.into_inner();
-    let Some(list) = list else {
+    let (Some(list), Some(search), Some(clear_search)) = (list, search, clear_search) else {
         *browser = None;
         return;
     };
+    let (search_entity, search) = search.into_inner();
     let result = (|| -> Result<(), JsValue> {
         let Some(document) = web_sys::window().and_then(|window| window.document()) else {
             return Ok(());
@@ -183,15 +277,17 @@ pub(super) fn sync_history(
             else {
                 return Ok(());
             };
-            *browser = Some(BrowserHistory::new(&document, canvas)?);
+            *browser = Some(BrowserHistory::new(&document, canvas, *clear_search)?);
         }
 
         let history = browser.as_mut().unwrap();
-        if created || list.is_changed() || focus.is_changed() {
-            history.sync(&document, &list, focus.get())?;
+        if created || list.is_changed() || search.is_changed() || focus.is_changed() {
+            history.sync(&document, &list, (search_entity, &search), focus.get())?;
         }
         if let Some(entity) = history.activate.take() {
-            if history.actions.iter().any(|action| action.entity == entity) {
+            if (entity == *clear_search && search.value() != "")
+                || history.actions.iter().any(|action| action.entity == entity)
+            {
                 commands.trigger(Activate { entity });
             }
         }

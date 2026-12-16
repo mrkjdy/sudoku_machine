@@ -113,6 +113,16 @@ async fn choose_history(world: &mut GameWorld) -> Result<()> {
     world.game().click_control("History").await
 }
 
+#[when("I click the History search field")]
+async fn click_history_search(world: &mut GameWorld) -> Result<()> {
+    world.game().click_control("HistorySearch").await
+}
+
+#[when("I click the History clear button")]
+async fn click_history_clear_search(world: &mut GameWorld) -> Result<()> {
+    world.game().click_control("HistoryClearSearch").await
+}
+
 #[when(regex = r"^I (choose|retry) History attempt (\d+)$")]
 async fn choose_history_attempt(
     world: &mut GameWorld,

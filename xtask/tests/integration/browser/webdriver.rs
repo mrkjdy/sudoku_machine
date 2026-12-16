@@ -221,13 +221,43 @@ impl GameBrowser {
     }
 
     pub(super) async fn touch_history_copy(&self, index: usize, drag: bool) -> Result<()> {
-        let target = self
-            .target_location(
-                "History copy button",
-                CONTROL,
-                &json!({"HistoryCopySeed": index}),
-            )
+        self.touch_control(
+            "History copy button",
+            &json!({"HistoryCopySeed": index}),
+            drag,
+        )
+        .await
+    }
+
+    pub(super) async fn tap_history_search(&self) -> Result<()> {
+        self.touch_control("History search field", &json!("HistorySearch"), false)
             .await?;
+        self.wait_for_history_search_focus().await
+    }
+
+    pub(super) async fn tap_history_clear_search(&self) -> Result<()> {
+        self.touch_control("History clear button", &json!("HistoryClearSearch"), false)
+            .await?;
+        self.wait_for_history_search_focus().await
+    }
+
+    async fn wait_for_history_search_focus(&self) -> Result<()> {
+        wait_for_ui(
+            "focused browser search input",
+            json!("history-search"),
+            async || {
+                let result = self
+                    .driver
+                    .execute("return document.activeElement.id;", vec![])
+                    .await?;
+                Ok(result.json().clone())
+            },
+        )
+        .await
+    }
+
+    async fn touch_control(&self, label: &str, control: &Value, drag: bool) -> Result<()> {
+        let target = self.target_location(label, CONTROL, control).await?;
         let (x, y) = target.viewport_center;
         let cdp = self.driver.cdp();
         cdp.send_raw(

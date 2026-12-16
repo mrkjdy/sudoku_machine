@@ -5,7 +5,7 @@ use crate::{
     plugins::common::{
         bundles::{
             dropdown::{self, dropdown_bundle, DropdownBundleOptions, DropdownContainer},
-            text_input::{text_input_bundle, text_input_plugin, TextInputEdits},
+            text_input::{text_input_bundle, TextInputEdits},
         },
         scene::BundleScene,
         theme::{
@@ -30,7 +30,7 @@ const BODY_FONT_SIZE: FontSize = FontSize::Rem(1.0);
 
 pub fn new_puzzle_menu_plugin(app: &mut App) {
     app.add_systems(OnEnter(ScreenState::NewPuzzle), new_puzzle_menu_setup)
-        .add_plugins((dropdown::dropdown_plugin, text_input_plugin))
+        .add_plugins(dropdown::dropdown_plugin)
         .add_systems(
             Update,
             (description_system, show_save_error).run_if(in_state(ScreenState::NewPuzzle)),
@@ -270,7 +270,7 @@ fn start_puzzle(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugins::common::bundles::text_input::TextInput;
+    use crate::plugins::common::bundles::text_input::{text_input_plugin, TextInput};
     use crate::plugins::common::theme::{button::themed_button_plugin, focus::focus_plugin, Theme};
     use crate::plugins::keyboard_navigation::keyboard_navigation_plugin;
     use crate::plugins::puzzles::ActiveGame;
@@ -310,6 +310,7 @@ mod tests {
             themed_button_plugin,
             focus_plugin,
             StatesPlugin,
+            text_input_plugin,
             new_puzzle_menu_plugin,
         ))
         .insert_state(ScreenState::NewPuzzle)

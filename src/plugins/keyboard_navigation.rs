@@ -48,6 +48,8 @@ pub(super) enum MenuTarget {
     Home,
     Continue,
     Back,
+    HistorySearch,
+    HistoryClearSearch,
     HistoryAction(usize),
     PuzzleType,
     Seed,
@@ -58,7 +60,9 @@ impl MenuTarget {
     pub(super) fn order_on(self, screen: &ScreenState) -> Option<usize> {
         match (screen, self) {
             (ScreenState::History | ScreenState::NewPuzzle, Self::Back) => Some(0),
-            (ScreenState::History, Self::HistoryAction(index)) => Some(index + 1),
+            (ScreenState::History, Self::HistorySearch) => Some(1),
+            (ScreenState::History, Self::HistoryClearSearch) => Some(2),
+            (ScreenState::History, Self::HistoryAction(index)) => Some(index + 3),
             (ScreenState::NewPuzzle, Self::PuzzleType) => Some(1),
             (ScreenState::NewPuzzle, Self::Seed) => Some(2),
             (ScreenState::NewPuzzle, Self::Start) => Some(3),

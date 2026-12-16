@@ -63,6 +63,37 @@ Feature: Resume and retry puzzles from History
     Then row 1, column 2 displays "6"
     And the game timer already shows at least 3 seconds
 
+  Scenario Outline: Resume a past attempt from the filtered History list with <pointer>
+    Given the New Puzzle screen is open
+    When I enter the seed "older-puzzle"
+    And I choose Start
+    Then the Game screen is shown
+    When I choose Pause
+    And I choose New Puzzle
+    Then the New Puzzle screen is shown
+    When I enter the seed "current-puzzle"
+    And I choose Start
+    Then the Game screen is shown
+    When I choose Pause
+    And I choose History
+    Then the History screen is shown
+    When I <gesture> the History search field
+    And I type "missing"
+    And I <gesture> the History clear button
+    And I type "older"
+    And I choose History attempt 1
+    Then the Game screen is shown
+    And the seed "older-puzzle" is displayed
+
+    Examples:
+      | pointer | gesture |
+      | a mouse | click   |
+
+    @browser
+    Examples:
+      | pointer  | gesture |
+      | a touch  | tap     |
+
   @browser
   Scenario: Continue and retry a long-seed History card with the keyboard in a narrow window
     Given the New Puzzle screen is open
@@ -77,6 +108,7 @@ Feature: Resume and retry puzzles from History
     Then the browser exposes the visible History action as "Continue Classic, seed 1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopqrstuvwxyz, History entry 1"
     When I press Arrow Down
     And I press Arrow Down
+    And I press Arrow Down
     Then the browser exposes the focused History action as "Copy seed for Classic, seed 1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopqrstuvwxyz, History entry 1"
     When I press Arrow Down
     Then the browser exposes the focused History action as "Retry Classic, seed 1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopqrstuvwxyz, History entry 1"
@@ -89,6 +121,7 @@ Feature: Resume and retry puzzles from History
     Then the History screen is shown
     And the browser exposes the visible History action as "Retry Classic, seed 1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopqrstuvwxyz, History entry 1"
     When I press Arrow Down
+    And I press Arrow Down
     And I press Arrow Down
     And I press Arrow Down
     Then the browser exposes the focused History action as "Retry Classic, seed 1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopqrstuvwxyz, History entry 1"
