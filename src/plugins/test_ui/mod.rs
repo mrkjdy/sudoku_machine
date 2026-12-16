@@ -14,9 +14,13 @@ use bevy_remote::{
 
 use super::{
     common::{
-        bundles::puzzle_cell::{PuzzleCellKind, PuzzleCellPosition, PuzzleCellValue},
+        bundles::{
+            copy_button::CopyButtonText,
+            puzzle_cell::{PuzzleCellKind, PuzzleCellPosition, PuzzleCellValue},
+        },
         theme::Theme,
     },
+    nav::SeedButton,
     puzzles::PlaythroughPersistence,
     screens::ScreenState,
 };
@@ -30,6 +34,7 @@ pub(super) enum UiControl {
     HistoryList,
     HistoryAction(usize),
     HistoryRetry(usize),
+    HistoryCopySeed(usize),
     Back,
     PuzzleType,
     PuzzleTypeOption(usize),
@@ -87,7 +92,8 @@ pub fn test_ui_plugin(app: &mut App) {
         .add_systems(PostUpdate, publish_continue_refresh)
         .add_systems(
             RemoteLast,
-            (publish_seed_input, publish_bounds).before(RemoteSystems::ProcessRequests),
+            (publish_seed_input, publish_game_seed_label, publish_bounds)
+                .before(RemoteSystems::ProcessRequests),
         );
 
     register_snapshot_component::<UiControl>(app);
@@ -131,6 +137,23 @@ fn publish_seed_input(
 ) {
     for (input, mut value) in &mut inputs {
         value.set_if_neq(SeedInputValue(input.value().to_string()));
+    }
+}
+
+fn publish_game_seed_label(
+    mut commands: Commands,
+    text: Query<(Entity, &CopyButtonText), Without<GameSeedLabel>>,
+    parents: Query<&ChildOf>,
+    seeds: Query<(), With<SeedButton>>,
+) {
+    for (entity, label) in &text {
+        if matches!(label, CopyButtonText::Value)
+            && parents
+                .iter_ancestors(entity)
+                .any(|ancestor| seeds.contains(ancestor))
+        {
+            commands.entity(entity).insert(GameSeedLabel);
+        }
     }
 }
 

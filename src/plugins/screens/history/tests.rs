@@ -29,6 +29,7 @@ use bevy::{
 use super::*;
 use crate::{
     plugins::{
+        common::bundles::copy_button::copy_button_plugin,
         common::theme::{
             button::{themed_button_plugin, ActionButton},
             focus::focus_plugin,
@@ -65,6 +66,7 @@ fn history_app_with(configure: impl FnOnce(&mut App)) -> (App, Entity, Entity) {
         themed_node_plugin,
         nav_plugin,
         history_menu_plugin,
+        copy_button_plugin,
     ))
     .init_resource::<Theme>()
     .insert_state(ScreenState::History);
@@ -139,8 +141,8 @@ fn history_arrows_scroll_the_focused_action_into_view() {
         .unwrap()
         .cards
         .iter()
-        .flat_map(HistoryCard::buttons)
-        .map(|button| button.entity)
+        .flat_map(HistoryCard::controls)
+        .map(|(entity, _)| entity)
         .collect();
     for (index, &action) in actions.iter().enumerate() {
         app.world_mut().entity_mut(action).insert(layout(
@@ -182,13 +184,20 @@ fn history_wheel_and_touch_drag_scroll_without_activating_an_action() {
     )));
     app.update();
     let card = &app.world().get::<HistoryList>(list).unwrap().cards[0];
-    let (container, retry, primary) = (card.container, card.retry.entity, card.primary.entity);
+    let (container, copy, retry, primary) = (
+        card.container,
+        card.seed,
+        card.retry.entity,
+        card.primary.entity,
+    );
     #[derive(Resource, Default)]
-    struct RetryActivations(u32);
-    app.init_resource::<RetryActivations>();
-    app.world_mut()
-        .entity_mut(retry)
-        .observe(|_: On<Activate>, mut activations: ResMut<RetryActivations>| activations.0 += 1);
+    struct Activations(u32);
+    app.init_resource::<Activations>();
+    for control in [copy, retry] {
+        app.world_mut()
+            .entity_mut(control)
+            .observe(|_: On<Activate>, mut activations: ResMut<Activations>| activations.0 += 1);
+    }
 
     let position = Vec2::new(50.0, 65.0);
     let target = NormalizedRenderTarget::Window(WindowRef::Entity(window).normalize(None).unwrap());
@@ -223,19 +232,22 @@ fn history_wheel_and_touch_drag_scroll_without_activating_an_action() {
         app.update();
     };
     let moved = position - Vec2::Y * 20.0;
-    touch(&mut app, retry, TouchPhase::Started, position);
+    touch(&mut app, copy, TouchPhase::Started, position);
     assert_eq!(
         app.world().resource::<State<ScreenState>>().get(),
         &ScreenState::History
     );
-    touch(&mut app, retry, TouchPhase::Moved, moved);
+    touch(&mut app, copy, TouchPhase::Moved, moved);
     assert_eq!(app.world().get::<ScrollPosition>(list).unwrap().y, 50.0);
-    touch(&mut app, retry, TouchPhase::Ended, moved);
+    touch(&mut app, copy, TouchPhase::Ended, moved);
     assert_eq!(
         app.world().resource::<State<ScreenState>>().get(),
         &ScreenState::History
     );
-    assert_eq!(app.world().resource::<RetryActivations>().0, 0);
+    touch(&mut app, retry, TouchPhase::Started, position);
+    touch(&mut app, retry, TouchPhase::Moved, moved);
+    touch(&mut app, retry, TouchPhase::Ended, moved);
+    assert_eq!(app.world().resource::<Activations>().0, 0);
 
     touch(&mut app, container, TouchPhase::Started, position);
     touch(&mut app, container, TouchPhase::Ended, position);
@@ -244,9 +256,9 @@ fn history_wheel_and_touch_drag_scroll_without_activating_an_action() {
         &ScreenState::History
     );
 
-    touch(&mut app, retry, TouchPhase::Started, position);
-    touch(&mut app, retry, TouchPhase::Ended, position);
-    assert_eq!(app.world().resource::<RetryActivations>().0, 1);
+    touch(&mut app, copy, TouchPhase::Started, position);
+    touch(&mut app, copy, TouchPhase::Ended, position);
+    assert_eq!(app.world().resource::<Activations>().0, 1);
 
     touch(&mut app, primary, TouchPhase::Started, position);
     touch(&mut app, primary, TouchPhase::Ended, position);
@@ -289,7 +301,22 @@ fn cards_show_playthrough_metadata_and_expose_only_the_explicit_actions() {
             Some(ThemedFontWeight::Bold)
         ));
         assert_eq!(world.get::<Text>(card.title).unwrap().0, "Classic");
-        assert_eq!(world.get::<Text>(card.seed).unwrap().0, "Seed same seed");
+        assert!(seed_label_entity(world, card).is_some());
+        let metadata = world.get::<Children>(card.container).unwrap()[1];
+        let heading = world.get::<Children>(metadata).unwrap()[0];
+        let label = world.get::<Children>(heading).unwrap()[0];
+        assert_eq!(world.get::<Text>(label).unwrap().0, "Seed");
+        let copy = world.get::<HistoryAction>(card.seed).unwrap();
+        assert_eq!(copy.id, saved[index].id);
+        assert_eq!(copy.kind, HistoryActionKind::CopySeed);
+        let copy_name = format!(
+            "Copy seed for Classic, seed same seed, History entry {}",
+            index + 1
+        );
+        assert_eq!(
+            world.get::<AccessibilityNode>(card.seed).unwrap().label(),
+            Some(copy_name.as_str())
+        );
         assert_eq!(
             world.get::<Text>(card.elapsed).unwrap().0,
             format!("{}m 0{}s", index + 1, index + 1)
@@ -338,31 +365,36 @@ fn refreshing_and_reordering_cards_preserves_focus_and_playthrough_targets() {
 
     let initial = &app.world().get::<HistoryList>(list).unwrap().cards;
     let card = &initial[2];
-    let (container, retry, primary, elapsed) = (
+    let (container, copy, retry, primary, elapsed) = (
         card.container,
+        card.seed,
         card.retry.entity,
         card.primary.entity,
         card.elapsed,
     );
     app.world_mut()
         .resource_mut::<InputFocus>()
-        .set(retry, FocusCause::Navigated);
+        .set(copy, FocusCause::Navigated);
     app.world_mut().get_mut::<ScrollPosition>(list).unwrap().y = 36.0;
 
     saved[2].elapsed = Duration::from_secs(90);
     show_cards(&mut app, history_cards(&saved, None));
     let world = app.world();
-    assert_eq!(world.resource::<InputFocus>().get(), Some(retry));
+    assert_eq!(world.resource::<InputFocus>().get(), Some(copy));
     assert_eq!(world.get::<ScrollPosition>(list).unwrap().y, 36.0);
     assert_eq!(world.get::<Text>(elapsed).unwrap().0, "1m 30s");
 
     show_cards(&mut app, history_cards(&saved, Some(saved[2].clone())));
     let world = app.world();
-    assert_eq!(world.resource::<InputFocus>().get(), Some(retry));
+    assert_eq!(world.resource::<InputFocus>().get(), Some(copy));
     assert_eq!(world.get::<Children>(list).unwrap()[0], container);
     assert!(matches!(
-        world.get::<MenuTarget>(retry),
+        world.get::<MenuTarget>(copy),
         Some(MenuTarget::HistoryAction(0))
+    ));
+    assert!(matches!(
+        world.get::<MenuTarget>(retry),
+        Some(MenuTarget::HistoryAction(1))
     ));
     let target = world.get::<HistoryAction>(retry).unwrap();
     assert_eq!(target.id, saved[2].id);
@@ -418,6 +450,13 @@ fn long_seeds_and_actions_fit_at_narrow_widths_and_larger_text_sizes() {
         let card = &world.get::<HistoryList>(list).unwrap().cards[0];
         let layout = |entity| world.get::<ComputedNode>(entity).unwrap();
         let card_layout = layout(card.container);
+        let metadata = world.get::<Children>(card.container).unwrap()[1];
+        let seed_heading = world.get::<Children>(metadata).unwrap()[0];
+        let heading_height = layout(seed_heading).size().y;
+        assert!(
+            heading_height <= rem * 3.0,
+            "Seed heading is {heading_height}px tall at {width}px and {rem}px text scale"
+        );
         assert!(
             card_layout.size().x <= width as f32,
             "card size {:?}, list size {:?} at viewport width {width}",
@@ -441,8 +480,9 @@ fn long_seeds_and_actions_fit_at_narrow_widths_and_larger_text_sizes() {
                 assert!(text.size.y <= node.size().y + 1.0);
             }
         }
-        let seed_layout = world.get::<TextLayoutInfo>(card.seed).unwrap();
-        assert_eq!(seed_layout.glyphs.len(), "Seed ".len() + 128);
+        let seed = seed_label_entity(world, card).unwrap();
+        let seed_layout = world.get::<TextLayoutInfo>(seed).unwrap();
+        assert_eq!(seed_layout.glyphs.len(), 128);
         if wraps {
             assert!(seed_layout.size.y > rem * 2.0);
         }
@@ -469,11 +509,83 @@ fn long_seeds_and_actions_fit_at_narrow_widths_and_larger_text_sizes() {
         assert_eq!(world.get::<ScrollPosition>(list).unwrap().x, 0.0);
     }
 
+    let card = &app.world().get::<HistoryList>(list).unwrap().cards[0];
+    let (copy, primary) = (card.seed, card.primary.entity);
+    let bounds = |world: &World, entity| {
+        (
+            world.get::<ComputedNode>(entity).unwrap().size(),
+            world.get::<UiGlobalTransform>(entity).unwrap().translation,
+        )
+    };
+    app.world_mut()
+        .resource_mut::<InputFocus>()
+        .set(copy, FocusCause::Navigated);
+    app.update();
+    app.update();
+    let before = [bounds(app.world(), copy), bounds(app.world(), primary)];
+    // The test app has no clipboard, so activation takes the failure path.
+    app.world_mut().trigger(Activate { entity: copy });
+    app.update();
+    let world = app.world_mut();
+    assert_eq!([bounds(world, copy), bounds(world, primary)], before);
+    assert_eq!(world.resource::<InputFocus>().get(), Some(copy));
+    let mut text = world.query::<(&Text, &Visibility)>();
+    assert!(text
+        .iter(world)
+        .any(|(text, visibility)| text.0 == "Could not copy" && *visibility != Visibility::Hidden));
+
     saved.elapsed = Duration::MAX;
-    show_cards(&mut app, history_cards(&[saved], None));
+    show_cards(&mut app, history_cards(&[saved.clone()], None));
     let world = app.world();
     let card = &world.get::<HistoryList>(list).unwrap().cards[0];
     let card_width = world.get::<ComputedNode>(card.container).unwrap().size().x;
     let elapsed_width = world.get::<TextLayoutInfo>(card.elapsed).unwrap().size.x;
     assert!(elapsed_width <= card_width);
+
+    let world = app.world_mut();
+    world.resource_mut::<RemSize>().0 = 16.0;
+    world.get_mut::<Camera>(camera).unwrap().computed = ComputedCameraValues {
+        target_info: Some(RenderTargetInfo {
+            physical_size: UVec2::new(1024, 700),
+            scale_factor: 1.0,
+        }),
+        ..default()
+    };
+    let mut previous_width = 0.0;
+    for seed in ["test", "0123456789abcdef"] {
+        saved.seed = seed.into();
+        show_cards(&mut app, history_cards(&[saved.clone()], None));
+        let world = app.world();
+        let card = &world.get::<HistoryList>(list).unwrap().cards[0];
+        let metadata = world.get::<Children>(card.container).unwrap()[1];
+        let size = |entity| world.get::<ComputedNode>(entity).unwrap().size();
+        let left = |entity| {
+            world
+                .get::<UiGlobalTransform>(entity)
+                .unwrap()
+                .translation
+                .x
+                - size(entity).x / 2.0
+        };
+        let width = size(card.seed).x;
+        assert!((left(card.seed) - left(metadata)).abs() <= 1.0);
+        assert!(width > previous_width && width < size(metadata).x);
+        assert!(size(card.seed).y >= 44.0);
+        if seed == "test" {
+            assert!(width < size(card.primary.entity).x);
+        }
+        previous_width = width;
+    }
+}
+
+fn seed_label_entity(world: &World, card: &HistoryCard) -> Option<Entity> {
+    world.get::<Children>(card.seed)?.iter().find_map(|row| {
+        world.get::<Children>(row)?.iter().find_map(|slot| {
+            world.get::<Children>(slot)?.iter().find(|&child| {
+                world
+                    .get::<Text>(child)
+                    .is_some_and(|text| text.0 == card.data.entry.seed)
+            })
+        })
+    })
 }

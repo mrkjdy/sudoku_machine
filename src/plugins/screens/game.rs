@@ -3,21 +3,21 @@ use std::time::Duration;
 use bevy::{
     ecs::schedule::common_conditions::{resource_exists, resource_exists_and_changed},
     input_focus::InputFocus,
-    picking::{events::PointerState, hover::Hovered, pointer::PointerButton, Pickable},
+    picking::{events::PointerState, hover::Hovered, pointer::PointerButton},
     prelude::*,
-    ui_widgets::Activate,
 };
 
 use crate::{
     plugins::{
         common::{
-            bundles::puzzle_cell::{
-                remember_focused_cell, sync_puzzle_cell_values, PuzzleCell, PuzzleCellBoard,
-                PuzzleCellKind, PuzzleCellPosition, PUZZLE_CELL_NEIGHBOR_HIGHLIGHT_COLOR,
+            bundles::{
+                copy_button::{copy_button, CopyButton, CopyButtonLayout},
+                puzzle_cell::{
+                    remember_focused_cell, sync_puzzle_cell_values, PuzzleCell, PuzzleCellBoard,
+                    PuzzleCellKind, PuzzleCellPosition, PUZZLE_CELL_NEIGHBOR_HIGHLIGHT_COLOR,
+                },
             },
-            clipboard::ClipboardResource,
             scene::BundleScene,
-            svg::{icon_label, SvgIcon},
             theme::{
                 node::{
                     ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect,
@@ -49,12 +49,6 @@ struct GameTimerText {
 }
 
 #[derive(Component, Clone, Default)]
-struct SeedCopyIcon;
-
-#[derive(Component)]
-struct SeedCopyFeedbackTimer(Timer);
-
-#[derive(Component, Clone, Default)]
 struct GameHeader;
 
 #[derive(Component, Clone, Default)]
@@ -69,8 +63,6 @@ struct GameTitleSeedGroup;
 )]
 struct GameTimerContainer;
 
-const COPY_ICON: &str = "icons/copy.svg";
-const CHECK_ICON: &str = "icons/check.svg";
 const HEADER_COLUMN_GAP: f32 = 16.0;
 const MAX_BOARD_SIDE: Val = Val::Px(680.0);
 
@@ -100,7 +92,6 @@ pub fn game_plugin(app: &mut App) {
                 game_timer_system
                     .run_if(in_state(ScreenState::Game))
                     .run_if(resource_exists::<ActiveGame>),
-                seed_copy_feedback_system.run_if(in_state(ScreenState::Game)),
             ),
         );
 }
@@ -238,15 +229,10 @@ fn pause_button() -> impl Scene {
 }
 
 fn title_seed_group(title: &'static str, seed: String) -> impl Scene {
-    let seed_label = bsn! { Text(seed) };
-    #[cfg(any(
-        all(target_family = "wasm", feature = "browser-test-ui"),
-        all(not(target_family = "wasm"), feature = "native-test-ui"),
-    ))]
-    let seed_label = bsn! {
-        @seed_label
-        @{BundleScene(|| super::super::test_ui::GameSeedLabel)}
-    };
+    let button = copy_button(
+        CopyButton::new(seed, "Copy seed"),
+        CopyButtonLayout::Compact,
+    );
 
     bsn! {
         GameTitleSeedGroup
@@ -265,38 +251,8 @@ fn title_seed_group(title: &'static str, seed: String) -> impl Scene {
             ThemedFontWeight::Bold
             ThemedTextColor
             --
+            @button
             SeedButton
-            Node {
-                padding: UiRect::horizontal(px(16.0)),
-                height: px(44.0),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::SpaceBetween,
-                column_gap: px(12.0),
-                max_width: percent(100.0),
-            }
-            on(copy_seed)
-            Children [
-                Node {
-                    min_width: Val::ZERO,
-                    max_width: rem(12.0),
-                    overflow: Overflow::clip_x(),
-                }
-                ~{Pickable::IGNORE}
-                Children [
-                    @seed_label
-                    TextFont { font_size: FontSize::Rem(1.0) }
-                    TextLayout::no_wrap()
-                    ThemedFontWeight::Regular
-                    ThemedTextColor
-                    ~{Pickable::IGNORE}
-                ]
-                --
-                SeedCopyIcon
-                @{BundleScene(|| SvgIcon::new(COPY_ICON).with_preload(CHECK_ICON))}
-                Node { width: px(24.0), height: px(24.0), flex_shrink: 0.0 }
-                --
-                @{BundleScene(|| icon_label("Copy seed"))}
-            ]
         ]
     }
 }
@@ -375,47 +331,6 @@ fn format_game_time(total_seconds: u64) -> String {
     let minutes = total_seconds / 60;
     let seconds = total_seconds % 60;
     format!("{minutes}:{seconds:02}")
-}
-
-fn copy_seed(
-    activation: On<Activate>,
-    buttons: Query<&Children, With<SeedButton>>,
-    mut icon_query: Query<(Entity, &mut SvgIcon), With<SeedCopyIcon>>,
-    clipboard: Option<ResMut<ClipboardResource>>,
-    session: Res<ActiveGame>,
-    mut commands: Commands,
-) {
-    let (Ok(children), Some(mut clipboard)) = (buttons.get(activation.entity), clipboard) else {
-        return;
-    };
-    if !clipboard.copy(session.seed()) {
-        return;
-    }
-
-    for child in children.iter() {
-        if let Ok((icon_entity, mut icon)) = icon_query.get_mut(child) {
-            icon.source = CHECK_ICON;
-            commands
-                .entity(icon_entity)
-                .insert(SeedCopyFeedbackTimer(Timer::from_seconds(
-                    1.5,
-                    TimerMode::Once,
-                )));
-        }
-    }
-}
-
-fn seed_copy_feedback_system(
-    time: Res<Time>,
-    mut commands: Commands,
-    mut query: Query<(Entity, &mut SeedCopyFeedbackTimer, &mut SvgIcon), With<SeedCopyIcon>>,
-) {
-    for (entity, mut feedback_timer, mut icon) in &mut query {
-        if feedback_timer.0.tick(time.delta()).is_finished() {
-            icon.source = COPY_ICON;
-            commands.entity(entity).remove::<SeedCopyFeedbackTimer>();
-        }
-    }
 }
 
 fn update_cell_backgrounds(

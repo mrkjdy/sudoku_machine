@@ -1,0 +1,331 @@
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+use bevy::{
+    prelude::*,
+    ui::{CalculatedClip, InteractionDisabled, UiGlobalTransform},
+    window::PrimaryWindow,
+};
+use wasm_bindgen::{closure::Closure, JsCast, JsValue};
+use web_sys::{Element, Event, KeyboardEvent, PointerEvent};
+
+use crate::plugins::{
+    common::{
+        bundles::copy_button::{CopyButton, CopyFeedback},
+        clipboard::ClipboardResource,
+    },
+    keyboard_navigation::{history_arrow_target, MenuTarget},
+};
+
+use super::{browser_accessibility::BrowserHistory, InputFocus, ScreenState, TOUCH_DRAG_THRESHOLD};
+
+const POINTER_EVENTS: [&str; 4] = ["pointerdown", "pointermove", "pointerup", "pointercancel"];
+
+pub(super) struct BrowserCopy {
+    state: Rc<RefCell<CopyState>>,
+    window: web_sys::Window,
+    pointer_listener: Closure<dyn FnMut(PointerEvent)>,
+    key_listener: Closure<dyn FnMut(KeyboardEvent)>,
+}
+
+#[derive(Default)]
+struct CopyState {
+    canvas_size: Vec2,
+    controls: Vec<BrowserControl>,
+    focus: Option<Entity>,
+    navigating: bool,
+    press: Option<Press>,
+    started: HashMap<Entity, async_channel::Receiver<bool>>,
+}
+
+struct BrowserControl {
+    entity: Entity,
+    order: usize,
+    copy: Option<SeedCopy>,
+    node: ComputedNode,
+    transform: UiGlobalTransform,
+    clip: Option<CalculatedClip>,
+    visible: bool,
+}
+
+struct SeedCopy {
+    value: String,
+    ready: bool,
+}
+
+impl BrowserControl {
+    fn contains(&self, point: Vec2) -> bool {
+        self.visible
+            && !self.node.is_empty()
+            && self.node.contains_point(self.transform, point)
+            && self
+                .clip
+                .as_ref()
+                .is_none_or(|clip| clip.contains_point(point))
+    }
+}
+
+struct Press {
+    pointer: i32,
+    entity: Entity,
+    start: Vec2,
+}
+
+impl BrowserCopy {
+    pub(super) fn new(canvas: Element) -> Result<Self, JsValue> {
+        let window = web_sys::window().ok_or_else(|| JsValue::from_str("Window unavailable"))?;
+        let state = Rc::new(RefCell::new(CopyState::default()));
+        let pointer_state = state.clone();
+        let pointer_canvas = canvas.clone();
+        let pointer_listener = Closure::<dyn FnMut(PointerEvent)>::new(move |event| {
+            pointer_state
+                .borrow_mut()
+                .handle_pointer(&pointer_canvas, event);
+        });
+        let key_state = state.clone();
+        let key_listener = Closure::<dyn FnMut(KeyboardEvent)>::new(move |event: KeyboardEvent| {
+            if event.is_trusted() && targets_canvas(&canvas, &event) {
+                key_state.borrow_mut().handle_key(event);
+            }
+        });
+        let copy = Self {
+            state,
+            window,
+            pointer_listener,
+            key_listener,
+        };
+        for name in POINTER_EVENTS {
+            copy.window.add_event_listener_with_callback_and_bool(
+                name,
+                copy.pointer_listener.as_ref().unchecked_ref(),
+                true,
+            )?;
+        }
+        copy.window.add_event_listener_with_callback_and_bool(
+            "keydown",
+            copy.key_listener.as_ref().unchecked_ref(),
+            true,
+        )?;
+        Ok(copy)
+    }
+}
+
+impl Drop for BrowserCopy {
+    fn drop(&mut self) {
+        for name in POINTER_EVENTS {
+            let _ = self.window.remove_event_listener_with_callback_and_bool(
+                name,
+                self.pointer_listener.as_ref().unchecked_ref(),
+                true,
+            );
+        }
+        let _ = self.window.remove_event_listener_with_callback_and_bool(
+            "keydown",
+            self.key_listener.as_ref().unchecked_ref(),
+            true,
+        );
+    }
+}
+
+fn targets_canvas(canvas: &Element, event: &Event) -> bool {
+    event
+        .target()
+        .is_some_and(|target| canvas.is_same_node(target.dyn_ref()))
+}
+
+impl CopyState {
+    fn handle_key(&mut self, event: KeyboardEvent) {
+        if self.navigating || event.is_composing() {
+            return;
+        }
+        // Mirror History's queued arrow keys so Enter can use the correct control even
+        // when both keys arrive before Bevy publishes its next focus update.
+        match event.key().as_str() {
+            direction @ ("ArrowUp" | "ArrowDown") => {
+                self.focus = history_arrow_target(
+                    self.controls.iter().map(|control| control.entity),
+                    self.focus,
+                    direction == "ArrowUp",
+                );
+            }
+            "Escape" if !event.repeat() => self.navigating = self.focus.take().is_none(),
+            "Enter" | " " => {
+                if let Some(entity) = self.focus {
+                    if self.is_copy(entity) {
+                        if !event.repeat() {
+                            self.start_copy(entity);
+                        }
+                        // Bevy still handles navigation. Consume only the activation we own.
+                        event.prevent_default();
+                        event.stop_immediate_propagation();
+                    } else if !event.repeat() {
+                        self.navigating = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_pointer(&mut self, canvas: &Element, event: PointerEvent) {
+        if !event.is_trusted() || !event.is_primary() {
+            return;
+        }
+        let pointer = event.pointer_id();
+        let client = Vec2::new(event.client_x() as f32, event.client_y() as f32);
+        let canvas_size = self.canvas_size;
+        let physical_point = || {
+            let rect = canvas.get_bounding_client_rect();
+            let size = Vec2::new(rect.width() as f32, rect.height() as f32);
+            (size.cmpgt(Vec2::ZERO).all()).then(|| {
+                (client - Vec2::new(rect.left() as f32, rect.top() as f32)) * canvas_size / size
+            })
+        };
+        match event.type_().as_str() {
+            "pointerdown" if targets_canvas(canvas, &event) => {
+                let hit = physical_point()
+                    .and_then(|point| self.controls.iter().find(|control| control.contains(point)));
+                if event.button() == 0 {
+                    self.focus = hit.map(|control| control.entity);
+                    self.press = hit.map(|control| Press {
+                        pointer,
+                        entity: control.entity,
+                        start: client,
+                    });
+                    // Back activates on press. Skip further copy gestures until Bevy updates.
+                    self.navigating |= hit.is_some_and(|control| control.order == 0);
+                } else if event.pointer_type() == "mouse" {
+                    self.focus = self
+                        .focus
+                        .filter(|entity| hit.is_some_and(|control| control.entity == *entity));
+                }
+            }
+            "pointermove" => {
+                if self.press.as_ref().is_some_and(|press| {
+                    press.pointer == pointer && Self::dragged(press.start, client)
+                }) {
+                    self.press = None;
+                }
+            }
+            "pointercancel"
+                if self
+                    .press
+                    .as_ref()
+                    .is_some_and(|press| press.pointer == pointer) =>
+            {
+                self.press = None;
+            }
+            "pointerup" if event.button() == 0 => {
+                let Some(press) = self.press.take_if(|press| press.pointer == pointer) else {
+                    return;
+                };
+                if self.navigating || Self::dragged(press.start, client) {
+                    return;
+                }
+                if physical_point().is_some_and(|point| {
+                    self.controls
+                        .iter()
+                        .any(|control| control.entity == press.entity && control.contains(point))
+                }) {
+                    if self.is_copy(press.entity) {
+                        self.start_copy(press.entity);
+                    } else {
+                        self.navigating = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn dragged(start: Vec2, end: Vec2) -> bool {
+        start.distance_squared(end) >= TOUCH_DRAG_THRESHOLD.powi(2)
+    }
+
+    fn is_copy(&self, entity: Entity) -> bool {
+        self.controls
+            .iter()
+            .any(|control| control.entity == entity && control.copy.is_some())
+    }
+
+    fn start_copy(&mut self, entity: Entity) {
+        if self.started.contains_key(&entity) {
+            return;
+        }
+        if let Some(copy) = self
+            .controls
+            .iter()
+            .find(|control| control.entity == entity)
+            .and_then(|control| control.copy.as_ref().filter(|copy| copy.ready))
+        {
+            let result = ClipboardResource::copy_during_gesture(copy.value.clone());
+            self.started.insert(entity, result);
+        }
+    }
+}
+
+pub(super) fn accept_results(
+    browser: NonSend<Option<BrowserHistory>>,
+    mut buttons: Query<&mut CopyFeedback, Without<InteractionDisabled>>,
+) {
+    let Some(history) = browser.as_ref() else {
+        return;
+    };
+    for (entity, result) in history.copy.state.borrow_mut().started.drain() {
+        if let Ok(mut feedback) = buttons.get_mut(entity) {
+            if !feedback.is_pending() {
+                feedback.begin(result);
+            }
+        }
+    }
+}
+
+type HistoryControlLayout<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static MenuTarget,
+        &'static ComputedNode,
+        &'static UiGlobalTransform,
+        &'static InheritedVisibility,
+        Option<&'static CalculatedClip>,
+        Option<(&'static CopyButton, &'static CopyFeedback)>,
+    ),
+    Without<InteractionDisabled>,
+>;
+
+pub(super) fn sync_targets(
+    browser: NonSend<Option<BrowserHistory>>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    focus: Res<InputFocus>,
+    buttons: HistoryControlLayout,
+) {
+    let Some(history) = browser.as_ref() else {
+        return;
+    };
+    let mut state = history.copy.state.borrow_mut();
+    state.canvas_size = Vec2::new(
+        window.physical_width() as f32,
+        window.physical_height() as f32,
+    );
+    state.focus = focus.get();
+    state.navigating = false;
+    state.controls.clear();
+    state.controls.extend(buttons.iter().filter_map(
+        |(entity, menu, node, transform, visibility, clip, copy)| {
+            Some(BrowserControl {
+                entity,
+                order: menu.order_on(&ScreenState::History)?,
+                copy: copy.map(|(button, feedback)| SeedCopy {
+                    value: button.value().to_owned(),
+                    ready: !feedback.is_pending(),
+                }),
+                node: *node,
+                transform: *transform,
+                clip: clip.cloned(),
+                visible: visibility.get(),
+            })
+        },
+    ));
+    state.controls.sort_unstable_by_key(|control| control.order);
+}

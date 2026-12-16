@@ -1,8 +1,12 @@
 use cucumber::{given, then, when};
+use serde_json::json;
 use thirtyfour::prelude::Key;
 use xtask::Result;
 
-use crate::{game_ui::Game, steps::GameWorld};
+use crate::{
+    game_ui::{Game, CONTROL},
+    steps::GameWorld,
+};
 
 #[when(expr = "I resize the browser viewport to {int} by {int}")]
 async fn resize_viewport(world: &mut GameWorld, width: u32, height: u32) -> Result<()> {
@@ -30,21 +34,105 @@ async fn see_clipboard_read(world: &mut GameWorld) -> Result<()> {
     world.game().browser()?.wait_for_clipboard_read().await
 }
 
+#[when(
+    regex = r"^the browser (requires a trusted release for|requires a trusted key press for|rejects) clipboard writes$"
+)]
+async fn set_clipboard_writes(world: &mut GameWorld, behavior: String) -> Result<()> {
+    let trusted_event = match behavior.as_str() {
+        "requires a trusted release for" => Some("pointerup"),
+        "requires a trusted key press for" => Some("keydown"),
+        _ => None,
+    };
+    world
+        .game()
+        .browser()?
+        .mock_clipboard_writes(trusted_event)
+        .await
+}
+
+#[when("the clipboard write completes")]
+async fn finish_clipboard_write(world: &mut GameWorld) -> Result<()> {
+    world.game().browser()?.finish_clipboard_write().await
+}
+
+#[then(regex = r"^the browser has received (\d+) clipboard writes?$")]
+async fn see_clipboard_write_count(world: &mut GameWorld, count: usize) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .wait_for_clipboard_writes(count)
+        .await
+}
+
+#[when(regex = r"^I (tap|drag from) the Copy Seed button for History attempt (\d+)$")]
+async fn touch_history_seed(world: &mut GameWorld, gesture: String, number: usize) -> Result<()> {
+    let index = number
+        .checked_sub(1)
+        .ok_or("History attempt numbers start at 1")?;
+    world
+        .game()
+        .browser()?
+        .touch_history_copy(index, gesture == "drag from")
+        .await
+}
+
+#[when(expr = "I copy the seed from History attempt {int}")]
+async fn copy_history_seed(world: &mut GameWorld, number: usize) -> Result<()> {
+    let index = number
+        .checked_sub(1)
+        .ok_or("History attempt numbers start at 1")?;
+    world
+        .game()
+        .click_target(
+            &format!("Copy seed for History attempt {number}"),
+            CONTROL,
+            json!({"HistoryCopySeed": index}),
+        )
+        .await
+}
+
+#[then(expr = "the browser receives the seed {string} and announces {string}")]
+async fn see_copied_history_seed(
+    world: &mut GameWorld,
+    seed: String,
+    announcement: String,
+) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .wait_for_clipboard_write(&seed, &announcement)
+        .await
+}
+
 #[then("I take a screenshot")]
 async fn checkpoint(world: &mut GameWorld) -> Result<()> {
     world.game().browser()?.capture_checkpoint().await
 }
 
-#[when(regex = r"^I press (Arrow Down|Arrow Right|Delete|Enter)$")]
+#[when(regex = r"^I press (Arrow Down|Arrow Up|Arrow Right|Delete|Enter|Space)$")]
 async fn press_game_key(world: &mut GameWorld, key: String) -> Result<()> {
-    let key = match key.as_str() {
-        "Arrow Down" => Key::Down,
-        "Arrow Right" => Key::Right,
-        "Delete" => Key::Delete,
-        "Enter" => Key::Enter,
-        _ => return Err(format!("Unexpected game key {key:?}").into()),
-    };
-    world.game().browser()?.send_keys(key).await
+    world.game().browser()?.send_keys(game_key(&key)?).await
+}
+
+#[when(expr = "I press the key sequence {string}")]
+async fn press_game_keys(world: &mut GameWorld, keys: String) -> Result<()> {
+    let sequence = keys
+        .split(", ")
+        .map(|key| game_key(key).map(char::from))
+        .collect::<Result<String>>()?;
+    world.game().browser()?.send_keys(sequence).await
+}
+
+fn game_key(key: &str) -> Result<Key> {
+    match key {
+        "Arrow Down" => Ok(Key::Down),
+        "Arrow Up" => Ok(Key::Up),
+        "Arrow Right" => Ok(Key::Right),
+        "Delete" => Ok(Key::Delete),
+        "Enter" => Ok(Key::Enter),
+        "Space" => Ok(Key::Space),
+        _ => Err(format!("Unexpected game key {key:?}").into()),
+    }
 }
 
 #[then(regex = r#"^the browser exposes the (visible|focused) History action as "([^"]+)"$"#)]

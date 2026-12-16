@@ -5,7 +5,8 @@ use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{Document, Element, Event};
 
 use super::{
-    action_name, elapsed_label, Activate, HistoryActionKind, HistoryCard, HistoryList, InputFocus,
+    action_name, browser_copy::BrowserCopy, elapsed_label, Activate, HistoryActionKind,
+    HistoryCard, HistoryList, InputFocus,
 };
 
 pub(super) struct BrowserHistory {
@@ -13,6 +14,7 @@ pub(super) struct BrowserHistory {
     group: Element,
     actions: Vec<BrowserAction>,
     activate: Rc<Cell<Option<Entity>>>,
+    pub(super) copy: BrowserCopy,
 }
 
 struct BrowserAction {
@@ -23,6 +25,7 @@ struct BrowserAction {
 
 impl BrowserHistory {
     fn new(document: &Document, canvas: Element) -> Result<Self, JsValue> {
+        let copy = BrowserCopy::new(canvas.clone())?;
         let group = document.create_element("div")?;
         group.set_attribute("role", "group")?;
         group.set_attribute("aria-label", "Saved playthroughs")?;
@@ -34,6 +37,7 @@ impl BrowserHistory {
             group,
             actions: Vec::new(),
             activate: Rc::default(),
+            copy,
         })
     }
 
@@ -43,22 +47,22 @@ impl BrowserHistory {
         list: &HistoryList,
         focus: Option<Entity>,
     ) -> Result<(), JsValue> {
-        let buttons = || list.cards.iter().flat_map(HistoryCard::buttons);
+        let controls = || list.cards.iter().flat_map(HistoryCard::controls);
         if !self
             .actions
             .iter()
             .map(|action| action.entity)
-            .eq(buttons().map(|button| button.entity))
+            .eq(controls().map(|(entity, _)| entity))
         {
             let mut previous: HashMap<_, _> = self
                 .actions
                 .drain(..)
                 .map(|action| (action.entity, action))
                 .collect();
-            for button in buttons() {
-                let action = match previous.remove(&button.entity) {
+            for (entity, _) in controls() {
+                let action = match previous.remove(&entity) {
                     Some(action) => action,
-                    None => BrowserAction::new(document, button.entity, self.activate.clone())?,
+                    None => BrowserAction::new(document, entity, self.activate.clone())?,
                 };
                 self.group.append_child(&action.button)?;
                 self.actions.push(action);
@@ -72,7 +76,7 @@ impl BrowserHistory {
             .cards
             .iter()
             .enumerate()
-            .flat_map(|(index, card)| card.buttons().map(|button| (index, card, button.kind)));
+            .flat_map(|(index, card)| card.controls().map(|(_, kind)| (index, card, kind)));
         for (action, (index, card, kind)) in self.actions.iter().zip(descriptions) {
             action.update(card, kind, index)?;
         }

@@ -1,6 +1,9 @@
 use bevy::prelude::*;
 #[cfg(target_family = "wasm")]
-use std::cell::{Cell, RefCell};
+use std::{
+    cell::{Cell, RefCell},
+    rc::{Rc, Weak},
+};
 #[cfg(target_family = "wasm")]
 use wasm_bindgen::closure::Closure;
 #[cfg(target_family = "wasm")]
@@ -26,8 +29,15 @@ pub struct ClipboardResource;
 type ClipboardEventHandler = Closure<dyn FnMut(Event)>;
 
 #[cfg(target_family = "wasm")]
+struct CopyRequest {
+    text: String,
+    result: Option<async_channel::Sender<bool>>,
+    awaiting_gesture: Cell<bool>,
+}
+
+#[cfg(target_family = "wasm")]
 thread_local! {
-    static PENDING_COPY_TEXT: RefCell<Option<String>> = const { RefCell::new(None) };
+    static PENDING_COPY: RefCell<Option<Rc<CopyRequest>>> = const { RefCell::new(None) };
     static POINTER_LISTENER_REGISTERED: Cell<bool> = const { Cell::new(false) };
     static POINTER_UP_HANDLER: RefCell<Option<ClipboardEventHandler>> = const { RefCell::new(None) };
     static TOUCH_END_HANDLER: RefCell<Option<ClipboardEventHandler>> = const { RefCell::new(None) };
@@ -97,47 +107,48 @@ impl ClipboardResource {
 
     #[cfg(target_family = "wasm")]
     fn flush_pending_copy() {
-        PENDING_COPY_TEXT.with(|pending| {
-            if let Some(text) = pending.borrow_mut().take() {
-                Self::start_clipboard_write(text, false);
-            }
-        });
+        let request = PENDING_COPY.with(|pending| pending.borrow().clone());
+        let Some(request) = request.filter(|request| request.awaiting_gesture.replace(false))
+        else {
+            return;
+        };
+        if request
+            .result
+            .as_ref()
+            .is_some_and(|sender| sender.is_closed())
+        {
+            Self::finish_copy(&request, false);
+        } else {
+            Self::start_clipboard_write(request, false);
+        }
     }
 
     #[cfg(target_family = "wasm")]
-    fn start_clipboard_write(text: String, clear_pending_on_success: bool) -> bool {
+    fn start_clipboard_write(request: Rc<CopyRequest>, allow_fallback: bool) -> bool {
         let clipboard = match Self::wasm_get_clipboard() {
             Ok(clipboard) => clipboard,
             Err(error) => {
                 console::error_2(&"navigator.clipboard unavailable: ".into(), &error);
+                Self::finish_copy(&request, false);
                 return false;
             }
         };
 
-        let promise = clipboard.write_text(&text);
+        let promise = clipboard.write_text(&request.text);
         wasm_bindgen_futures::spawn_local(async move {
             match JsFuture::from(promise).await {
-                Ok(_) => {
-                    if clear_pending_on_success {
-                        PENDING_COPY_TEXT.with(|pending| {
-                            let mut pending = pending.borrow_mut();
-                            if pending.as_ref().is_some_and(|p| p == &text) {
-                                pending.take();
-                            }
-                        });
-                    }
-                }
+                Ok(_) => Self::finish_copy(&request, true),
                 Err(error) => {
                     let is_not_allowed = error
                         .dyn_ref::<DomException>()
                         .is_some_and(|dom| dom.name() == "NotAllowedError");
 
-                    if clear_pending_on_success && is_not_allowed {
-                        // Expected while we wait for the pointer/touch listener to fire.
-                        return;
+                    if allow_fallback && is_not_allowed && Self::is_pending_copy(&request) {
+                        Self::await_copy_gesture(&request);
+                    } else {
+                        console::error_2(&"clipboard.writeText failed: ".into(), &error);
+                        Self::finish_copy(&request, false);
                     }
-
-                    console::error_2(&"clipboard.writeText failed: ".into(), &error);
                 }
             }
         });
@@ -145,14 +156,70 @@ impl ClipboardResource {
     }
 
     #[cfg(target_family = "wasm")]
-    fn wasm_write_text(text: String) -> bool {
+    fn is_pending_copy(request: &Rc<CopyRequest>) -> bool {
+        PENDING_COPY.with(|pending| {
+            pending
+                .borrow()
+                .as_ref()
+                .is_some_and(|current| Rc::ptr_eq(current, request))
+        })
+    }
+
+    #[cfg(target_family = "wasm")]
+    fn await_copy_gesture(request: &Rc<CopyRequest>) {
+        request.awaiting_gesture.set(true);
+        if request.result.is_none() {
+            return;
+        }
+
+        // A button needs final feedback even if no further pointer event arrives.
+        let weak: Weak<CopyRequest> = Rc::downgrade(request);
+        let expire = Closure::once_into_js(move || {
+            if let Some(request) = weak
+                .upgrade()
+                .filter(|request| request.awaiting_gesture.replace(false))
+            {
+                Self::finish_copy(&request, false);
+            }
+        });
+        let scheduled = web_sys::window().is_some_and(|window| {
+            window
+                .set_timeout_with_callback_and_timeout_and_arguments_0(expire.unchecked_ref(), 750)
+                .is_ok()
+        });
+        if !scheduled {
+            Self::finish_copy(request, false);
+        }
+    }
+
+    #[cfg(target_family = "wasm")]
+    fn finish_copy(request: &Rc<CopyRequest>, copied: bool) {
+        if Self::is_pending_copy(request) {
+            PENDING_COPY.with(|pending| pending.borrow_mut().take());
+        }
+        if let Some(sender) = &request.result {
+            let _ = sender.try_send(copied);
+        }
+    }
+
+    #[cfg(target_family = "wasm")]
+    fn wasm_write_text(
+        text: String,
+        result: Option<async_channel::Sender<bool>>,
+        allow_fallback: bool,
+    ) -> bool {
         Self::ensure_wasm_event_handlers();
 
-        PENDING_COPY_TEXT.with(|pending| {
-            *pending.borrow_mut() = Some(text.clone());
+        let request = Rc::new(CopyRequest {
+            text,
+            result,
+            awaiting_gesture: Cell::new(false),
         });
-
-        Self::start_clipboard_write(text, true)
+        let previous = PENDING_COPY.with(|pending| pending.borrow_mut().replace(request.clone()));
+        if let Some(previous) = previous.filter(|request| request.awaiting_gesture.replace(false)) {
+            Self::finish_copy(&previous, false);
+        }
+        Self::start_clipboard_write(request, allow_fallback)
     }
 
     #[cfg(target_family = "wasm")]
@@ -169,24 +236,44 @@ impl ClipboardResource {
     /// Returns whether a native copy succeeded or a browser copy was started.
     pub fn copy(&mut self, into_text: impl Into<String>) -> bool {
         let text = into_text.into();
-
         #[cfg(not(target_family = "wasm"))]
         {
-            match self
-                .native_clipboard()
-                .and_then(|clipboard| clipboard.set_text(text))
-            {
-                Ok(()) => true,
-                Err(error) => {
-                    warn!("Failed to write to the system clipboard: {error}");
-                    false
-                }
-            }
+            self.write_native_text(text)
         }
 
         #[cfg(target_family = "wasm")]
         {
-            Self::wasm_write_text(text)
+            Self::wasm_write_text(text, None, true)
+        }
+    }
+
+    pub(super) fn copy_with_result(&mut self, text: String) -> async_channel::Receiver<bool> {
+        let (sender, result) = async_channel::bounded(1);
+        #[cfg(not(target_family = "wasm"))]
+        let _ = sender.try_send(self.write_native_text(text));
+        #[cfg(target_family = "wasm")]
+        Self::wasm_write_text(text, Some(sender), true);
+        result
+    }
+
+    #[cfg(target_family = "wasm")]
+    pub(in crate::plugins) fn copy_during_gesture(text: String) -> async_channel::Receiver<bool> {
+        let (sender, result) = async_channel::bounded(1);
+        Self::wasm_write_text(text, Some(sender), false);
+        result
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn write_native_text(&mut self, text: String) -> bool {
+        match self
+            .native_clipboard()
+            .and_then(|clipboard| clipboard.set_text(text))
+        {
+            Ok(()) => true,
+            Err(error) => {
+                warn!("Failed to write to the system clipboard: {error}");
+                false
+            }
         }
     }
 
@@ -229,7 +316,10 @@ mod tests {
     use crate::{
         plugins::{
             common::{
-                bundles::text_input::{text_input_bundle, text_input_plugin, TextInput},
+                bundles::{
+                    copy_button::CopyFeedback,
+                    text_input::{text_input_bundle, text_input_plugin, TextInput},
+                },
                 theme::{focus::focus_plugin, Theme},
             },
             nav::SeedButton,
@@ -525,13 +615,18 @@ mod tests {
         press_key(&mut app, KeyCode::KeyC, Key::Character("c".into()));
         JsFuture::from(next_browser_task()).await.unwrap();
 
-        let queued_before_pointer_up = PENDING_COPY_TEXT.with(|pending| pending.borrow().clone());
+        let queued_before_pointer_up = PENDING_COPY.with(|pending| {
+            pending
+                .borrow()
+                .as_ref()
+                .map(|request| request.text.clone())
+        });
         let window = web_sys::window().unwrap();
         window
             .dispatch_event(&Event::new("pointerup").unwrap())
             .unwrap();
         JsFuture::from(next_browser_task()).await.unwrap();
-        let queued_after_pointer_up = PENDING_COPY_TEXT.with(|pending| pending.borrow().is_some());
+        let queued_after_pointer_up = PENDING_COPY.with(|pending| pending.borrow().is_some());
         window
             .dispatch_event(&Event::new("touchend").unwrap())
             .unwrap();
@@ -567,7 +662,7 @@ mod tests {
     }
 
     #[wasm_bindgen_test]
-    async fn game_seed_copy_retries_on_pointer_up() {
+    async fn activating_the_same_copy_button_preserves_the_pointer_up_retry_result() {
         let restore_clipboard = reject_first_clipboard_write();
         let mut app = App::new();
         app.add_plugins((
@@ -595,7 +690,16 @@ mod tests {
             .unwrap()
             .dispatch_event(&Event::new("pointerup").unwrap())
             .unwrap();
+        // A second activation can reach Bevy before this gesture's clipboard promise settles.
+        app.world_mut().trigger(Activate { entity: copy });
         JsFuture::from(next_browser_task()).await.unwrap();
+        assert_eq!(
+            app.world_mut()
+                .get_mut::<CopyFeedback>(copy)
+                .unwrap()
+                .take_result(),
+            Some(true)
+        );
         let writes = restore_clipboard
             .call0(&JsValue::UNDEFINED)
             .unwrap()
@@ -604,6 +708,69 @@ mod tests {
         assert_eq!(writes.length(), 2);
         assert_eq!(writes.get(0).as_string().as_deref(), Some("game-seed"));
         assert_eq!(writes.get(1).as_string().as_deref(), Some("game-seed"));
+    }
+
+    #[wasm_bindgen_test]
+    async fn copy_result_waits_for_the_gesture_retry() {
+        let restore = reject_first_clipboard_write();
+        let mut clipboard = ClipboardResource;
+        let result = clipboard.copy_with_result("older-seed".into());
+        JsFuture::from(next_browser_task()).await.unwrap();
+        assert_eq!(result.try_recv(), Err(async_channel::TryRecvError::Empty));
+
+        web_sys::window()
+            .unwrap()
+            .dispatch_event(&Event::new("touchend").unwrap())
+            .unwrap();
+        assert!(result.recv().await.unwrap());
+        let writes = restore
+            .call0(&JsValue::UNDEFINED)
+            .unwrap()
+            .dyn_into::<js_sys::Array>()
+            .unwrap();
+        assert_eq!(writes.length(), 2);
+        assert_eq!(writes.get(1).as_string().as_deref(), Some("older-seed"));
+    }
+
+    #[wasm_bindgen_test]
+    async fn newer_copy_replaces_the_pending_gesture_retry() {
+        let restore = reject_first_clipboard_write();
+        let mut clipboard = ClipboardResource;
+        let older = clipboard.copy_with_result("older-seed".into());
+        JsFuture::from(next_browser_task()).await.unwrap();
+        let newer = clipboard.copy_with_result("newer-seed".into());
+        assert!(!older.recv().await.unwrap());
+        assert!(newer.recv().await.unwrap());
+        web_sys::window()
+            .unwrap()
+            .dispatch_event(&Event::new("pointerup").unwrap())
+            .unwrap();
+        let writes = restore
+            .call0(&JsValue::UNDEFINED)
+            .unwrap()
+            .dyn_into::<js_sys::Array>()
+            .unwrap();
+        assert_eq!(writes.length(), 2);
+        assert_eq!(writes.get(0).as_string().as_deref(), Some("older-seed"));
+        assert_eq!(writes.get(1).as_string().as_deref(), Some("newer-seed"));
+    }
+
+    #[wasm_bindgen_test]
+    async fn copy_reports_failure_if_the_gesture_retry_expires() {
+        let restore = reject_first_clipboard_write();
+        let mut clipboard = ClipboardResource;
+        let result = clipboard.copy_with_result("older-seed".into());
+        assert!(!result.recv().await.unwrap());
+        web_sys::window()
+            .unwrap()
+            .dispatch_event(&Event::new("pointerup").unwrap())
+            .unwrap();
+        let writes = restore
+            .call0(&JsValue::UNDEFINED)
+            .unwrap()
+            .dyn_into::<js_sys::Array>()
+            .unwrap();
+        assert_eq!(writes.length(), 1);
     }
 
     fn clipboard_test_app() -> App {

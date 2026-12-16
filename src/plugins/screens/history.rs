@@ -16,13 +16,16 @@ use bevy::{
 
 use crate::{
     plugins::{
-        common::scene::BundleScene,
-        common::theme::{
-            button::ActivateOnRelease,
-            node::{
-                ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect,
+        common::{
+            bundles::copy_button::{copy_button, copy_button_status, CopyButton, CopyButtonLayout},
+            scene::BundleScene,
+            theme::{
+                button::ActivateOnRelease,
+                node::{
+                    ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect,
+                },
+                text::{ThemedFontWeight, ThemedTextColor},
             },
-            text::{ThemedFontWeight, ThemedTextColor},
         },
         keyboard_navigation::MenuTarget,
         nav::{NAV_BUTTON_HEIGHT, NAV_BUTTON_INSET, NAV_BUTTON_WIDTH},
@@ -35,6 +38,8 @@ use super::{ScreenState, MENU_CONTROL_MIN_HEIGHT};
 
 #[cfg(target_family = "wasm")]
 mod browser_accessibility;
+#[cfg(target_family = "wasm")]
+mod browser_copy;
 
 const TOUCH_DRAG_THRESHOLD: f32 = 6.0;
 
@@ -44,6 +49,11 @@ pub(super) fn history_menu_plugin(app: &mut App) {
         .add_systems(
             Update,
             browser_accessibility::sync_history.after(update_history),
+        )
+        .add_systems(First, browser_copy::accept_results)
+        .add_systems(
+            PostUpdate,
+            browser_copy::sync_targets.after(UiSystems::PostLayout),
         );
 
     app.add_systems(OnEnter(ScreenState::History), spawn_history)
@@ -108,6 +118,7 @@ struct HistoryAction {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HistoryActionKind {
+    CopySeed,
     Retry,
     Continue,
     Resume,
@@ -116,6 +127,7 @@ enum HistoryActionKind {
 impl HistoryActionKind {
     fn label(self) -> &'static str {
         match self {
+            Self::CopySeed => "Copy seed for",
             Self::Retry => "Retry",
             Self::Continue => "Continue",
             Self::Resume => "Resume",
@@ -123,7 +135,12 @@ impl HistoryActionKind {
     }
 
     fn menu_target(self, index: usize) -> MenuTarget {
-        MenuTarget::HistoryAction(2 * index + usize::from(self != Self::Retry))
+        let order = match self {
+            Self::CopySeed => 0,
+            Self::Retry => 1,
+            Self::Continue | Self::Resume => 2,
+        };
+        MenuTarget::HistoryAction(3 * index + order)
     }
 
     #[cfg(any(
@@ -134,6 +151,7 @@ impl HistoryActionKind {
         use crate::plugins::test_ui::UiControl;
 
         match self {
+            Self::CopySeed => UiControl::HistoryCopySeed(index),
             Self::Retry => UiControl::HistoryRetry(index),
             Self::Continue | Self::Resume => UiControl::HistoryAction(index),
         }
@@ -292,9 +310,9 @@ fn reconcile_cards(
             if old_index != index {
                 order_changed = true;
                 if card
-                    .buttons()
+                    .controls()
                     .iter()
-                    .any(|button| Some(button.entity) == focused)
+                    .any(|(entity, _)| Some(*entity) == focused)
                 {
                     list.reveal = focused;
                 }
@@ -339,6 +357,14 @@ fn history_cards(saved: &[HistoryEntry], active: Option<HistoryEntry>) -> Vec<Hi
 }
 
 impl HistoryCard {
+    fn controls(&self) -> [(Entity, HistoryActionKind); 3] {
+        [
+            (self.seed, HistoryActionKind::CopySeed),
+            (self.retry.entity, self.retry.kind),
+            (self.primary.entity, self.primary.kind),
+        ]
+    }
+
     fn buttons(&self) -> [&HistoryButton; 2] {
         [&self.retry, &self.primary]
     }
@@ -391,25 +417,59 @@ impl HistoryCard {
             .spawn((header_row(), Pickable::IGNORE))
             .add_children(&[heading, elapsed_slot])
             .id();
+        let kind = HistoryActionKind::CopySeed;
         let seed = commands
-            .spawn(card_text(
-                format!("Seed {}", data.entry.seed),
-                0.95,
-                Regular,
-                Justify::Left,
+            .spawn((
+                HistoryAction {
+                    id: data.entry.id,
+                    kind,
+                },
+                kind.menu_target(index),
             ))
+            .apply_scene(copy_button(
+                history_seed_button(&data, index),
+                CopyButtonLayout::Wrap,
+            ))
+            .observe(click_action)
+            .observe(reveal_focused_action)
+            .id();
+        #[cfg(any(
+            all(target_family = "wasm", feature = "browser-test-ui"),
+            all(not(target_family = "wasm"), feature = "native-test-ui"),
+        ))]
+        commands.entity(seed).insert(kind.test_control(index));
+        let seed_label = commands
+            .spawn(card_text("Seed", 0.9, Regular, Justify::Left))
+            .id();
+        let copy_status = commands
+            .spawn_empty()
+            .apply_scene(copy_button_status(seed))
+            .id();
+        let seed_heading = commands
+            .spawn((
+                Node {
+                    width: percent(100.0),
+                    min_width: px(0.0),
+                    align_items: AlignItems::Center,
+                    column_gap: rem(0.5),
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ))
+            .add_children(&[seed_label, copy_status])
             .id();
         let metadata = commands
             .spawn((
                 Node {
                     min_width: px(0.0),
                     flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::FlexStart,
                     row_gap: rem(0.25),
                     ..default()
                 },
                 Pickable::IGNORE,
             ))
-            .add_child(seed)
+            .add_children(&[seed_heading, seed])
             .id();
 
         let retry = HistoryButton::spawn(commands, &data, HistoryActionKind::Retry, index);
@@ -471,10 +531,22 @@ impl HistoryCard {
                 .entity(self.title)
                 .insert(Text::new(data.entry.puzzle_type.title()));
         }
-        if previous.entry.seed != data.entry.seed {
+        if old_index != index
+            || previous.entry.seed != data.entry.seed
+            || previous.entry.puzzle_type != data.entry.puzzle_type
+        {
             commands
                 .entity(self.seed)
-                .insert(Text::new(format!("Seed {}", data.entry.seed)));
+                .insert(history_seed_button(&data, index));
+        }
+        if old_index != index {
+            let kind = HistoryActionKind::CopySeed;
+            commands.entity(self.seed).insert(kind.menu_target(index));
+            #[cfg(any(
+                all(target_family = "wasm", feature = "browser-test-ui"),
+                all(not(target_family = "wasm"), feature = "native-test-ui"),
+            ))]
+            commands.entity(self.seed).insert(kind.test_control(index));
         }
         if previous.entry.elapsed.as_secs() != data.entry.elapsed.as_secs() {
             commands
@@ -652,16 +724,34 @@ fn action_name(data: &HistoryCardData, kind: HistoryActionKind, index: usize) ->
     )
 }
 
+fn history_seed_button(data: &HistoryCardData, index: usize) -> CopyButton {
+    CopyButton::new(
+        data.entry.seed.clone(),
+        action_name(data, HistoryActionKind::CopySeed, index),
+    )
+}
+
 fn click_action(
     click: On<PointerClick>,
-    actions: Query<(), (With<HistoryAction>, Without<InteractionDisabled>)>,
+    actions: Query<&HistoryAction, Without<InteractionDisabled>>,
+    #[cfg(target_family = "wasm")] browser: NonSend<Option<browser_accessibility::BrowserHistory>>,
     parents: Query<&ChildOf>,
     lists: Query<&HistoryList>,
     mut commands: Commands,
 ) {
-    if click.button != PointerButton::Primary || !actions.contains(click.entity) {
+    if click.button != PointerButton::Primary {
         return;
     }
+    let Ok(action) = actions.get(click.entity) else {
+        return;
+    };
+    #[cfg(target_family = "wasm")]
+    if action.kind == HistoryActionKind::CopySeed && browser.is_some() {
+        // The canvas listener handles this while the release still has user activation.
+        return;
+    }
+    #[cfg(not(target_family = "wasm"))]
+    let _ = action;
     if let PointerId::Touch(id) = click.pointer.id {
         if parents
             .iter_ancestors(click.entity)
@@ -692,6 +782,7 @@ fn activate_action(
     };
     if let Some(mut persistence) = persistence {
         match action.kind {
+            HistoryActionKind::CopySeed => {}
             HistoryActionKind::Retry => persistence.request_retry(action.id),
             HistoryActionKind::Continue | HistoryActionKind::Resume => {
                 persistence.request_resume(action.id);

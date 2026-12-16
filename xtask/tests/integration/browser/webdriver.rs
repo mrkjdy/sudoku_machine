@@ -169,6 +169,108 @@ impl GameBrowser {
         .await
     }
 
+    pub(super) async fn mock_clipboard_writes(&self, trusted_event: Option<&str>) -> Result<()> {
+        self.driver
+            .execute(
+                r#"
+                const [trustedEvent] = arguments;
+                const announcement = document.querySelector('[role="status"][aria-live="polite"]');
+                if (announcement) announcement.textContent = "";
+                let finishWrite;
+                const completion = new Promise(resolve => { finishWrite = resolve; });
+                Object.defineProperty(navigator, "clipboard", {
+                    configurable: true,
+                    value: {
+                        writes: [],
+                        finishWrite,
+                        async writeText(text) {
+                            this.writes.push(text);
+                            if (!trustedEvent) {
+                                throw new DOMException("Test rejection", "SecurityError");
+                            }
+                            if (window.event?.type !== trustedEvent || !window.event.isTrusted) {
+                                throw new DOMException(`Clipboard write requires a trusted ${trustedEvent}`, "NotAllowedError");
+                            }
+                            await completion;
+                        },
+                    },
+                });
+            "#,
+            vec![json!(trusted_event)],
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub(super) async fn finish_clipboard_write(&self) -> Result<()> {
+        self.driver
+            .execute("navigator.clipboard.finishWrite();", vec![])
+            .await?;
+        Ok(())
+    }
+
+    pub(super) async fn wait_for_clipboard_writes(&self, count: usize) -> Result<()> {
+        wait_for_ui("clipboard write count", json!(count), async || {
+            let result = self
+                .driver
+                .execute("return navigator.clipboard.writes.length;", vec![])
+                .await?;
+            Ok(result.json().clone())
+        })
+        .await
+    }
+
+    pub(super) async fn touch_history_copy(&self, index: usize, drag: bool) -> Result<()> {
+        let target = self
+            .target_location(
+                "History copy button",
+                CONTROL,
+                &json!({"HistoryCopySeed": index}),
+            )
+            .await?;
+        let (x, y) = target.viewport_center;
+        let cdp = self.driver.cdp();
+        cdp.send_raw(
+            "Input.dispatchTouchEvent",
+            json!({"type": "touchStart", "touchPoints": [{"x": x, "y": y}]}),
+        )
+        .await?;
+        if drag {
+            for y in [y - 30, y] {
+                cdp.send_raw(
+                    "Input.dispatchTouchEvent",
+                    json!({"type": "touchMove", "touchPoints": [{"x": x, "y": y}]}),
+                )
+                .await?;
+            }
+        }
+        cdp.send_raw(
+            "Input.dispatchTouchEvent",
+            json!({"type": "touchEnd", "touchPoints": []}),
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub(super) async fn wait_for_clipboard_write(
+        &self,
+        seed: &str,
+        announcement: &str,
+    ) -> Result<()> {
+        wait_for_ui("clipboard write and accessible feedback", json!({"writes": [seed], "announcement": announcement}), async || {
+            let result = self.driver.execute(
+                r#"
+                    return {
+                        writes: navigator.clipboard.writes,
+                        announcement: document.querySelector('[role="status"][aria-live="polite"]')?.textContent,
+                    };
+                "#,
+                vec![],
+            ).await?;
+            Ok(result.json().clone())
+        }).await
+    }
+
     pub(super) async fn send_keys(&self, keys: impl Into<TypingData>) -> Result<()> {
         self.driver.action_chain().send_keys(keys).perform().await?;
         Ok(())
