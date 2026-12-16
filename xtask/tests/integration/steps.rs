@@ -121,7 +121,7 @@ async fn choose_history_attempt(world: &mut GameWorld, number: usize) -> Result<
         .click_target(
             &format!("History attempt {number}"),
             CONTROL,
-            json!({ "HistoryRow": index }),
+            json!({ "HistoryAction": index }),
         )
         .await
 }

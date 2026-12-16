@@ -375,6 +375,12 @@ mod tests {
             (&[Left, Right][..], None, false, 1),
             (&[Right, Left][..], None, false, 1),
             (&[Right][..], Some((KeyCode::Enter, Key::Enter)), false, 1),
+            (
+                &[Right][..],
+                Some((KeyCode::NumpadEnter, Key::Enter)),
+                false,
+                1,
+            ),
             (&[Right][..], Some((KeyCode::Space, Key::Space)), false, 1),
             (&[Left][..], None, true, 0),
         ];

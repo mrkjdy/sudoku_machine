@@ -322,6 +322,51 @@ impl GameBrowser {
         .await
     }
 
+    pub(super) async fn wait_for_accessible_history_action(
+        &self,
+        name: &str,
+        focused: bool,
+    ) -> Result<()> {
+        self.driver
+            .cdp()
+            .send_raw("Accessibility.enable", ())
+            .await?;
+        wait_for_ui(
+            "History button in Chrome's accessibility tree",
+            json!(name),
+            async || {
+                let nodes = self.accessibility_nodes().await?;
+                let history = nodes
+                    .iter()
+                    .find(|node| {
+                        node["ignored"] == false
+                            && node["role"]["value"] == "group"
+                            && node["name"]["value"] == "History"
+                    })
+                    .ok_or("Chrome did not expose the History canvas")?;
+                let action = nodes
+                    .iter()
+                    .find(|node| {
+                        node["ignored"] == false
+                            && node["role"]["value"] == "button"
+                            && node["name"]["value"] == name
+                    })
+                    .ok_or("Chrome did not expose the History action as a button")?;
+                if focused {
+                    let id = ax_property(history, "activedescendant")
+                        .and_then(|active| active.pointer("/relatedNodes/0/backendDOMNodeId"));
+                    if id != action.get("backendDOMNodeId") {
+                        return Err(
+                            "History does not expose the button as its active descendant".into(),
+                        );
+                    }
+                }
+                Ok(action["name"]["value"].clone())
+            },
+        )
+        .await
+    }
+
     async fn accessibility_nodes(&self) -> Result<Vec<Value>> {
         let mut tree = self
             .driver

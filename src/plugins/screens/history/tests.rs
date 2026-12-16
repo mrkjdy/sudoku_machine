@@ -1,6 +1,10 @@
+use std::time::Duration;
+
 use bevy::{
-    asset::AssetPlugin,
-    camera::NormalizedRenderTarget,
+    a11y::{AccessibilityNode, AccessibilityPlugin},
+    asset::{AssetApp, AssetPlugin},
+    camera::{ComputedCameraValues, NormalizedRenderTarget, RenderTargetInfo},
+    ecs::system::RunSystemOnce,
     input::{
         keyboard::{Key, KeyboardInput},
         mouse::MouseScrollUnit,
@@ -16,8 +20,8 @@ use bevy::{
     },
     scene::ScenePlugin,
     state::app::StatesPlugin,
-    text::TextPlugin,
-    ui::UiGlobalTransform,
+    text::{RemSize, TextLayoutInfo, TextPlugin},
+    ui::{UiGlobalTransform, UiPlugin},
     ui_widgets::ScrollAreaPlugin,
     window::{PrimaryWindow, WindowEvent, WindowRef},
 };
@@ -25,13 +29,26 @@ use bevy::{
 use super::*;
 use crate::{
     plugins::{
-        common::theme::{button::themed_button_plugin, focus::focus_plugin, Theme},
+        common::theme::{
+            button::{themed_button_plugin, ActionButton},
+            focus::focus_plugin,
+            node::themed_node_plugin,
+            Theme,
+        },
         nav::nav_plugin,
     },
     puzzles::{GameSession, PuzzleType},
 };
 
 fn history_app() -> (App, Entity, Entity) {
+    let (mut app, window, list) = history_app_with(|_| {});
+    app.world_mut()
+        .entity_mut(list)
+        .insert(layout(Vec2::new(100.0, 50.0), 100.0, 200.0));
+    (app, window, list)
+}
+
+fn history_app_with(configure: impl FnOnce(&mut App)) -> (App, Entity, Entity) {
     let mut app = App::new();
     app.add_plugins((
         MinimalPlugins,
@@ -45,11 +62,13 @@ fn history_app() -> (App, Entity, Entity) {
         ScrollAreaPlugin,
         focus_plugin,
         themed_button_plugin,
+        themed_node_plugin,
         nav_plugin,
         history_menu_plugin,
     ))
     .init_resource::<Theme>()
     .insert_state(ScreenState::History);
+    configure(&mut app);
     let window = app
         .world_mut()
         .spawn((Window::default(), PrimaryWindow))
@@ -60,9 +79,6 @@ fn history_app() -> (App, Entity, Entity) {
         .query_filtered::<Entity, With<HistoryList>>()
         .single(world)
         .unwrap();
-    world
-        .entity_mut(list)
-        .insert(layout(Vec2::new(100.0, 50.0), 100.0, 200.0));
     (app, window, list)
 }
 
@@ -83,49 +99,55 @@ fn entry(id: u8) -> HistoryEntry {
         id: [id; 16],
         puzzle_type: PuzzleType::Classic,
         seed: "same seed".into(),
+        elapsed: Duration::from_secs(u64::from(id) * 61),
     }
 }
 
 #[cfg_attr(not(target_family = "wasm"), test)]
 #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
-fn current_appears_once_and_the_other_rows_keep_save_order() {
+fn current_appears_once_and_the_other_cards_keep_save_order() {
     let saved = [entry(3), entry(2), entry(1)];
     for (active, expected) in [
         (Some(entry(2)), vec![2, 3, 1]),
         (None, vec![3, 2, 1]),
         (Some(entry(4)), vec![4, 3, 2, 1]),
     ] {
-        let rows = history_rows(&saved, active);
+        let rows = history_cards(&saved, active);
         assert_eq!(
             rows.iter().map(|row| row.entry.id[0]).collect::<Vec<_>>(),
             expected
         );
-        assert!(rows[0].current);
-        assert!(rows[1..].iter().all(|row| !row.current));
+        assert_eq!(rows[0].action, HistoryActionKind::Continue);
+        assert!(rows[1..]
+            .iter()
+            .all(|card| card.action == HistoryActionKind::Resume));
     }
-    assert!(history_rows(&[], None).is_empty());
+    assert!(history_cards(&[], None).is_empty());
 }
 
 #[cfg_attr(not(target_family = "wasm"), test)]
 #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
-fn history_arrows_scroll_the_focused_row_into_view() {
+fn history_arrows_scroll_the_focused_action_into_view() {
     let (mut app, window, list) = history_app();
-    let rows: Vec<_> = (0..3)
-        .map(|index| {
-            let row = HistoryRowData {
-                entry: entry(index),
-                current: index == 0,
-            };
-            app.world_mut()
-                .spawn_scene(history_row(index as usize, &row))
-                .unwrap()
-                .insert((
-                    ChildOf(list),
-                    layout(Vec2::new(100.0, 25.0 + 50.0 * index as f32), 50.0, 50.0),
-                ))
-                .id()
-        })
+    show_cards(
+        &mut app,
+        history_cards(&[entry(1), entry(2), entry(3)], None),
+    );
+    let actions: Vec<_> = app
+        .world()
+        .get::<HistoryList>(list)
+        .unwrap()
+        .cards
+        .iter()
+        .map(|card| card.action)
         .collect();
+    for (index, &action) in actions.iter().enumerate() {
+        app.world_mut().entity_mut(action).insert(layout(
+            Vec2::new(100.0, 25.0 + 50.0 * index as f32),
+            50.0,
+            50.0,
+        ));
+    }
     let mut down = |repeat| {
         app.world_mut().write_message(KeyboardInput {
             key_code: KeyCode::ArrowDown,
@@ -139,15 +161,15 @@ fn history_arrows_scroll_the_focused_row_into_view() {
         app.world().resource::<InputFocus>().get()
     };
     down(false); // Back is first.
-    assert_eq!(down(false), Some(rows[0]));
-    assert_eq!(down(false), Some(rows[1]));
-    assert_eq!(down(true), Some(rows[2]));
+    assert_eq!(down(false), Some(actions[0]));
+    assert_eq!(down(false), Some(actions[1]));
+    assert_eq!(down(true), Some(actions[2]));
     assert_eq!(app.world().get::<ScrollPosition>(list).unwrap().y, 50.0);
 }
 
 #[cfg_attr(not(target_family = "wasm"), test)]
 #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
-fn history_wheel_and_touch_drag_scroll_without_activating_a_row() {
+fn history_wheel_and_touch_drag_scroll_without_activating_an_action() {
     let (mut app, window, list) = history_app();
     let world = app.world_mut();
     let mut statuses = world.query_filtered::<&Text, With<HistoryStatus>>();
@@ -158,17 +180,13 @@ fn history_wheel_and_touch_drag_scroll_without_activating_a_row() {
         "test".into(),
     )));
     app.update();
-    let row = app.world().get::<Children>(list).unwrap()[0];
-    let title = app.world().get::<Children>(row).unwrap()[0];
-    assert_eq!(
-        app.world().get::<Text>(title).unwrap().0,
-        "Classic · Current\nSeed test"
-    );
+    let card = &app.world().get::<HistoryList>(list).unwrap().cards[0];
+    let (container, action) = (card.container, card.action);
 
     let position = Vec2::new(50.0, 65.0);
     let target = NormalizedRenderTarget::Window(WindowRef::Entity(window).normalize(None).unwrap());
     app.world_mut().trigger(PointerScroll {
-        entity: row,
+        entity: container,
         pointer: Pointer::new(PointerId::Mouse, Location { target, position }),
         unit: MouseScrollUnit::Pixel,
         x: 0.0,
@@ -178,7 +196,7 @@ fn history_wheel_and_touch_drag_scroll_without_activating_a_row() {
     });
     assert_eq!(app.world().get::<ScrollPosition>(list).unwrap().y, 30.0);
 
-    let touch = |app: &mut App, phase, position| {
+    let touch = |app: &mut App, hit, phase, position| {
         let world = app.world_mut();
         let id = 1;
         let touch = TouchInput {
@@ -192,29 +210,240 @@ fn history_wheel_and_touch_drag_scroll_without_activating_a_row() {
         world.write_message(WindowEvent::TouchInput(touch));
         world.write_message(PointerHits::new(
             PointerId::Touch(id),
-            vec![(row, HitData::new(window, 0.0, None, None))],
+            vec![(hit, HitData::new(window, 0.0, None, None))],
             0.0,
         ));
         app.update();
     };
     let moved = position - Vec2::Y * 20.0;
-    touch(&mut app, TouchPhase::Started, position);
+    touch(&mut app, action, TouchPhase::Started, position);
     assert_eq!(
         app.world().resource::<State<ScreenState>>().get(),
         &ScreenState::History
     );
-    touch(&mut app, TouchPhase::Moved, moved);
+    touch(&mut app, action, TouchPhase::Moved, moved);
     assert_eq!(app.world().get::<ScrollPosition>(list).unwrap().y, 50.0);
-    touch(&mut app, TouchPhase::Ended, moved);
+    touch(&mut app, action, TouchPhase::Ended, moved);
     assert_eq!(
         app.world().resource::<State<ScreenState>>().get(),
         &ScreenState::History
     );
 
-    touch(&mut app, TouchPhase::Started, position);
-    touch(&mut app, TouchPhase::Ended, position);
+    touch(&mut app, container, TouchPhase::Started, position);
+    touch(&mut app, container, TouchPhase::Ended, position);
+    assert_eq!(
+        app.world().resource::<State<ScreenState>>().get(),
+        &ScreenState::History
+    );
+
+    touch(&mut app, action, TouchPhase::Started, position);
+    touch(&mut app, action, TouchPhase::Ended, position);
     assert_eq!(
         app.world().resource::<State<ScreenState>>().get(),
         &ScreenState::Game
     );
+}
+
+fn show_cards(app: &mut App, cards: Vec<HistoryCardData>) {
+    app.world_mut()
+        .run_system_once_with(
+            |In(cards): In<Vec<HistoryCardData>>,
+             mut commands: Commands,
+             list: Single<(Entity, &mut HistoryList)>,
+             focus: Res<InputFocus>| {
+                let (entity, mut list) = list.into_inner();
+                reconcile_cards(&mut commands, entity, &mut list, cards, focus.get());
+            },
+            cards,
+        )
+        .unwrap();
+    app.update();
+}
+
+#[cfg_attr(not(target_family = "wasm"), test)]
+#[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+fn cards_show_playthrough_metadata_and_expose_only_the_explicit_actions() {
+    let (mut app, _, list) = history_app();
+    let saved = [entry(1), entry(2), entry(3)];
+    show_cards(&mut app, history_cards(&saved, None));
+
+    let world = app.world();
+    let cards = &world.get::<HistoryList>(list).unwrap().cards;
+    for (index, card) in cards.iter().enumerate() {
+        assert_eq!(world.get::<Children>(card.container).unwrap().len(), 3);
+        assert!(!world.entity(card.container).contains::<ActionButton>());
+        assert!(matches!(
+            world.get::<ThemedFontWeight>(card.title),
+            Some(ThemedFontWeight::Bold)
+        ));
+        assert_eq!(world.get::<Text>(card.title).unwrap().0, "Classic");
+        assert_eq!(world.get::<Text>(card.seed).unwrap().0, "Seed same seed");
+        assert_eq!(
+            world.get::<Text>(card.elapsed).unwrap().0,
+            format!("{}m 0{}s", index + 1, index + 1)
+        );
+        let is_current = index == 0;
+        assert_eq!(
+            world.get::<Node>(card.current).unwrap().display == Display::Flex,
+            is_current
+        );
+        assert_eq!(world.get::<Text>(card.current).unwrap().0, "Current");
+        let action = world.get::<HistoryAction>(card.action).unwrap();
+        assert_eq!(action.id, saved[index].id);
+        let label = if is_current { "Continue" } else { "Resume" };
+        assert_eq!(world.get::<Text>(card.action_text).unwrap().0, label);
+        assert_eq!(
+            world.get::<Node>(card.action).unwrap().min_height,
+            MENU_CONTROL_MIN_HEIGHT
+        );
+        let accessible = world.get::<AccessibilityNode>(card.action).unwrap();
+        let name = format!(
+            "{label} Classic, seed same seed, History entry {}",
+            index + 1
+        );
+        assert_eq!(accessible.label(), Some(name.as_str()));
+    }
+    assert_eq!(elapsed_label(0), "0s");
+    assert_eq!(elapsed_label(24 * 60 + 18), "24m 18s");
+    assert_eq!(elapsed_label(3600 + 5), "1h 00m 05s");
+}
+
+#[cfg_attr(not(target_family = "wasm"), test)]
+#[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+fn refreshing_and_reordering_cards_preserves_focus_and_playthrough_targets() {
+    let (mut app, _, list) = history_app();
+    let mut saved = [entry(1), entry(2), entry(3)];
+    show_cards(&mut app, history_cards(&saved, None));
+
+    let initial = &app.world().get::<HistoryList>(list).unwrap().cards;
+    let (container, action, elapsed) =
+        (initial[2].container, initial[2].action, initial[2].elapsed);
+    app.world_mut()
+        .resource_mut::<InputFocus>()
+        .set(action, FocusCause::Navigated);
+    app.world_mut().get_mut::<ScrollPosition>(list).unwrap().y = 36.0;
+
+    saved[2].elapsed = Duration::from_secs(90);
+    show_cards(&mut app, history_cards(&saved, None));
+    let world = app.world();
+    assert_eq!(world.resource::<InputFocus>().get(), Some(action));
+    assert_eq!(world.get::<ScrollPosition>(list).unwrap().y, 36.0);
+    assert_eq!(world.get::<Text>(elapsed).unwrap().0, "1m 30s");
+
+    show_cards(&mut app, history_cards(&saved, Some(saved[2].clone())));
+    let world = app.world();
+    assert_eq!(world.resource::<InputFocus>().get(), Some(action));
+    assert_eq!(world.get::<Children>(list).unwrap()[0], container);
+    assert!(matches!(
+        world.get::<MenuTarget>(action),
+        Some(MenuTarget::HistoryAction(0))
+    ));
+    let target = world.get::<HistoryAction>(action).unwrap();
+    assert_eq!(target.id, saved[2].id);
+    assert_eq!(target.kind, HistoryActionKind::Continue);
+}
+
+#[cfg_attr(not(target_family = "wasm"), test)]
+#[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+fn long_seeds_and_actions_fit_at_narrow_widths_and_larger_text_sizes() {
+    let (mut app, _, list) = history_app_with(|app| {
+        app.init_asset::<Image>()
+            .init_asset::<TextureAtlasLayout>()
+            .add_plugins((AccessibilityPlugin, UiPlugin));
+    });
+    let camera = app.world_mut().spawn(Camera2d).id();
+    let mut saved = entry(1);
+    saved.seed = "abcdef0123456789".repeat(8);
+    saved.elapsed = Duration::from_secs(24 * 3600 + 18);
+    show_cards(&mut app, history_cards(&[saved.clone()], None));
+
+    let world = app.world_mut();
+    let mut fonts = world.resource_mut::<Assets<Font>>();
+    let regular = fonts.add(Font::from_bytes(
+        include_bytes!("../../../../assets/fonts/OpenSans-Regular.ttf").to_vec(),
+    ));
+    let bold = fonts.add(Font::from_bytes(
+        include_bytes!("../../../../assets/fonts/OpenSans-Bold.ttf").to_vec(),
+    ));
+    let mut text_fonts = world.query::<(&ThemedFontWeight, &mut TextFont)>();
+    for (weight, mut font) in text_fonts.iter_mut(world) {
+        (font.font, font.weight) = match weight {
+            ThemedFontWeight::Bold => (bold.clone().into(), FontWeight::BOLD),
+            ThemedFontWeight::Regular => (regular.clone().into(), FontWeight::NORMAL),
+        };
+    }
+
+    for (width, rem, wraps) in [(1024, 16.0, false), (320, 16.0, true), (210, 24.0, true)] {
+        let world = app.world_mut();
+        world.resource_mut::<RemSize>().0 = rem;
+        world.get_mut::<Camera>(camera).unwrap().computed = ComputedCameraValues {
+            target_info: Some(RenderTargetInfo {
+                physical_size: UVec2::new(width, 700),
+                scale_factor: 1.0,
+            }),
+            ..default()
+        };
+        app.update();
+
+        let world = app.world();
+        let card = &world.get::<HistoryList>(list).unwrap().cards[0];
+        let layout = |entity| world.get::<ComputedNode>(entity).unwrap();
+        let card_layout = layout(card.container);
+        assert!(
+            card_layout.size().x <= width as f32,
+            "card size {:?}, list size {:?} at viewport width {width}",
+            card_layout.size(),
+            layout(list).size(),
+        );
+        for child in [
+            card.seed,
+            card.title,
+            card.current,
+            card.elapsed,
+            card.action,
+        ] {
+            let node = layout(child);
+            assert!(node.size().x > 0.0 && node.size().x <= card_layout.size().x);
+            assert!(node.content_size().x <= node.size().x + 1.0);
+            if let Some(text) = world.get::<TextLayoutInfo>(child) {
+                assert!(!text.glyphs.is_empty());
+                assert!(text.size.x <= node.size().x + 1.0);
+                assert!(text.size.y <= node.size().y + 1.0);
+            }
+        }
+        let seed_layout = world.get::<TextLayoutInfo>(card.seed).unwrap();
+        assert_eq!(seed_layout.glyphs.len(), "Seed ".len() + 128);
+        if wraps {
+            assert!(seed_layout.size.y > rem * 2.0);
+        }
+        let elapsed_layout = world.get::<TextLayoutInfo>(card.elapsed).unwrap();
+        assert!(
+            elapsed_layout
+                .glyphs
+                .iter()
+                .all(|glyph| glyph.line_index == 0),
+            "elapsed time used {:?} at viewport width {width}",
+            elapsed_layout.size,
+        );
+        assert!(layout(card.action).size().y >= 44.0);
+        let action_position = world
+            .get::<UiGlobalTransform>(card.action)
+            .unwrap()
+            .translation;
+        let seed_position = world
+            .get::<UiGlobalTransform>(card.seed)
+            .unwrap()
+            .translation;
+        assert!(action_position.y > seed_position.y);
+        assert!(action_position.x >= seed_position.x);
+        assert_eq!(world.get::<ScrollPosition>(list).unwrap().x, 0.0);
+    }
+
+    saved.elapsed = Duration::MAX;
+    show_cards(&mut app, history_cards(&[saved], None));
+    let world = app.world();
+    let card = &world.get::<HistoryList>(list).unwrap().cards[0];
+    let card_width = world.get::<ComputedNode>(card.container).unwrap().size().x;
+    let elapsed_width = world.get::<TextLayoutInfo>(card.elapsed).unwrap().size.x;
+    assert!(elapsed_width <= card_width);
 }

@@ -35,3 +35,21 @@ Feature: Resume puzzles from History after a restart
     Then the History screen is shown
     When I choose History attempt 2
     Then the attempt with 6 in row 1, column 2 is restored
+
+  @browser
+  Scenario: Continue a long-seed History card with the keyboard in a narrow window
+    Given the New Puzzle screen is open
+    When I enter the seed "1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopqrstuvwxyz"
+    And I choose Start
+    Then the Game screen is shown
+    When I choose Pause
+    Then the Home screen is shown
+    When I choose History
+    Then the History screen is shown
+    When I resize the browser viewport to 280 by 600
+    Then the browser exposes the visible History action as "Continue Classic, seed 1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopqrstuvwxyz, History entry 1"
+    When I press Arrow Down
+    And I press Arrow Down
+    Then the browser exposes the focused History action as "Continue Classic, seed 1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopqrstuvwxyz, History entry 1"
+    When I press Enter
+    Then the Game screen is shown
