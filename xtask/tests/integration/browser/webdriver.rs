@@ -169,6 +169,47 @@ impl GameBrowser {
         .await
     }
 
+    pub(super) async fn mock_clipboard_writes(&self, reject: bool) -> Result<()> {
+        self.driver
+            .execute(
+                r#"
+                const [reject] = arguments;
+                Object.defineProperty(navigator, "clipboard", {
+                    configurable: true,
+                    value: {
+                        writes: [],
+                        async writeText(text) {
+                            this.writes.push(text);
+                            if (reject) throw new DOMException("Test rejection", "SecurityError");
+                        },
+                    },
+                });
+            "#,
+                vec![json!(reject)],
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub(super) async fn wait_for_clipboard_write(
+        &self,
+        seed: &str,
+        announcement: &str,
+    ) -> Result<()> {
+        wait_for_ui("clipboard write and accessible feedback", json!({"writes": [seed], "announcement": announcement}), async || {
+            let result = self.driver.execute(
+                r#"
+                    return {
+                        writes: navigator.clipboard.writes,
+                        announcement: document.querySelector('[role="status"][aria-live="polite"]')?.textContent,
+                    };
+                "#,
+                vec![],
+            ).await?;
+            Ok(result.json().clone())
+        }).await
+    }
+
     pub(super) async fn send_keys(&self, keys: impl Into<TypingData>) -> Result<()> {
         self.driver.action_chain().send_keys(keys).perform().await?;
         Ok(())

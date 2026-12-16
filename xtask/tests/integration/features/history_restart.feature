@@ -77,6 +77,8 @@ Feature: Resume and retry puzzles from History
     Then the browser exposes the visible History action as "Continue Classic, seed 1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopqrstuvwxyz, History entry 1"
     When I press Arrow Down
     And I press Arrow Down
+    Then the browser exposes the focused History action as "Copy seed for Classic, seed 1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopqrstuvwxyz, History entry 1"
+    When I press Arrow Down
     Then the browser exposes the focused History action as "Retry Classic, seed 1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopqrstuvwxyz, History entry 1"
     When I press Arrow Down
     Then the browser exposes the focused History action as "Continue Classic, seed 1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopqrstuvwxyz, History entry 1"
@@ -88,7 +90,32 @@ Feature: Resume and retry puzzles from History
     And the browser exposes the visible History action as "Retry Classic, seed 1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopqrstuvwxyz, History entry 1"
     When I press Arrow Down
     And I press Arrow Down
+    And I press Arrow Down
     Then the browser exposes the focused History action as "Retry Classic, seed 1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopqrstuvwxyz, History entry 1"
     When I press Enter
     Then the Game screen is shown
     And the game timer starts at zero
+
+  @browser
+  Scenario: Copy the selected History seed and announce the clipboard result
+    Given the New Puzzle screen is open
+    When I enter the seed "older-puzzle"
+    And I choose Start
+    Then the Game screen is shown
+    When I choose Pause
+    And I choose New Puzzle
+    Then the New Puzzle screen is shown
+    When I enter the seed "current-puzzle"
+    And I choose Start
+    Then the Game screen is shown
+    When I choose Pause
+    And I choose History
+    Then the History screen is shown
+    When the browser accepts clipboard writes
+    And I copy the seed from History attempt 2
+    Then the browser receives the seed "older-puzzle" and announces "Copied"
+    And the browser exposes the focused History action as "Copy seed for Classic, seed older-puzzle, History entry 2"
+    When the browser rejects clipboard writes
+    And I press Enter
+    Then the browser receives the seed "older-puzzle" and announces "Could not copy"
+    And the browser exposes the focused History action as "Copy seed for Classic, seed older-puzzle, History entry 2"
