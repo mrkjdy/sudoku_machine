@@ -111,10 +111,19 @@ Feature: Resume and retry puzzles from History
     When I choose Pause
     And I choose History
     Then the History screen is shown
-    When the browser accepts clipboard writes
+    When the browser requires a trusted release for clipboard writes
     And I copy the seed from History attempt 2
+    And the clipboard write completes
     Then the browser receives the seed "older-puzzle" and announces "Copied"
     And the browser exposes the focused History action as "Copy seed for Classic, seed older-puzzle, History entry 2"
+    When the browser requires a trusted release for clipboard writes
+    And I drag from the Copy Seed button for History attempt 2
+    Then the browser has received 0 clipboard writes
+    When I tap the Copy Seed button for History attempt 2
+    Then the browser has received 1 clipboard write
+    When I tap the Copy Seed button for History attempt 2
+    And the clipboard write completes
+    Then the browser receives the seed "older-puzzle" and announces "Copied"
     When the browser rejects clipboard writes
     And I press Enter
     Then the browser receives the seed "older-puzzle" and announces "Could not copy"

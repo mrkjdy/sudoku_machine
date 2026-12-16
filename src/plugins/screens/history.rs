@@ -38,6 +38,8 @@ use super::{ScreenState, MENU_CONTROL_MIN_HEIGHT};
 
 #[cfg(target_family = "wasm")]
 mod browser_accessibility;
+#[cfg(target_family = "wasm")]
+mod browser_copy;
 
 const TOUCH_DRAG_THRESHOLD: f32 = 6.0;
 
@@ -47,6 +49,11 @@ pub(super) fn history_menu_plugin(app: &mut App) {
         .add_systems(
             Update,
             browser_accessibility::sync_history.after(update_history),
+        )
+        .add_systems(First, browser_copy::accept_results)
+        .add_systems(
+            PostUpdate,
+            browser_copy::sync_targets.after(UiSystems::PostLayout),
         );
 
     app.add_systems(OnEnter(ScreenState::History), spawn_history)
@@ -726,14 +733,25 @@ fn history_seed_button(data: &HistoryCardData, index: usize) -> CopyButton {
 
 fn click_action(
     click: On<PointerClick>,
-    actions: Query<(), (With<HistoryAction>, Without<InteractionDisabled>)>,
+    actions: Query<&HistoryAction, Without<InteractionDisabled>>,
+    #[cfg(target_family = "wasm")] browser: NonSend<Option<browser_accessibility::BrowserHistory>>,
     parents: Query<&ChildOf>,
     lists: Query<&HistoryList>,
     mut commands: Commands,
 ) {
-    if click.button != PointerButton::Primary || !actions.contains(click.entity) {
+    if click.button != PointerButton::Primary {
         return;
     }
+    let Ok(action) = actions.get(click.entity) else {
+        return;
+    };
+    #[cfg(target_family = "wasm")]
+    if action.kind == HistoryActionKind::CopySeed && browser.is_some() {
+        // The canvas listener handles this while the release still has user activation.
+        return;
+    }
+    #[cfg(not(target_family = "wasm"))]
+    let _ = action;
     if let PointerId::Touch(id) = click.pointer.id {
         if parents
             .iter_ancestors(click.entity)

@@ -39,6 +39,11 @@ impl CopyButton {
             name: name.into(),
         }
     }
+
+    #[cfg(target_family = "wasm")]
+    pub(in crate::plugins) fn value(&self) -> &str {
+        &self.value
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -63,10 +68,33 @@ struct CopyCaption(Entity);
 struct FailureMark;
 
 #[derive(Component, Default)]
-struct CopyFeedback {
+pub(in crate::plugins) struct CopyFeedback {
     pending: Option<async_channel::Receiver<bool>>,
     timer: Option<Timer>,
     displayed: Option<bool>,
+}
+
+impl CopyFeedback {
+    pub(in crate::plugins) fn is_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub(in crate::plugins) fn begin(&mut self, result: async_channel::Receiver<bool>) {
+        if let Some(timer) = self.timer.as_mut() {
+            timer.finish();
+        }
+        self.pending = Some(result);
+    }
+
+    pub(in crate::plugins) fn take_result(&mut self) -> Option<bool> {
+        let copied = match self.pending.as_ref()?.try_recv() {
+            Ok(copied) => copied,
+            Err(async_channel::TryRecvError::Closed) => false,
+            Err(async_channel::TryRecvError::Empty) => return None,
+        };
+        self.pending = None;
+        Some(copied)
+    }
 }
 
 #[derive(Message)]
@@ -233,16 +261,17 @@ fn request_copy(
     let Ok((button, mut feedback)) = buttons.get_mut(activation.entity) else {
         return;
     };
-    if let Some(timer) = feedback.timer.as_mut() {
-        timer.finish();
+    if feedback.is_pending() {
+        return;
     }
-    feedback.pending =
-        clipboard.map(|mut clipboard| clipboard.copy_with_result(button.value.clone()));
-    if feedback.pending.is_none() {
+    let result = if let Some(mut clipboard) = clipboard {
+        clipboard.copy_with_result(button.value.clone())
+    } else {
         let (sender, result) = async_channel::bounded(1);
         let _ = sender.try_send(false);
-        feedback.pending = Some(result);
-    }
+        result
+    };
+    feedback.begin(result);
 }
 
 type CopyIcons<'w, 's> = Query<
@@ -261,16 +290,7 @@ fn update_feedback(
     mut announcements: MessageWriter<CopyAnnouncement>,
 ) {
     for (entity, mut feedback) in &mut buttons {
-        let result = feedback
-            .pending
-            .as_ref()
-            .and_then(|pending| match pending.try_recv() {
-                Ok(copied) => Some(copied),
-                Err(async_channel::TryRecvError::Closed) => Some(false),
-                Err(async_channel::TryRecvError::Empty) => None,
-            });
-        let displayed = if let Some(copied) = result {
-            feedback.pending = None;
+        let displayed = if let Some(copied) = feedback.take_result() {
             feedback.timer = Some(Timer::from_seconds(2.0, TimerMode::Once));
             announcements.write(CopyAnnouncement(if copied { COPIED } else { COPY_FAILED }));
             Some(copied)

@@ -5,7 +5,8 @@ use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{Document, Element, Event};
 
 use super::{
-    action_name, elapsed_label, Activate, HistoryActionKind, HistoryCard, HistoryList, InputFocus,
+    action_name, browser_copy::BrowserCopy, elapsed_label, Activate, HistoryActionKind,
+    HistoryCard, HistoryList, InputFocus,
 };
 
 pub(super) struct BrowserHistory {
@@ -13,6 +14,7 @@ pub(super) struct BrowserHistory {
     group: Element,
     actions: Vec<BrowserAction>,
     activate: Rc<Cell<Option<Entity>>>,
+    pub(super) copy: BrowserCopy,
 }
 
 struct BrowserAction {
@@ -23,6 +25,7 @@ struct BrowserAction {
 
 impl BrowserHistory {
     fn new(document: &Document, canvas: Element) -> Result<Self, JsValue> {
+        let copy = BrowserCopy::new(canvas.clone())?;
         let group = document.create_element("div")?;
         group.set_attribute("role", "group")?;
         group.set_attribute("aria-label", "Saved playthroughs")?;
@@ -34,6 +37,7 @@ impl BrowserHistory {
             group,
             actions: Vec::new(),
             activate: Rc::default(),
+            copy,
         })
     }
 

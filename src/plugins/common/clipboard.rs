@@ -203,7 +203,11 @@ impl ClipboardResource {
     }
 
     #[cfg(target_family = "wasm")]
-    fn wasm_write_text(text: String, result: Option<async_channel::Sender<bool>>) -> bool {
+    fn wasm_write_text(
+        text: String,
+        result: Option<async_channel::Sender<bool>>,
+        allow_fallback: bool,
+    ) -> bool {
         Self::ensure_wasm_event_handlers();
 
         let request = Rc::new(CopyRequest {
@@ -215,7 +219,7 @@ impl ClipboardResource {
         if let Some(previous) = previous.filter(|request| request.awaiting_gesture.replace(false)) {
             Self::finish_copy(&previous, false);
         }
-        Self::start_clipboard_write(request, true)
+        Self::start_clipboard_write(request, allow_fallback)
     }
 
     #[cfg(target_family = "wasm")]
@@ -239,7 +243,7 @@ impl ClipboardResource {
 
         #[cfg(target_family = "wasm")]
         {
-            Self::wasm_write_text(text, None)
+            Self::wasm_write_text(text, None, true)
         }
     }
 
@@ -248,7 +252,14 @@ impl ClipboardResource {
         #[cfg(not(target_family = "wasm"))]
         let _ = sender.try_send(self.write_native_text(text));
         #[cfg(target_family = "wasm")]
-        Self::wasm_write_text(text, Some(sender));
+        Self::wasm_write_text(text, Some(sender), true);
+        result
+    }
+
+    #[cfg(target_family = "wasm")]
+    pub(in crate::plugins) fn copy_during_gesture(text: String) -> async_channel::Receiver<bool> {
+        let (sender, result) = async_channel::bounded(1);
+        Self::wasm_write_text(text, Some(sender), false);
         result
     }
 
@@ -305,7 +316,10 @@ mod tests {
     use crate::{
         plugins::{
             common::{
-                bundles::text_input::{text_input_bundle, text_input_plugin, TextInput},
+                bundles::{
+                    copy_button::CopyFeedback,
+                    text_input::{text_input_bundle, text_input_plugin, TextInput},
+                },
                 theme::{focus::focus_plugin, Theme},
             },
             nav::SeedButton,
@@ -648,7 +662,7 @@ mod tests {
     }
 
     #[wasm_bindgen_test]
-    async fn game_seed_copy_retries_on_pointer_up() {
+    async fn activating_the_same_copy_button_preserves_the_pointer_up_retry_result() {
         let restore_clipboard = reject_first_clipboard_write();
         let mut app = App::new();
         app.add_plugins((
@@ -676,7 +690,16 @@ mod tests {
             .unwrap()
             .dispatch_event(&Event::new("pointerup").unwrap())
             .unwrap();
+        // A second activation can reach Bevy before this gesture's clipboard promise settles.
+        app.world_mut().trigger(Activate { entity: copy });
         JsFuture::from(next_browser_task()).await.unwrap();
+        assert_eq!(
+            app.world_mut()
+                .get_mut::<CopyFeedback>(copy)
+                .unwrap()
+                .take_result(),
+            Some(true)
+        );
         let writes = restore_clipboard
             .call0(&JsValue::UNDEFINED)
             .unwrap()

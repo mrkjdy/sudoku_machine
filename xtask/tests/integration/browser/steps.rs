@@ -34,12 +34,38 @@ async fn see_clipboard_read(world: &mut GameWorld) -> Result<()> {
     world.game().browser()?.wait_for_clipboard_read().await
 }
 
-#[when(regex = r"^the browser (accepts|rejects) clipboard writes$")]
+#[when(regex = r"^the browser (requires a trusted release for|rejects) clipboard writes$")]
 async fn set_clipboard_writes(world: &mut GameWorld, behavior: String) -> Result<()> {
     world
         .game()
         .browser()?
-        .mock_clipboard_writes(behavior == "rejects")
+        .mock_clipboard_writes(behavior == "requires a trusted release for")
+        .await
+}
+
+#[when("the clipboard write completes")]
+async fn finish_clipboard_write(world: &mut GameWorld) -> Result<()> {
+    world.game().browser()?.finish_clipboard_write().await
+}
+
+#[then(regex = r"^the browser has received (\d+) clipboard writes?$")]
+async fn see_clipboard_write_count(world: &mut GameWorld, count: usize) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .wait_for_clipboard_writes(count)
+        .await
+}
+
+#[when(regex = r"^I (tap|drag from) the Copy Seed button for History attempt (\d+)$")]
+async fn touch_history_seed(world: &mut GameWorld, gesture: String, number: usize) -> Result<()> {
+    let index = number
+        .checked_sub(1)
+        .ok_or("History attempt numbers start at 1")?;
+    world
+        .game()
+        .browser()?
+        .touch_history_copy(index, gesture == "drag from")
         .await
 }
 
