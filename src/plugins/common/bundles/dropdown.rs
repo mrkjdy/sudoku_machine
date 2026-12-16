@@ -66,7 +66,7 @@ struct DropdownButtonIcon;
     ThemedBorderRadius,
     ThemedBorderRect
 )]
-struct DropdownList;
+pub(in crate::plugins) struct DropdownList;
 
 #[derive(Component)]
 #[require(

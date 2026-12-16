@@ -7,13 +7,12 @@ use bevy::{
     window::PrimaryWindow,
 };
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
-use web_sys::{
-    Element, Event, HtmlElement, HtmlInputElement, KeyboardEvent, KeyboardEventInit, PointerEvent,
-};
+use web_sys::{Element, Event, HtmlInputElement, KeyboardEvent, PointerEvent};
 
 use crate::plugins::{
     common::{
         bundles::copy_button::{CopyButton, CopyFeedback},
+        bundles::text_input::browser::{control_bounds, forward_navigation},
         clipboard::ClipboardResource,
     },
     keyboard_navigation::{history_arrow_target, MenuTarget},
@@ -123,7 +122,7 @@ impl BrowserCopy {
                     state.navigating |= pending_filter;
                     state.handle_key(&event);
                 }
-                if let Err(error) = forward_search_navigation(&canvas, &event) {
+                if let Err(error) = forward_navigation(&canvas, &event) {
                     warn!("Could not forward History search navigation: {error:?}");
                 }
             }
@@ -171,24 +170,6 @@ fn targets_element(element: &Element, event: &Event) -> bool {
     event
         .target()
         .is_some_and(|target| element.is_same_node(target.dyn_ref()))
-}
-
-fn forward_search_navigation(canvas: &Element, event: &KeyboardEvent) -> Result<(), JsValue> {
-    let init = KeyboardEventInit::new();
-    let key = event.key();
-    let code = event.code();
-    init.set_key(&key);
-    init.set_code(if code.is_empty() { &key } else { &code });
-    init.set_location(event.location());
-    init.set_repeat(event.repeat());
-    init.set_cancelable(true);
-    let forwarded = KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init)?;
-
-    event.prevent_default();
-    canvas.unchecked_ref::<HtmlElement>().focus()?;
-    // Dispatch immediately so winit orders this key before any following canvas keys.
-    canvas.dispatch_event(&forwarded)?;
-    Ok(())
 }
 
 impl CopyState {
@@ -455,4 +436,19 @@ pub(super) fn sync_targets(
         },
     ));
     state.controls.sort_unstable_by_key(|control| control.order);
+    if history.direct_touch {
+        let bounds = |target| {
+            let control = state
+                .controls
+                .iter()
+                .find(|control| control.menu == target && control.visible)?;
+            control_bounds(&history.canvas, &window, &control.node, &control.transform)
+        };
+        if let Err(error) = history.position_inputs(
+            bounds(MenuTarget::HistorySearch),
+            bounds(MenuTarget::HistoryClearSearch),
+        ) {
+            warn!("Could not position History touch controls: {error:?}");
+        }
+    }
 }

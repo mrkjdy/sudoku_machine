@@ -23,6 +23,9 @@ use crate::plugins::common::{
     },
 };
 
+#[cfg(target_family = "wasm")]
+pub(in crate::plugins) mod browser;
+
 pub fn text_input_plugin(app: &mut App) {
     app.add_plugins((
         clipboard_plugin,
