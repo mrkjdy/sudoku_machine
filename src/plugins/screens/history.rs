@@ -40,6 +40,7 @@ use super::{ScreenState, MENU_CONTROL_MIN_HEIGHT};
 mod browser_accessibility;
 #[cfg(target_family = "wasm")]
 mod browser_copy;
+mod dates;
 
 const TOUCH_DRAG_THRESHOLD: f32 = 6.0;
 
@@ -93,6 +94,7 @@ struct HistoryCard {
     current: Entity,
     elapsed: Entity,
     seed: Entity,
+    dates: HistoryDates,
     retry: HistoryButton,
     primary: HistoryButton,
 }
@@ -102,6 +104,18 @@ struct HistoryButton {
     text: Entity,
     name: Entity,
     kind: HistoryActionKind,
+}
+
+struct HistoryDates {
+    row: Entity,
+    fields: [HistoryDate; 2],
+}
+
+struct HistoryDate {
+    label: &'static str,
+    column: Entity,
+    text: Entity,
+    value: Option<String>,
 }
 
 #[derive(Component, Clone, Copy)]
@@ -458,6 +472,7 @@ impl HistoryCard {
             ))
             .add_children(&[seed_label, copy_status])
             .id();
+        let dates = HistoryDates::spawn(commands, &data.entry);
         let metadata = commands
             .spawn((
                 Node {
@@ -469,7 +484,7 @@ impl HistoryCard {
                 },
                 Pickable::IGNORE,
             ))
-            .add_children(&[seed_heading, seed])
+            .add_children(&[seed_heading, seed, dates.row])
             .id();
 
         let retry = HistoryButton::spawn(commands, &data, HistoryActionKind::Retry, index);
@@ -513,6 +528,7 @@ impl HistoryCard {
             current,
             elapsed,
             seed,
+            dates,
             retry,
             primary,
         }
@@ -553,6 +569,7 @@ impl HistoryCard {
                 .entity(self.elapsed)
                 .insert(Text::new(elapsed_label(data.entry.elapsed.as_secs())));
         }
+        self.dates.update(commands, &previous.entry, &data.entry);
         if previous.action != data.action {
             commands
                 .entity(self.current)
@@ -583,6 +600,121 @@ impl HistoryCard {
             }
         }
         self.data = data;
+    }
+}
+
+impl HistoryDates {
+    fn spawn(commands: &mut Commands, entry: &HistoryEntry) -> Self {
+        let fields = [
+            HistoryDate::spawn(commands, "Created", entry.created_at_ms),
+            HistoryDate::spawn(commands, "Last played", entry.last_played_at_ms),
+        ];
+        let row = commands
+            .spawn((Self::node(Self::visible(&fields)), Pickable::IGNORE))
+            .add_children(&fields.each_ref().map(|field| field.column))
+            .id();
+        Self { row, fields }
+    }
+
+    fn update(&mut self, commands: &mut Commands, previous: &HistoryEntry, next: &HistoryEntry) {
+        let was_visible = Self::visible(&self.fields);
+        if previous.created_at_ms != next.created_at_ms {
+            self.fields[0].update(commands, next.created_at_ms);
+        }
+        if previous.last_played_at_ms != next.last_played_at_ms {
+            self.fields[1].update(commands, next.last_played_at_ms);
+        }
+        let visible = Self::visible(&self.fields);
+        if visible != was_visible {
+            commands.entity(self.row).insert(Self::node(visible));
+        }
+    }
+
+    fn visible(fields: &[HistoryDate; 2]) -> bool {
+        fields.iter().any(|field| field.value.is_some())
+    }
+
+    fn node(visible: bool) -> Node {
+        Node {
+            display: if visible {
+                Display::Flex
+            } else {
+                Display::None
+            },
+            width: percent(100.0),
+            flex_wrap: FlexWrap::Wrap,
+            column_gap: rem(0.75),
+            row_gap: rem(0.25),
+            ..default()
+        }
+    }
+}
+
+impl HistoryDate {
+    fn spawn(commands: &mut Commands, label: &'static str, timestamp_ms: u64) -> Self {
+        use ThemedFontWeight::{Bold, Regular};
+
+        let heading = commands
+            .spawn(card_text(label, 0.9, Bold, Justify::Left))
+            .id();
+        let text = commands
+            .spawn(card_text("", 0.9, Regular, Justify::Left))
+            .id();
+        let column = commands
+            .spawn((Self::node(false), Pickable::IGNORE))
+            .add_children(&[heading, text])
+            .id();
+        let mut date = Self {
+            label,
+            column,
+            text,
+            value: None,
+        };
+        date.update(commands, timestamp_ms);
+        date
+    }
+
+    fn update(&mut self, commands: &mut Commands, timestamp_ms: u64) {
+        let value = dates::format_timestamp(timestamp_ms);
+        if self.value == value {
+            return;
+        }
+        commands
+            .entity(self.text)
+            .insert(Text::new(value.as_deref().unwrap_or_default()));
+        self.value = value;
+        let mut column = commands.entity(self.column);
+        column.insert(Self::node(self.value.is_some()));
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(description) = self.description() {
+            let mut node = accesskit::Node::new(accesskit::Role::Label);
+            node.set_label(description);
+            column.insert(bevy::a11y::AccessibilityNode(node));
+        } else {
+            column.remove::<bevy::a11y::AccessibilityNode>();
+        }
+    }
+
+    fn description(&self) -> Option<String> {
+        self.value
+            .as_ref()
+            .map(|value| format!("{} {value}", self.label))
+    }
+
+    fn node(visible: bool) -> Node {
+        Node {
+            display: if visible {
+                Display::Flex
+            } else {
+                Display::None
+            },
+            width: rem(12.0),
+            max_width: percent(100.0),
+            min_width: px(0.0),
+            flex_grow: 1.0,
+            flex_direction: FlexDirection::Column,
+            ..default()
+        }
     }
 }
 

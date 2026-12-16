@@ -41,6 +41,8 @@ use crate::{
     puzzles::{GameSession, PuzzleType},
 };
 
+const TEST_CREATED_AT_MS: u64 = 1_797_298_920_000;
+
 fn history_app() -> (App, Entity, Entity) {
     let (mut app, window, list) = history_app_with(|_| {});
     app.world_mut()
@@ -102,6 +104,8 @@ fn entry(id: u8) -> HistoryEntry {
         puzzle_type: PuzzleType::Classic,
         seed: "same seed".into(),
         elapsed: Duration::from_secs(u64::from(id) * 61),
+        created_at_ms: TEST_CREATED_AT_MS + u64::from(id) * 86_400_000,
+        last_played_at_ms: TEST_CREATED_AT_MS + u64::from(id + 1) * 86_400_000,
     }
 }
 
@@ -303,9 +307,32 @@ fn cards_show_playthrough_metadata_and_expose_only_the_explicit_actions() {
         assert_eq!(world.get::<Text>(card.title).unwrap().0, "Classic");
         assert!(seed_label_entity(world, card).is_some());
         let metadata = world.get::<Children>(card.container).unwrap()[1];
-        let heading = world.get::<Children>(metadata).unwrap()[0];
+        let children = world.get::<Children>(metadata).unwrap();
+        let heading = children[0];
         let label = world.get::<Children>(heading).unwrap()[0];
         assert_eq!(world.get::<Text>(label).unwrap().0, "Seed");
+        assert_eq!(&children[1..], &[card.seed, card.dates.row]);
+        assert_eq!(
+            &**world.get::<Children>(card.dates.row).unwrap(),
+            &card.dates.fields.each_ref().map(|field| field.column)
+        );
+        for (field, (label, timestamp)) in card.dates.fields.iter().zip([
+            ("Created", saved[index].created_at_ms),
+            ("Last played", saved[index].last_played_at_ms),
+        ]) {
+            let heading = world.get::<Children>(field.column).unwrap()[0];
+            assert_eq!(world.get::<Text>(heading).unwrap().0, label);
+            let value = dates::format_timestamp(timestamp).unwrap();
+            assert_eq!(world.get::<Text>(field.text).unwrap().0, value);
+            #[cfg(not(target_family = "wasm"))]
+            assert_eq!(
+                world
+                    .get::<AccessibilityNode>(field.column)
+                    .unwrap()
+                    .label(),
+                Some(format!("{label} {value}").as_str())
+            );
+        }
         let copy = world.get::<HistoryAction>(card.seed).unwrap();
         assert_eq!(copy.id, saved[index].id);
         assert_eq!(copy.kind, HistoryActionKind::CopySeed);
@@ -358,6 +385,32 @@ fn cards_show_playthrough_metadata_and_expose_only_the_explicit_actions() {
 
 #[cfg_attr(not(target_family = "wasm"), test)]
 #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+fn omits_unformattable_dates_individually() {
+    let (mut app, _, list) = history_app();
+    let mut saved = entry(1);
+    saved.created_at_ms = u64::MAX;
+    show_cards(&mut app, history_cards(&[saved.clone()], None));
+    let world = app.world();
+    let card = &world.get::<HistoryList>(list).unwrap().cards[0];
+    let [created, last_played] = &card.dates.fields;
+    let row = card.dates.row;
+    assert_eq!(world.get::<Node>(row).unwrap().display, Display::Flex);
+    assert_eq!(
+        world.get::<Node>(created.column).unwrap().display,
+        Display::None
+    );
+    assert_eq!(
+        world.get::<Node>(last_played.column).unwrap().display,
+        Display::Flex
+    );
+
+    saved.last_played_at_ms = u64::MAX;
+    show_cards(&mut app, history_cards(&[saved], None));
+    assert_eq!(app.world().get::<Node>(row).unwrap().display, Display::None);
+}
+
+#[cfg_attr(not(target_family = "wasm"), test)]
+#[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
 fn refreshing_and_reordering_cards_preserves_focus_and_playthrough_targets() {
     let (mut app, _, list) = history_app();
     let mut saved = [entry(1), entry(2), entry(3)];
@@ -372,6 +425,8 @@ fn refreshing_and_reordering_cards_preserves_focus_and_playthrough_targets() {
         card.primary.entity,
         card.elapsed,
     );
+    let last_played = card.dates.fields[1].text;
+    let initial_date = app.world().get::<Text>(last_played).unwrap().0.clone();
     app.world_mut()
         .resource_mut::<InputFocus>()
         .set(copy, FocusCause::Navigated);
@@ -383,6 +438,13 @@ fn refreshing_and_reordering_cards_preserves_focus_and_playthrough_targets() {
     assert_eq!(world.resource::<InputFocus>().get(), Some(copy));
     assert_eq!(world.get::<ScrollPosition>(list).unwrap().y, 36.0);
     assert_eq!(world.get::<Text>(elapsed).unwrap().0, "1m 30s");
+
+    saved[2].last_played_at_ms += 3_600_000;
+    show_cards(&mut app, history_cards(&saved, None));
+    let world = app.world();
+    assert_eq!(world.resource::<InputFocus>().get(), Some(copy));
+    assert_eq!(world.get::<ScrollPosition>(list).unwrap().y, 36.0);
+    assert_ne!(world.get::<Text>(last_played).unwrap().0, initial_date);
 
     show_cards(&mut app, history_cards(&saved, Some(saved[2].clone())));
     let world = app.world();
@@ -406,7 +468,7 @@ fn refreshing_and_reordering_cards_preserves_focus_and_playthrough_targets() {
 
 #[cfg_attr(not(target_family = "wasm"), test)]
 #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
-fn long_seeds_and_actions_fit_at_narrow_widths_and_larger_text_sizes() {
+fn history_metadata_and_actions_fit_at_narrow_widths_and_larger_text_sizes() {
     let (mut app, _, list) = history_app_with(|app| {
         app.init_asset::<Image>()
             .init_asset::<TextureAtlasLayout>()
@@ -468,6 +530,8 @@ fn long_seeds_and_actions_fit_at_narrow_widths_and_larger_text_sizes() {
             card.title,
             card.current,
             card.elapsed,
+            card.dates.fields[0].text,
+            card.dates.fields[1].text,
             card.retry.entity,
             card.primary.entity,
         ] {
@@ -496,9 +560,18 @@ fn long_seeds_and_actions_fit_at_narrow_widths_and_larger_text_sizes() {
             elapsed_layout.size,
         );
         let position = |entity| world.get::<UiGlobalTransform>(entity).unwrap().translation;
+        let [created, last_played] = card.dates.fields.each_ref().map(|field| field.column);
+        let top = |entity| position(entity).y - layout(entity).size().y / 2.0;
+        assert!(top(created) > position(card.seed).y);
+        if wraps {
+            assert!(top(last_played) >= top(created) + layout(created).size().y);
+        } else {
+            assert_eq!(top(created), top(last_played));
+            assert!(position(created).x < position(last_played).x);
+        }
         for button in card.buttons() {
             assert!(layout(button.entity).size().y >= 44.0);
-            assert!(position(button.entity).y > position(card.seed).y);
+            assert!(position(button.entity).y > position(last_played).y);
             assert!(position(button.entity).x >= position(card.seed).x);
         }
         let (retry, primary) = (position(card.retry.entity), position(card.primary.entity));
