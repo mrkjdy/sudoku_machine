@@ -41,6 +41,18 @@ impl GameSession {
             #[cfg(debug_assertions)]
             PuzzleType::FullKropki | PuzzleType::Knight => None,
         };
+        Self::new_attempt(puzzle_type, seed, classic)
+    }
+
+    pub(crate) fn retry(&self) -> Self {
+        Self::new_attempt(self.puzzle_type, self.seed.clone(), self.classic.clone())
+    }
+
+    fn new_attempt(
+        puzzle_type: PuzzleType,
+        seed: String,
+        classic: Option<ClassicDefinition>,
+    ) -> Self {
         Self {
             playthrough_id: rand::random(),
             created_at_ms: timestamp_ms(),

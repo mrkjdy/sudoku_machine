@@ -139,7 +139,8 @@ fn history_arrows_scroll_the_focused_action_into_view() {
         .unwrap()
         .cards
         .iter()
-        .map(|card| card.action)
+        .flat_map(HistoryCard::buttons)
+        .map(|button| button.entity)
         .collect();
     for (index, &action) in actions.iter().enumerate() {
         app.world_mut().entity_mut(action).insert(layout(
@@ -181,7 +182,13 @@ fn history_wheel_and_touch_drag_scroll_without_activating_an_action() {
     )));
     app.update();
     let card = &app.world().get::<HistoryList>(list).unwrap().cards[0];
-    let (container, action) = (card.container, card.action);
+    let (container, retry, primary) = (card.container, card.retry.entity, card.primary.entity);
+    #[derive(Resource, Default)]
+    struct RetryActivations(u32);
+    app.init_resource::<RetryActivations>();
+    app.world_mut()
+        .entity_mut(retry)
+        .observe(|_: On<Activate>, mut activations: ResMut<RetryActivations>| activations.0 += 1);
 
     let position = Vec2::new(50.0, 65.0);
     let target = NormalizedRenderTarget::Window(WindowRef::Entity(window).normalize(None).unwrap());
@@ -216,18 +223,19 @@ fn history_wheel_and_touch_drag_scroll_without_activating_an_action() {
         app.update();
     };
     let moved = position - Vec2::Y * 20.0;
-    touch(&mut app, action, TouchPhase::Started, position);
+    touch(&mut app, retry, TouchPhase::Started, position);
     assert_eq!(
         app.world().resource::<State<ScreenState>>().get(),
         &ScreenState::History
     );
-    touch(&mut app, action, TouchPhase::Moved, moved);
+    touch(&mut app, retry, TouchPhase::Moved, moved);
     assert_eq!(app.world().get::<ScrollPosition>(list).unwrap().y, 50.0);
-    touch(&mut app, action, TouchPhase::Ended, moved);
+    touch(&mut app, retry, TouchPhase::Ended, moved);
     assert_eq!(
         app.world().resource::<State<ScreenState>>().get(),
         &ScreenState::History
     );
+    assert_eq!(app.world().resource::<RetryActivations>().0, 0);
 
     touch(&mut app, container, TouchPhase::Started, position);
     touch(&mut app, container, TouchPhase::Ended, position);
@@ -236,8 +244,12 @@ fn history_wheel_and_touch_drag_scroll_without_activating_an_action() {
         &ScreenState::History
     );
 
-    touch(&mut app, action, TouchPhase::Started, position);
-    touch(&mut app, action, TouchPhase::Ended, position);
+    touch(&mut app, retry, TouchPhase::Started, position);
+    touch(&mut app, retry, TouchPhase::Ended, position);
+    assert_eq!(app.world().resource::<RetryActivations>().0, 1);
+
+    touch(&mut app, primary, TouchPhase::Started, position);
+    touch(&mut app, primary, TouchPhase::Ended, position);
     assert_eq!(
         app.world().resource::<State<ScreenState>>().get(),
         &ScreenState::Game
@@ -288,20 +300,29 @@ fn cards_show_playthrough_metadata_and_expose_only_the_explicit_actions() {
             is_current
         );
         assert_eq!(world.get::<Text>(card.current).unwrap().0, "Current");
-        let action = world.get::<HistoryAction>(card.action).unwrap();
-        assert_eq!(action.id, saved[index].id);
-        let label = if is_current { "Continue" } else { "Resume" };
-        assert_eq!(world.get::<Text>(card.action_text).unwrap().0, label);
+        let [retry, primary] = card.buttons();
+        let actions = world.get::<Children>(card.container).unwrap()[2];
         assert_eq!(
-            world.get::<Node>(card.action).unwrap().min_height,
-            MENU_CONTROL_MIN_HEIGHT
+            &**world.get::<Children>(actions).unwrap(),
+            &[retry.entity, primary.entity]
         );
-        let accessible = world.get::<AccessibilityNode>(card.action).unwrap();
-        let name = format!(
-            "{label} Classic, seed same seed, History entry {}",
-            index + 1
-        );
-        assert_eq!(accessible.label(), Some(name.as_str()));
+        let primary_label = if is_current { "Continue" } else { "Resume" };
+        for (button, label) in [(retry, "Retry"), (primary, primary_label)] {
+            let action = world.get::<HistoryAction>(button.entity).unwrap();
+            assert_eq!(action.id, saved[index].id);
+            assert_eq!(action.kind, button.kind);
+            assert_eq!(world.get::<Text>(button.text).unwrap().0, label);
+            assert_eq!(
+                world.get::<Node>(button.entity).unwrap().min_height,
+                MENU_CONTROL_MIN_HEIGHT
+            );
+            let accessible = world.get::<AccessibilityNode>(button.entity).unwrap();
+            let name = format!(
+                "{label} Classic, seed same seed, History entry {}",
+                index + 1
+            );
+            assert_eq!(accessible.label(), Some(name.as_str()));
+        }
     }
     assert_eq!(elapsed_label(0), "0s");
     assert_eq!(elapsed_label(24 * 60 + 18), "24m 18s");
@@ -316,29 +337,37 @@ fn refreshing_and_reordering_cards_preserves_focus_and_playthrough_targets() {
     show_cards(&mut app, history_cards(&saved, None));
 
     let initial = &app.world().get::<HistoryList>(list).unwrap().cards;
-    let (container, action, elapsed) =
-        (initial[2].container, initial[2].action, initial[2].elapsed);
+    let card = &initial[2];
+    let (container, retry, primary, elapsed) = (
+        card.container,
+        card.retry.entity,
+        card.primary.entity,
+        card.elapsed,
+    );
     app.world_mut()
         .resource_mut::<InputFocus>()
-        .set(action, FocusCause::Navigated);
+        .set(retry, FocusCause::Navigated);
     app.world_mut().get_mut::<ScrollPosition>(list).unwrap().y = 36.0;
 
     saved[2].elapsed = Duration::from_secs(90);
     show_cards(&mut app, history_cards(&saved, None));
     let world = app.world();
-    assert_eq!(world.resource::<InputFocus>().get(), Some(action));
+    assert_eq!(world.resource::<InputFocus>().get(), Some(retry));
     assert_eq!(world.get::<ScrollPosition>(list).unwrap().y, 36.0);
     assert_eq!(world.get::<Text>(elapsed).unwrap().0, "1m 30s");
 
     show_cards(&mut app, history_cards(&saved, Some(saved[2].clone())));
     let world = app.world();
-    assert_eq!(world.resource::<InputFocus>().get(), Some(action));
+    assert_eq!(world.resource::<InputFocus>().get(), Some(retry));
     assert_eq!(world.get::<Children>(list).unwrap()[0], container);
     assert!(matches!(
-        world.get::<MenuTarget>(action),
+        world.get::<MenuTarget>(retry),
         Some(MenuTarget::HistoryAction(0))
     ));
-    let target = world.get::<HistoryAction>(action).unwrap();
+    let target = world.get::<HistoryAction>(retry).unwrap();
+    assert_eq!(target.id, saved[2].id);
+    assert_eq!(target.kind, HistoryActionKind::Retry);
+    let target = world.get::<HistoryAction>(primary).unwrap();
     assert_eq!(target.id, saved[2].id);
     assert_eq!(target.kind, HistoryActionKind::Continue);
 }
@@ -400,7 +429,8 @@ fn long_seeds_and_actions_fit_at_narrow_widths_and_larger_text_sizes() {
             card.title,
             card.current,
             card.elapsed,
-            card.action,
+            card.retry.entity,
+            card.primary.entity,
         ] {
             let node = layout(child);
             assert!(node.size().x > 0.0 && node.size().x <= card_layout.size().x);
@@ -425,17 +455,17 @@ fn long_seeds_and_actions_fit_at_narrow_widths_and_larger_text_sizes() {
             "elapsed time used {:?} at viewport width {width}",
             elapsed_layout.size,
         );
-        assert!(layout(card.action).size().y >= 44.0);
-        let action_position = world
-            .get::<UiGlobalTransform>(card.action)
-            .unwrap()
-            .translation;
-        let seed_position = world
-            .get::<UiGlobalTransform>(card.seed)
-            .unwrap()
-            .translation;
-        assert!(action_position.y > seed_position.y);
-        assert!(action_position.x >= seed_position.x);
+        let position = |entity| world.get::<UiGlobalTransform>(entity).unwrap().translation;
+        for button in card.buttons() {
+            assert!(layout(button.entity).size().y >= 44.0);
+            assert!(position(button.entity).y > position(card.seed).y);
+            assert!(position(button.entity).x >= position(card.seed).x);
+        }
+        let (retry, primary) = (position(card.retry.entity), position(card.primary.entity));
+        assert!(retry.y < primary.y || (retry.y == primary.y && retry.x < primary.x));
+        if !wraps {
+            assert_eq!(retry.y, primary.y);
+        }
         assert_eq!(world.get::<ScrollPosition>(list).unwrap().x, 0.0);
     }
 

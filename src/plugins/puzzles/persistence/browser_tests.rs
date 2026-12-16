@@ -392,6 +392,78 @@ async fn history_uses_the_latest_selection_while_another_attempt_is_loading() {
     Rexie::delete(&repository.database).await.unwrap();
 }
 
+#[wasm_bindgen_test]
+async fn history_retries_the_selected_saved_board_when_a_resume_read_is_already_pending() {
+    let repository = test_repository();
+    let current = GameSession::from_seed(PuzzleType::Classic, "test".into());
+    let mut older = GameSession::from_seed(PuzzleType::Classic, "older-board".into());
+    let older_id = older.playthrough_id();
+    let clues = *older.definition().unwrap().givens();
+    assert_ne!(&clues, current.definition().unwrap().givens());
+    let elapsed = Duration::from_secs(12);
+    older.advance_time(elapsed);
+    // Model a historical board whose saved seed now generates the current board.
+    let mut record = serde_json::to_value(PlaythroughRecord::capture(&older, 10).unwrap()).unwrap();
+    record["seed"] = serde_json::json!(current.seed());
+    repository
+        .save(&serde_json::from_value(record).unwrap())
+        .await
+        .unwrap();
+    repository
+        .save(&PlaythroughRecord::capture(&current, 20).unwrap())
+        .await
+        .unwrap();
+
+    let mut app = App::new();
+    app.add_plugins(StatesPlugin)
+        .insert_state(ScreenState::History);
+    install_repository(&mut app, repository.clone());
+    app.update();
+    let (sender, history) = hold_completion(&mut app).await;
+    assert!(sender.try_send(history).is_ok());
+    app.update();
+
+    app.world_mut()
+        .resource_mut::<PlaythroughPersistence>()
+        .request_resume(older_id);
+    app.update();
+    let (sender, resume) = hold_completion(&mut app).await;
+    app.world_mut()
+        .resource_mut::<PlaythroughPersistence>()
+        .request_retry(older_id);
+    assert!(sender.try_send(resume).is_ok());
+    app.update();
+    assert!(!app.world().contains_resource::<ActiveGame>());
+
+    let (sender, retry) = hold_completion(&mut app).await;
+    assert!(sender.try_send(retry).is_ok());
+    app.update();
+    await_save_completion(&mut app).await;
+    app.update();
+    assert_eq!(
+        app.world().resource::<State<ScreenState>>().get(),
+        &ScreenState::Game
+    );
+    let active = app.world().resource::<ActiveGame>();
+    assert_ne!(active.playthrough_id(), older_id);
+    assert_ne!(active.playthrough_id(), current.playthrough_id());
+    assert_eq!(active.seed(), current.seed());
+    assert_eq!(active.definition().unwrap().givens(), &clues);
+    assert_eq!(active.elapsed(), Duration::ZERO);
+    assert_eq!(
+        repository
+            .load(older_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .session
+            .elapsed(),
+        elapsed
+    );
+    assert_eq!(repository.list().await.unwrap().len(), 3);
+    Rexie::delete(&repository.database).await.unwrap();
+}
+
 fn checkpoint(app: &App) -> &PlaythroughRecord {
     app.world()
         .resource::<PlaythroughPersistence>()

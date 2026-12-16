@@ -408,3 +408,67 @@ fn history_resumes_the_selected_attempt_by_id_after_a_failed_switch() {
     let saved = block_on(repository.load(newer_id)).unwrap().unwrap();
     assert_eq!(saved.session.value(0, 1), Some(6));
 }
+
+#[test]
+fn history_retry_of_current_attempt_waits_for_a_successful_save() {
+    let directory = tempfile::tempdir().unwrap();
+    let repository = Repository::at(directory.path());
+    let mut app = app_with_repository(repository.clone(), ScreenState::History);
+    let original = session();
+    let original_id = original.playthrough_id();
+    let clues = *original.definition().unwrap().givens();
+    app.insert_resource(ActiveGame(original));
+    app.update();
+
+    let elapsed = Duration::from_millis(12_345);
+    let mut active = app.world_mut().resource_mut::<ActiveGame>();
+    assert!(active.set_entry(0, 1, Some(6)));
+    active.advance_time(elapsed);
+
+    let (completion, pending) = async_channel::bounded(1);
+    let mut persistence = app.world_mut().resource_mut::<PlaythroughPersistence>();
+    persistence.pending = Some(pending);
+    persistence.request_retry(original_id);
+    assert!(completion
+        .try_send(Completion::Save(Err("injected save failure".into())))
+        .is_ok());
+    app.update();
+    app.update();
+
+    let world = app.world();
+    assert_eq!(
+        world.resource::<State<ScreenState>>().get(),
+        &ScreenState::History
+    );
+    assert!(world.resource::<PlaythroughPersistence>().switch_failed);
+    let active = world.resource::<ActiveGame>();
+    assert_eq!(active.playthrough_id(), original_id);
+    assert_eq!(active.value(0, 1), Some(6));
+    assert_eq!(active.elapsed(), elapsed);
+
+    app.world_mut()
+        .resource_mut::<PlaythroughPersistence>()
+        .request_retry(original_id);
+    app.update();
+    app.update();
+
+    let world = app.world();
+    assert_eq!(
+        world.resource::<State<ScreenState>>().get(),
+        &ScreenState::Game
+    );
+    let retry = world.resource::<ActiveGame>();
+    assert_ne!(retry.playthrough_id(), original_id);
+    assert_eq!(retry.definition().unwrap().givens(), &clues);
+    assert_eq!(retry.value(0, 1), None);
+    assert_eq!(retry.elapsed(), Duration::ZERO);
+    let records = block_on(repository.list()).unwrap();
+    assert_eq!(records.len(), 2);
+    let original = block_on(repository.load(original_id))
+        .unwrap()
+        .unwrap()
+        .session;
+    assert_eq!(original.seed(), retry.seed());
+    assert_eq!(original.value(0, 1), Some(6));
+    assert_eq!(original.elapsed(), elapsed);
+}

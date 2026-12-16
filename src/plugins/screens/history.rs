@@ -83,9 +83,15 @@ struct HistoryCard {
     current: Entity,
     elapsed: Entity,
     seed: Entity,
-    action: Entity,
-    action_text: Entity,
-    action_name: Entity,
+    retry: HistoryButton,
+    primary: HistoryButton,
+}
+
+struct HistoryButton {
+    entity: Entity,
+    text: Entity,
+    name: Entity,
+    kind: HistoryActionKind,
 }
 
 #[derive(Component, Clone, Copy)]
@@ -93,8 +99,7 @@ struct HistoryCard {
     ActivateOnRelease,
     ThemedBackgroundColor,
     ThemedBorderColor,
-    ThemedBorderRadius,
-    ThemedBorderRect
+    ThemedBorderRadius
 )]
 struct HistoryAction {
     id: PlaythroughId,
@@ -103,6 +108,7 @@ struct HistoryAction {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HistoryActionKind {
+    Retry,
     Continue,
     Resume,
 }
@@ -110,8 +116,26 @@ enum HistoryActionKind {
 impl HistoryActionKind {
     fn label(self) -> &'static str {
         match self {
+            Self::Retry => "Retry",
             Self::Continue => "Continue",
             Self::Resume => "Resume",
+        }
+    }
+
+    fn menu_target(self, index: usize) -> MenuTarget {
+        MenuTarget::HistoryAction(2 * index + usize::from(self != Self::Retry))
+    }
+
+    #[cfg(any(
+        all(target_family = "wasm", feature = "browser-test-ui"),
+        all(not(target_family = "wasm"), feature = "native-test-ui"),
+    ))]
+    fn test_control(self, index: usize) -> crate::plugins::test_ui::UiControl {
+        use crate::plugins::test_ui::UiControl;
+
+        match self {
+            Self::Retry => UiControl::HistoryRetry(index),
+            Self::Continue | Self::Resume => UiControl::HistoryAction(index),
         }
     }
 }
@@ -229,7 +253,7 @@ fn update_history(
         Some(state) if state.switch_failed => {
             "Could not save the current puzzle. Try again or choose Continue to keep playing."
         }
-        Some(state) if state.history_resume_failed => "Could not open that puzzle.",
+        Some(state) if state.history_open_failed => "Could not open that puzzle.",
         _ if loading => "Loading saved puzzles…",
         _ if matches!(saves, Some(HistorySaves::Unavailable)) => "Could not load saved puzzles.",
         _ if cards.is_empty() => "No saved puzzles yet.",
@@ -267,7 +291,11 @@ fn reconcile_cards(
         let card = if let Some((old_index, mut card)) = previous.remove(&data.entry.id) {
             if old_index != index {
                 order_changed = true;
-                if focused == Some(card.action) {
+                if card
+                    .buttons()
+                    .iter()
+                    .any(|button| Some(button.entity) == focused)
+                {
                     list.reveal = focused;
                 }
             }
@@ -311,6 +339,10 @@ fn history_cards(saved: &[HistoryEntry], active: Option<HistoryEntry>) -> Vec<Hi
 }
 
 impl HistoryCard {
+    fn buttons(&self) -> [&HistoryButton; 2] {
+        [&self.retry, &self.primary]
+    }
+
     fn spawn(commands: &mut Commands, data: HistoryCardData, index: usize) -> Self {
         use ThemedFontWeight::{Bold, Regular};
 
@@ -325,7 +357,7 @@ impl HistoryCard {
         let current = commands
             .spawn((
                 card_text("Current", 0.9, Regular, Justify::Left),
-                current_node(data.action),
+                current_node(data.action == HistoryActionKind::Continue),
             ))
             .id();
         let elapsed = commands
@@ -380,49 +412,8 @@ impl HistoryCard {
             .add_child(seed)
             .id();
 
-        let action_text = commands
-            .spawn(card_text(data.action.label(), 1.0, Bold, Justify::Center))
-            .id();
-        // The themed button uses the last text child as its accessible name.
-        let action_name = commands
-            .spawn((
-                Text::new(action_name(&data, index)),
-                Node {
-                    display: Display::None,
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ))
-            .id();
-        let mut button = commands.spawn((
-            HistoryAction {
-                id: data.entry.id,
-                kind: data.action,
-            },
-            MenuTarget::HistoryAction(index),
-            Node {
-                width: percent(100.0),
-                min_width: px(0.0),
-                max_width: rem(9.0),
-                min_height: MENU_CONTROL_MIN_HEIGHT,
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                padding: UiRect::axes(rem(0.5), rem(0.25)),
-                ..default()
-            },
-        ));
-        button
-            .observe(click_action)
-            .observe(activate_action)
-            .observe(reveal_focused_action)
-            .add_children(&[action_text, action_name]);
-        #[cfg(any(
-            all(target_family = "wasm", feature = "browser-test-ui"),
-            all(not(target_family = "wasm"), feature = "native-test-ui"),
-        ))]
-        button.insert(crate::plugins::test_ui::UiControl::HistoryAction(index));
-
-        let action = button.id();
+        let retry = HistoryButton::spawn(commands, &data, HistoryActionKind::Retry, index);
+        let primary = HistoryButton::spawn(commands, &data, data.action, index);
         let actions = commands
             .spawn((
                 Node {
@@ -434,7 +425,7 @@ impl HistoryCard {
                 },
                 Pickable::IGNORE,
             ))
-            .add_child(action)
+            .add_children(&[retry.entity, primary.entity])
             .id();
         let container = commands
             .spawn((
@@ -462,9 +453,8 @@ impl HistoryCard {
             current,
             elapsed,
             seed,
-            action,
-            action_text,
-            action_name,
+            retry,
+            primary,
         }
     }
 
@@ -494,34 +484,107 @@ impl HistoryCard {
         if previous.action != data.action {
             commands
                 .entity(self.current)
-                .insert(current_node(data.action));
+                .insert(current_node(data.action == HistoryActionKind::Continue));
             commands
-                .entity(self.action_text)
+                .entity(self.primary.text)
                 .insert(Text::new(data.action.label()));
-            commands.entity(self.action).insert(HistoryAction {
+            commands.entity(self.primary.entity).insert(HistoryAction {
                 id: data.entry.id,
                 kind: data.action,
             });
+            self.primary.kind = data.action;
         }
-        if old_index != index {
-            let mut button = commands.entity(self.action);
-            button.insert(MenuTarget::HistoryAction(index));
-            #[cfg(any(
-                all(target_family = "wasm", feature = "browser-test-ui"),
-                all(not(target_family = "wasm"), feature = "native-test-ui"),
-            ))]
-            button.insert(crate::plugins::test_ui::UiControl::HistoryAction(index));
-        }
-        if old_index != index
-            || previous.action != data.action
-            || previous.entry.puzzle_type != data.entry.puzzle_type
-            || previous.entry.seed != data.entry.seed
-        {
-            commands
-                .entity(self.action_name)
-                .insert(Text::new(action_name(&data, index)));
+        for button in self.buttons() {
+            if old_index != index {
+                button.set_order(commands, index);
+            }
+            if old_index != index
+                || (button.kind != HistoryActionKind::Retry && previous.action != data.action)
+                || previous.entry.puzzle_type != data.entry.puzzle_type
+                || previous.entry.seed != data.entry.seed
+            {
+                commands.entity(button.name).insert(Text::new(action_name(
+                    &data,
+                    button.kind,
+                    index,
+                )));
+            }
         }
         self.data = data;
+    }
+}
+
+impl HistoryButton {
+    fn spawn(
+        commands: &mut Commands,
+        data: &HistoryCardData,
+        kind: HistoryActionKind,
+        index: usize,
+    ) -> Self {
+        let secondary = kind == HistoryActionKind::Retry;
+        let weight = if secondary {
+            ThemedFontWeight::Regular
+        } else {
+            ThemedFontWeight::Bold
+        };
+        let text = commands
+            .spawn(card_text(kind.label(), 1.0, weight, Justify::Center))
+            .id();
+        // The themed button uses the last text child as its accessible name.
+        let name = commands
+            .spawn((
+                Text::new(action_name(data, kind, index)),
+                Node {
+                    display: Display::None,
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ))
+            .id();
+        let mut button = commands.spawn((
+            HistoryAction {
+                id: data.entry.id,
+                kind,
+            },
+            Node {
+                width: percent(100.0),
+                min_width: px(0.0),
+                max_width: rem(9.0),
+                min_height: MENU_CONTROL_MIN_HEIGHT,
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                border: UiRect::all(px(1.0)),
+                padding: UiRect::axes(rem(0.5), rem(0.25)),
+                ..default()
+            },
+        ));
+        if !secondary {
+            button.insert(ThemedBorderRect);
+        }
+        let entity = button
+            .observe(click_action)
+            .observe(activate_action)
+            .observe(reveal_focused_action)
+            .add_children(&[text, name])
+            .id();
+        let button = Self {
+            entity,
+            text,
+            name,
+            kind,
+        };
+        button.set_order(commands, index);
+        button
+    }
+
+    fn set_order(&self, commands: &mut Commands, index: usize) {
+        let mut entity = commands.entity(self.entity);
+        entity.insert(self.kind.menu_target(index));
+        #[cfg(any(
+            all(target_family = "wasm", feature = "browser-test-ui"),
+            all(not(target_family = "wasm"), feature = "native-test-ui"),
+        ))]
+        entity.insert(self.kind.test_control(index));
     }
 }
 
@@ -557,11 +620,12 @@ fn card_text(
     )
 }
 
-fn current_node(action: HistoryActionKind) -> Node {
+fn current_node(is_current: bool) -> Node {
     Node {
-        display: match action {
-            HistoryActionKind::Continue => Display::Flex,
-            HistoryActionKind::Resume => Display::None,
+        display: if is_current {
+            Display::Flex
+        } else {
+            Display::None
         },
         ..default()
     }
@@ -578,10 +642,10 @@ fn elapsed_label(total_seconds: u64) -> String {
     }
 }
 
-fn action_name(data: &HistoryCardData, index: usize) -> String {
+fn action_name(data: &HistoryCardData, kind: HistoryActionKind, index: usize) -> String {
     format!(
         "{} {}, seed {}, History entry {}",
-        data.action.label(),
+        kind.label(),
         data.entry.puzzle_type.title(),
         data.entry.seed,
         index + 1,
@@ -627,7 +691,12 @@ fn activate_action(
         return;
     };
     if let Some(mut persistence) = persistence {
-        persistence.request_resume(action.id);
+        match action.kind {
+            HistoryActionKind::Retry => persistence.request_retry(action.id),
+            HistoryActionKind::Continue | HistoryActionKind::Resume => {
+                persistence.request_resume(action.id);
+            }
+        }
     } else if action.kind == HistoryActionKind::Continue
         && active.is_some_and(|game| game.playthrough_id() == action.id)
     {
