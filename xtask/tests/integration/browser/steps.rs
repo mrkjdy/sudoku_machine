@@ -34,12 +34,19 @@ async fn see_clipboard_read(world: &mut GameWorld) -> Result<()> {
     world.game().browser()?.wait_for_clipboard_read().await
 }
 
-#[when(regex = r"^the browser (requires a trusted release for|rejects) clipboard writes$")]
+#[when(
+    regex = r"^the browser (requires a trusted release for|requires a trusted key press for|rejects) clipboard writes$"
+)]
 async fn set_clipboard_writes(world: &mut GameWorld, behavior: String) -> Result<()> {
+    let trusted_event = match behavior.as_str() {
+        "requires a trusted release for" => Some("pointerup"),
+        "requires a trusted key press for" => Some("keydown"),
+        _ => None,
+    };
     world
         .game()
         .browser()?
-        .mock_clipboard_writes(behavior == "requires a trusted release for")
+        .mock_clipboard_writes(trusted_event)
         .await
 }
 
@@ -102,16 +109,30 @@ async fn checkpoint(world: &mut GameWorld) -> Result<()> {
     world.game().browser()?.capture_checkpoint().await
 }
 
-#[when(regex = r"^I press (Arrow Down|Arrow Right|Delete|Enter)$")]
+#[when(regex = r"^I press (Arrow Down|Arrow Up|Arrow Right|Delete|Enter|Space)$")]
 async fn press_game_key(world: &mut GameWorld, key: String) -> Result<()> {
-    let key = match key.as_str() {
-        "Arrow Down" => Key::Down,
-        "Arrow Right" => Key::Right,
-        "Delete" => Key::Delete,
-        "Enter" => Key::Enter,
-        _ => return Err(format!("Unexpected game key {key:?}").into()),
-    };
-    world.game().browser()?.send_keys(key).await
+    world.game().browser()?.send_keys(game_key(&key)?).await
+}
+
+#[when(expr = "I press the key sequence {string}")]
+async fn press_game_keys(world: &mut GameWorld, keys: String) -> Result<()> {
+    let sequence = keys
+        .split(", ")
+        .map(|key| game_key(key).map(char::from))
+        .collect::<Result<String>>()?;
+    world.game().browser()?.send_keys(sequence).await
+}
+
+fn game_key(key: &str) -> Result<Key> {
+    match key {
+        "Arrow Down" => Ok(Key::Down),
+        "Arrow Up" => Ok(Key::Up),
+        "Arrow Right" => Ok(Key::Right),
+        "Delete" => Ok(Key::Delete),
+        "Enter" => Ok(Key::Enter),
+        "Space" => Ok(Key::Space),
+        _ => Err(format!("Unexpected game key {key:?}").into()),
+    }
 }
 
 #[then(regex = r#"^the browser exposes the (visible|focused) History action as "([^"]+)"$"#)]

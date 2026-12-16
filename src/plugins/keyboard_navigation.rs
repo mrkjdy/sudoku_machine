@@ -55,7 +55,7 @@ pub(super) enum MenuTarget {
 }
 
 impl MenuTarget {
-    fn order_on(self, screen: &ScreenState) -> Option<usize> {
+    pub(super) fn order_on(self, screen: &ScreenState) -> Option<usize> {
         match (screen, self) {
             (ScreenState::History | ScreenState::NewPuzzle, Self::Back) => Some(0),
             (ScreenState::History, Self::HistoryAction(index)) => Some(index + 1),
@@ -599,6 +599,9 @@ fn menu_target(
         targets.sort_unstable_by_key(|(_, target)| target.order_on(screen));
         targets
     };
+    if *screen == ScreenState::History && !tab {
+        return history_arrow_target(targets.iter().map(|(entity, _)| *entity), current, previous);
+    }
     let last = targets.len().checked_sub(1)?;
     let index = match targets
         .iter()
@@ -630,6 +633,20 @@ fn menu_target(
         None => 0,
     };
     Some(targets[index].0)
+}
+
+pub(super) fn history_arrow_target(
+    mut controls: impl ExactSizeIterator<Item = Entity> + Clone,
+    focused: Option<Entity>,
+    previous: bool,
+) -> Option<Entity> {
+    let last = controls.len().checked_sub(1)?;
+    let index = match controls.clone().position(|entity| Some(entity) == focused) {
+        Some(index) if previous => index.saturating_sub(1),
+        Some(index) => (index + 1).min(last),
+        None => 0,
+    };
+    controls.nth(index)
 }
 
 #[derive(SystemParam)]

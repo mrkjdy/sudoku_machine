@@ -169,11 +169,11 @@ impl GameBrowser {
         .await
     }
 
-    pub(super) async fn mock_clipboard_writes(&self, require_release: bool) -> Result<()> {
+    pub(super) async fn mock_clipboard_writes(&self, trusted_event: Option<&str>) -> Result<()> {
         self.driver
             .execute(
                 r#"
-                const [requireRelease] = arguments;
+                const [trustedEvent] = arguments;
                 const announcement = document.querySelector('[role="status"][aria-live="polite"]');
                 if (announcement) announcement.textContent = "";
                 let finishWrite;
@@ -185,18 +185,18 @@ impl GameBrowser {
                         finishWrite,
                         async writeText(text) {
                             this.writes.push(text);
-                            if (!requireRelease) {
+                            if (!trustedEvent) {
                                 throw new DOMException("Test rejection", "SecurityError");
                             }
-                            if (window.event?.type !== "pointerup" || !window.event.isTrusted) {
-                                throw new DOMException("Clipboard write requires a trusted release", "NotAllowedError");
+                            if (window.event?.type !== trustedEvent || !window.event.isTrusted) {
+                                throw new DOMException(`Clipboard write requires a trusted ${trustedEvent}`, "NotAllowedError");
                             }
                             await completion;
                         },
                     },
                 });
             "#,
-            vec![json!(require_release)],
+            vec![json!(trusted_event)],
             )
             .await?;
         Ok(())

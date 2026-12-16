@@ -128,3 +128,12 @@ Feature: Resume and retry puzzles from History
     And I press Enter
     Then the browser receives the seed "older-puzzle" and announces "Could not copy"
     And the browser exposes the focused History action as "Copy seed for Classic, seed older-puzzle, History entry 2"
+    When the browser requires a trusted key press for clipboard writes
+    And I press the key sequence "Arrow Up, Arrow Up, Arrow Up, Enter"
+    And the clipboard write completes
+    Then the browser receives the seed "current-puzzle" and announces "Copied"
+    And the browser exposes the focused History action as "Copy seed for Classic, seed current-puzzle, History entry 1"
+    When the browser requires a trusted key press for clipboard writes
+    And I press the key sequence "Space, Space"
+    And the clipboard write completes
+    Then the browser receives the seed "current-puzzle" and announces "Copied"
