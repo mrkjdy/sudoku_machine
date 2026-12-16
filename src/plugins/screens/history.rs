@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use bevy::{
+    a11y::AccessibilityNode,
     input::touch::Touches,
     input_focus::{FocusCause, FocusGained, InputFocus, InputFocusSystems},
     picking::{
@@ -9,7 +10,7 @@ use bevy::{
         Pickable,
     },
     prelude::*,
-    text::LineBreak,
+    text::{EditableText, LineBreak},
     ui::{InteractionDisabled, ScrollPosition, UiSystems},
     ui_widgets::{Activate, ScrollArea, ScrollIntoView},
 };
@@ -17,10 +18,14 @@ use bevy::{
 use crate::{
     plugins::{
         common::{
-            bundles::copy_button::{copy_button, copy_button_status, CopyButton, CopyButtonLayout},
+            bundles::{
+                copy_button::{copy_button, copy_button_status, CopyButton, CopyButtonLayout},
+                text_input::{text_input_bundle, TextInputEdits},
+            },
             scene::BundleScene,
             theme::{
-                button::ActivateOnRelease,
+                button::{ActionButton, ActivateOnRelease},
+                focus::FocusOutline,
                 node::{
                     ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect,
                 },
@@ -43,6 +48,9 @@ mod browser_copy;
 mod dates;
 
 const TOUCH_DRAG_THRESHOLD: f32 = 6.0;
+const SEARCH_LABEL: &str = "Search History";
+const CLEAR_SEARCH_LABEL: &str = "Clear search";
+const CLEAR_SEARCH_TARGET_SIZE: f32 = 44.0;
 
 pub(super) fn history_menu_plugin(app: &mut App) {
     #[cfg(target_family = "wasm")]
@@ -51,16 +59,25 @@ pub(super) fn history_menu_plugin(app: &mut App) {
             Update,
             browser_accessibility::sync_history.after(update_history),
         )
-        .add_systems(First, browser_copy::accept_results)
+        .add_systems(
+            First,
+            (
+                browser_copy::accept_results,
+                browser_accessibility::accept_search_input,
+            ),
+        )
         .add_systems(
             PostUpdate,
-            browser_copy::sync_targets.after(UiSystems::PostLayout),
+            browser_copy::sync_targets
+                .after(UiSystems::PostLayout)
+                .after(UiSystems::Stack),
         );
 
     app.add_systems(OnEnter(ScreenState::History), spawn_history)
         .add_systems(
             Update,
-            (update_history, clear_finished_touches).run_if(in_state(ScreenState::History)),
+            (update_history, sync_clear_search, clear_finished_touches)
+                .run_if(in_state(ScreenState::History)),
         )
         .add_systems(
             PostUpdate,
@@ -74,9 +91,40 @@ pub(super) fn history_menu_plugin(app: &mut App) {
 #[derive(Component, Clone, Default)]
 struct HistoryStatus;
 
+#[derive(Component)]
+#[require(MenuTarget::HistorySearch)]
+#[cfg_attr(
+    any(
+        all(target_family = "wasm", feature = "browser-test-ui"),
+        all(not(target_family = "wasm"), feature = "native-test-ui"),
+    ),
+    require(super::super::test_ui::UiControl::HistorySearch)
+)]
+struct HistorySearch;
+
+#[derive(Component, Clone, Default)]
+#[require(
+    ActionButton,
+    MenuTarget::HistoryClearSearch,
+    InteractionDisabled,
+    ThemedBackgroundColor,
+    ThemedBorderColor,
+    ThemedBorderRadius,
+    ThemedBorderRect
+)]
+#[cfg_attr(
+    any(
+        all(target_family = "wasm", feature = "browser-test-ui"),
+        all(not(target_family = "wasm"), feature = "native-test-ui"),
+    ),
+    require(super::super::test_ui::UiControl::HistoryClearSearch)
+)]
+struct ClearHistorySearch;
+
 #[derive(Component, Default)]
 struct HistoryList {
     cards: Vec<HistoryCard>,
+    query: String,
     dragged_touches: HashSet<u64>,
     reveal: Option<Entity>,
 }
@@ -219,6 +267,8 @@ fn spawn_history(mut commands: Commands) {
                 Node { flex_basis: back_button_space }
             ]
             --
+            @history_search()
+            --
             HistoryStatus
             Text::default()
             TextLayout::new(Justify::Center, LineBreak::WordOrCharacter)
@@ -250,20 +300,149 @@ fn spawn_history(mut commands: Commands) {
     });
 }
 
+fn history_search() -> impl Scene {
+    let heading =
+        BundleScene(|| card_text(SEARCH_LABEL, 1.0, ThemedFontWeight::Bold, Justify::Left));
+    let clear_icon = BundleScene(|| card_text("×", 1.25, ThemedFontWeight::Bold, Justify::Center));
+    let input = BundleScene(|| {
+        let mut accessible = accesskit::Node::new(accesskit::Role::TextInput);
+        accessible.set_label(SEARCH_LABEL);
+        (
+            HistorySearch,
+            AccessibilityNode(accessible),
+            text_input_bundle(
+                "Seed or puzzle type",
+                FontSize::Rem(1.0),
+                Node {
+                    width: percent(100.0),
+                    min_width: px(0.0),
+                    min_height: px(CLEAR_SEARCH_TARGET_SIZE + 2.0),
+                    padding: UiRect {
+                        right: px(CLEAR_SEARCH_TARGET_SIZE + 8.0),
+                        ..UiRect::axes(rem(0.5), rem(0.5))
+                    },
+                    ..default()
+                },
+            ),
+        )
+    });
+    bsn! {
+        Node {
+            width: percent(92.0),
+            max_width: rem(34.0),
+            flex_direction: FlexDirection::Column,
+            flex_shrink: 0.0,
+            row_gap: rem(0.25),
+        }
+        Children [
+            @heading
+            --
+            Node { width: percent(100.0) }
+            Children [
+                @input
+                --
+                ClearHistorySearch
+                Node {
+                    display: Display::None,
+                    position_type: PositionType::Absolute,
+                    right: px(1.0),
+                    top: px(1.0),
+                    bottom: px(1.0),
+                    width: px(CLEAR_SEARCH_TARGET_SIZE),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                }
+                ~{FocusOutline::transparent()}
+                on(clear_search)
+                Children [
+                    @clear_icon
+                    --
+                    Text(CLEAR_SEARCH_LABEL)
+                    Node { display: Display::None }
+                ]
+            ]
+        ]
+    }
+}
+
+fn sync_clear_search(
+    input: Single<&EditableText, With<HistorySearch>>,
+    button: Single<(Entity, &mut Node, Has<InteractionDisabled>), With<ClearHistorySearch>>,
+    mut commands: Commands,
+) {
+    let (entity, mut node, disabled) = button.into_inner();
+    if input.value() != "" {
+        if disabled {
+            node.display = Display::Flex;
+            commands.entity(entity).remove::<InteractionDisabled>();
+        }
+    } else if !disabled {
+        node.display = Display::None;
+        commands.entity(entity).insert(InteractionDisabled);
+    }
+}
+
+fn clear_search(
+    _: On<Activate>,
+    input: Single<(Entity, &mut EditableText), With<HistorySearch>>,
+    mut focus: ResMut<InputFocus>,
+) {
+    let (entity, mut input) = input.into_inner();
+    input.clear();
+    focus.set(entity, FocusCause::Navigated);
+}
+
+pub(in crate::plugins) fn prepare_history_keyboard(world: &mut World) -> bool {
+    let (query_changed, edits_applied) = world
+        .run_system_cached(apply_search_edits)
+        .expect("History search edits have valid system parameters");
+    if query_changed {
+        world
+            .run_system_cached(update_history)
+            .expect("History controls have valid system parameters");
+        world
+            .run_system_cached(sync_clear_search)
+            .expect("History clear button has valid system parameters");
+    }
+    edits_applied
+}
+
+fn apply_search_edits(
+    list: Option<Single<&HistoryList>>,
+    search: Option<Single<&mut EditableText, With<HistorySearch>>>,
+    edits: Option<TextInputEdits>,
+) -> (bool, bool) {
+    let (Some(list), Some(search)) = (list, search) else {
+        return (false, true);
+    };
+    let mut search = search.into_inner();
+    let edits_applied = (search.pending_edits.is_empty() && search.pending_paste.is_none())
+        || edits.is_some_and(|mut edits| edits.apply(&mut search));
+    (search.value() != list.query.as_str(), edits_applied)
+}
+
 fn update_history(
     mut commands: Commands,
-    list: Single<(Entity, &mut HistoryList)>,
+    list: Single<(Entity, &mut HistoryList, &mut ScrollPosition)>,
+    search: Single<&EditableText, With<HistorySearch>>,
     status: Single<(&mut Text, &mut Node), With<HistoryStatus>>,
     persistence: Option<Res<PlaythroughPersistence>>,
     active: Option<Res<ActiveGame>>,
     focus: Res<InputFocus>,
 ) {
-    let (entity, mut list) = list.into_inner();
+    let (entity, mut list, mut scroll) = list.into_inner();
+    let query = search.value();
+    let query_changed = query != list.query.as_str();
     if !list.is_added()
+        && !query_changed
         && !persistence.as_ref().is_some_and(|state| state.is_changed())
         && !active.as_ref().is_some_and(|game| game.is_changed())
     {
         return;
+    }
+    if query_changed {
+        list.query = query.to_string();
+        scroll.y = 0.0;
     }
 
     let saves = persistence.as_ref().map(|state| &state.history_saves);
@@ -272,14 +451,15 @@ fn update_history(
         Some(HistorySaves::Ready(entries)) => entries.as_slice(),
         _ => &[],
     };
+    let active = active
+        .as_deref()
+        .filter(|game| game.definition().is_some())
+        .map(|game| HistoryEntry::from(&game.0));
+    let has_history = active.is_some() || !saved_entries.is_empty();
     let cards = if loading {
         Vec::new()
     } else {
-        let active = active
-            .as_deref()
-            .filter(|game| game.definition().is_some())
-            .map(|game| HistoryEntry::from(&game.0));
-        history_cards(saved_entries, active)
+        history_cards(saved_entries, active, &list.query)
     };
     let message = match persistence.as_deref() {
         Some(state) if state.switch_failed => {
@@ -288,6 +468,7 @@ fn update_history(
         Some(state) if state.history_open_failed => "Could not open that puzzle.",
         _ if loading => "Loading saved puzzles…",
         _ if matches!(saves, Some(HistorySaves::Unavailable)) => "Could not load saved puzzles.",
+        _ if cards.is_empty() && has_history => "No matching puzzles.",
         _ if cards.is_empty() => "No saved puzzles yet.",
         _ => "",
     };
@@ -348,11 +529,25 @@ fn reconcile_cards(
     }
 }
 
-fn history_cards(saved: &[HistoryEntry], active: Option<HistoryEntry>) -> Vec<HistoryCardData> {
+fn history_cards(
+    saved: &[HistoryEntry],
+    active: Option<HistoryEntry>,
+    query: &str,
+) -> Vec<HistoryCardData> {
     let current = active.or_else(|| saved.first().cloned());
     let current_id = current.as_ref().map(|entry| entry.id);
+    let type_query = query.to_ascii_lowercase();
+    let matches = |entry: &HistoryEntry| {
+        entry.seed.contains(query)
+            || entry
+                .puzzle_type
+                .title()
+                .to_ascii_lowercase()
+                .contains(&type_query)
+    };
     current
         .into_iter()
+        .filter(matches)
         .map(|entry| HistoryCardData {
             entry,
             action: HistoryActionKind::Continue,
@@ -360,7 +555,7 @@ fn history_cards(saved: &[HistoryEntry], active: Option<HistoryEntry>) -> Vec<Hi
         .chain(
             saved
                 .iter()
-                .filter(|entry| Some(entry.id) != current_id)
+                .filter(|entry| Some(entry.id) != current_id && matches(entry))
                 .cloned()
                 .map(|entry| HistoryCardData {
                     entry,

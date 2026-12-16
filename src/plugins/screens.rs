@@ -5,9 +5,12 @@ mod history;
 mod home;
 mod new_puzzle;
 
+pub(super) use history::prepare_history_keyboard;
+
 pub fn screen_plugin(app: &mut App) {
     app.init_state::<ScreenState>().add_plugins((
         super::common::bundles::copy_button::copy_button_plugin,
+        super::common::bundles::text_input::text_input_plugin,
         home::home_menu_plugin,
         history::history_menu_plugin,
         new_puzzle::new_puzzle_menu_plugin,

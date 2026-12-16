@@ -32,6 +32,8 @@ pub(super) enum UiControl {
     NewPuzzle,
     History,
     HistoryList,
+    HistorySearch,
+    HistoryClearSearch,
     HistoryAction(usize),
     HistoryRetry(usize),
     HistoryCopySeed(usize),

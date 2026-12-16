@@ -20,16 +20,16 @@ use bevy::{
     },
     scene::ScenePlugin,
     state::app::StatesPlugin,
-    text::{RemSize, TextLayoutInfo, TextPlugin},
-    ui::{UiGlobalTransform, UiPlugin},
-    ui_widgets::ScrollAreaPlugin,
-    window::{PrimaryWindow, WindowEvent, WindowRef},
+    text::{EditableTextSystems, RemSize, TextLayoutInfo, TextPlugin},
+    ui::{widget::update_editable_text_styles, UiGlobalTransform, UiPlugin, UiScale},
+    ui_widgets::{ScrollAreaPlugin, TextInputPlugin},
+    window::{Ime, PrimaryWindow, WindowEvent, WindowRef},
 };
 
 use super::*;
 use crate::{
     plugins::{
-        common::bundles::copy_button::copy_button_plugin,
+        common::bundles::{copy_button::copy_button_plugin, text_input::text_input_plugin},
         common::theme::{
             button::{themed_button_plugin, ActionButton},
             focus::focus_plugin,
@@ -58,6 +58,7 @@ fn history_app_with(configure: impl FnOnce(&mut App)) -> (App, Entity, Entity) {
         AssetPlugin::default(),
         ScenePlugin,
         TextPlugin,
+        TextInputPlugin,
         StatesPlugin,
         InputPlugin,
         InputFocusPlugin,
@@ -67,10 +68,10 @@ fn history_app_with(configure: impl FnOnce(&mut App)) -> (App, Entity, Entity) {
         themed_button_plugin,
         themed_node_plugin,
         nav_plugin,
-        history_menu_plugin,
-        copy_button_plugin,
     ))
+    .add_plugins((history_menu_plugin, copy_button_plugin))
     .init_resource::<Theme>()
+    .init_resource::<UiScale>()
     .insert_state(ScreenState::History);
     configure(&mut app);
     let window = app
@@ -84,6 +85,14 @@ fn history_app_with(configure: impl FnOnce(&mut App)) -> (App, Entity, Entity) {
         .single(world)
         .unwrap();
     (app, window, list)
+}
+
+fn control<T: Component>(app: &mut App) -> Entity {
+    let world = app.world_mut();
+    world
+        .query_filtered::<Entity, With<T>>()
+        .single(world)
+        .unwrap()
 }
 
 fn layout(center: Vec2, height: f32, content_height: f32) -> (ComputedNode, UiGlobalTransform) {
@@ -118,7 +127,7 @@ fn current_appears_once_and_the_other_cards_keep_save_order() {
         (None, vec![3, 2, 1]),
         (Some(entry(4)), vec![4, 3, 2, 1]),
     ] {
-        let rows = history_cards(&saved, active);
+        let rows = history_cards(&saved, active, "");
         assert_eq!(
             rows.iter().map(|row| row.entry.id[0]).collect::<Vec<_>>(),
             expected
@@ -128,16 +137,185 @@ fn current_appears_once_and_the_other_cards_keep_save_order() {
             .iter()
             .all(|card| card.action == HistoryActionKind::Resume));
     }
-    assert!(history_cards(&[], None).is_empty());
+    assert!(history_cards(&[], None, "").is_empty());
+}
+
+#[cfg_attr(not(target_family = "wasm"), test)]
+#[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+fn search_matches_seeds_and_puzzle_types_without_promoting_a_past_attempt() {
+    let mut saved = [entry(3), entry(2), entry(1)];
+    saved[0].seed = "another seed".into();
+    let (mut app, _, list) = history_app();
+
+    let matching = history_cards(&saved, None, "ame se");
+    assert_eq!(
+        matching
+            .iter()
+            .map(|card| card.entry.id[0])
+            .collect::<Vec<_>>(),
+        [2, 1]
+    );
+    assert!(matching
+        .iter()
+        .all(|card| card.action == HistoryActionKind::Resume));
+    show_cards(&mut app, matching);
+    let world = app.world();
+    let cards = &world.get::<HistoryList>(list).unwrap().cards;
+    for (index, (card, entry)) in cards.iter().zip(&saved[1..]).enumerate() {
+        for (entity, kind) in card.controls() {
+            let action = world.get::<HistoryAction>(entity).unwrap();
+            assert_eq!(action.id, entry.id);
+            assert_eq!(action.kind, kind);
+            assert!(*world.get::<MenuTarget>(entity).unwrap() == kind.menu_target(index));
+        }
+    }
+
+    let matching = history_cards(&saved, Some(saved[2].clone()), "cLaSsiC");
+    assert_eq!(
+        matching
+            .iter()
+            .map(|card| card.entry.id[0])
+            .collect::<Vec<_>>(),
+        [1, 3, 2]
+    );
+    assert_eq!(matching[0].action, HistoryActionKind::Continue);
+    assert!(history_cards(&saved, None, "missing").is_empty());
+}
+
+#[cfg_attr(not(target_family = "wasm"), test)]
+#[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+fn typing_filters_history_without_moving_focus_and_clearing_restores_the_list() {
+    let (mut app, window, list) = history_app_with(|app| {
+        app.add_plugins(text_input_plugin).add_systems(
+            PostUpdate,
+            update_editable_text_styles.before(EditableTextSystems),
+        );
+    });
+    app.insert_resource(ActiveGame(GameSession::from_seed(
+        PuzzleType::Classic,
+        "stone-garden".into(),
+    )));
+    let input = control::<HistorySearch>(&mut app);
+    let clear = control::<ClearHistorySearch>(&mut app);
+    let status = control::<HistoryStatus>(&mut app);
+    assert_eq!(
+        app.world().get::<Node>(clear).unwrap().display,
+        Display::None
+    );
+    assert!(app.world().get::<InteractionDisabled>(clear).is_some());
+    let press = |app: &mut App, key_code, logical_key| {
+        app.world_mut().write_message(KeyboardInput {
+            key_code,
+            logical_key,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window,
+        });
+        app.update();
+        app.update();
+    };
+    press(&mut app, KeyCode::ArrowDown, Key::ArrowDown);
+    press(&mut app, KeyCode::ArrowDown, Key::ArrowDown);
+    assert_eq!(app.world().resource::<InputFocus>().get(), Some(input));
+
+    app.world_mut().get_mut::<ScrollPosition>(list).unwrap().y = 50.0;
+    press(&mut app, KeyCode::KeyX, Key::Character("missing".into()));
+    let world = app.world();
+    assert_eq!(world.resource::<InputFocus>().get(), Some(input));
+    assert_eq!(world.get::<EditableText>(input).unwrap().value(), "missing");
+    assert_eq!(world.get::<Node>(clear).unwrap().display, Display::Flex);
+    assert_eq!(
+        world.get::<AccessibilityNode>(clear).unwrap().label(),
+        Some(CLEAR_SEARCH_LABEL)
+    );
+    assert_eq!(world.get::<Text>(status).unwrap().0, "No matching puzzles.");
+    assert!(world.get::<HistoryList>(list).unwrap().cards.is_empty());
+    assert_eq!(world.get::<ScrollPosition>(list).unwrap().y, 0.0);
+
+    press(&mut app, KeyCode::ArrowDown, Key::ArrowDown);
+    assert_eq!(app.world().resource::<InputFocus>().get(), Some(clear));
+    press(&mut app, KeyCode::Enter, Key::Enter);
+    let world = app.world();
+    assert_eq!(world.resource::<InputFocus>().get(), Some(input));
+    assert_eq!(world.get::<EditableText>(input).unwrap().value(), "");
+    assert_eq!(world.get::<Node>(clear).unwrap().display, Display::None);
+    assert!(world.get::<InteractionDisabled>(clear).is_some());
+    assert_eq!(world.get::<Node>(status).unwrap().display, Display::None);
+    let cards = &world.get::<HistoryList>(list).unwrap().cards;
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].data.action, HistoryActionKind::Continue);
+}
+
+#[cfg_attr(not(target_family = "wasm"), test)]
+#[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+fn keyboard_navigation_uses_search_edits_in_the_same_or_next_frame() {
+    for split_batch in [false, true] {
+        let (mut app, window, _) = history_app_with(|app| {
+            app.add_plugins(text_input_plugin).add_systems(
+                PostUpdate,
+                update_editable_text_styles.before(EditableTextSystems),
+            );
+        });
+        app.insert_resource(ActiveGame(GameSession::from_seed(
+            PuzzleType::Classic,
+            "stone-garden".into(),
+        )));
+        app.update();
+        let search = control::<HistorySearch>(&mut app);
+        app.world_mut()
+            .resource_mut::<InputFocus>()
+            .set(search, FocusCause::Navigated);
+        let key = |key_code, logical_key| {
+            WindowEvent::KeyboardInput(KeyboardInput {
+                key_code,
+                logical_key,
+                state: ButtonState::Pressed,
+                text: None,
+                repeat: false,
+                window,
+            })
+        };
+        for edit in [
+            key(KeyCode::KeyX, Key::Character("miss".into())),
+            WindowEvent::Ime(Ime::Commit {
+                window,
+                value: "ing".into(),
+            }),
+        ] {
+            app.world_mut().write_message(edit);
+        }
+        if split_batch {
+            app.update();
+        }
+        for _ in 0..3 {
+            app.world_mut()
+                .write_message(key(KeyCode::ArrowDown, Key::ArrowDown));
+        }
+        app.world_mut()
+            .write_message(key(KeyCode::Enter, Key::Enter));
+        app.update();
+        app.update();
+
+        // Enter should activate Clear, the only control below Search for this query.
+        let world = app.world();
+        assert_eq!(
+            world.resource::<State<ScreenState>>().get(),
+            &ScreenState::History
+        );
+        assert_eq!(world.resource::<InputFocus>().get(), Some(search));
+        assert_eq!(world.get::<EditableText>(search).unwrap().value(), "");
+    }
 }
 
 #[cfg_attr(not(target_family = "wasm"), test)]
 #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
 fn history_arrows_scroll_the_focused_action_into_view() {
     let (mut app, window, list) = history_app();
+    let search = control::<HistorySearch>(&mut app);
     show_cards(
         &mut app,
-        history_cards(&[entry(1), entry(2), entry(3)], None),
+        history_cards(&[entry(1), entry(2), entry(3)], None, ""),
     );
     let actions: Vec<_> = app
         .world()
@@ -168,6 +346,7 @@ fn history_arrows_scroll_the_focused_action_into_view() {
         app.world().resource::<InputFocus>().get()
     };
     down(false); // Back is first.
+    assert_eq!(down(false), Some(search));
     assert_eq!(down(false), Some(actions[0]));
     assert_eq!(down(false), Some(actions[1]));
     assert_eq!(down(true), Some(actions[2]));
@@ -293,7 +472,7 @@ fn show_cards(app: &mut App, cards: Vec<HistoryCardData>) {
 fn cards_show_playthrough_metadata_and_expose_only_the_explicit_actions() {
     let (mut app, _, list) = history_app();
     let saved = [entry(1), entry(2), entry(3)];
-    show_cards(&mut app, history_cards(&saved, None));
+    show_cards(&mut app, history_cards(&saved, None, ""));
 
     let world = app.world();
     let cards = &world.get::<HistoryList>(list).unwrap().cards;
@@ -389,7 +568,7 @@ fn omits_unformattable_dates_individually() {
     let (mut app, _, list) = history_app();
     let mut saved = entry(1);
     saved.created_at_ms = u64::MAX;
-    show_cards(&mut app, history_cards(&[saved.clone()], None));
+    show_cards(&mut app, history_cards(&[saved.clone()], None, ""));
     let world = app.world();
     let card = &world.get::<HistoryList>(list).unwrap().cards[0];
     let [created, last_played] = &card.dates.fields;
@@ -405,7 +584,7 @@ fn omits_unformattable_dates_individually() {
     );
 
     saved.last_played_at_ms = u64::MAX;
-    show_cards(&mut app, history_cards(&[saved], None));
+    show_cards(&mut app, history_cards(&[saved], None, ""));
     assert_eq!(app.world().get::<Node>(row).unwrap().display, Display::None);
 }
 
@@ -414,7 +593,7 @@ fn omits_unformattable_dates_individually() {
 fn refreshing_and_reordering_cards_preserves_focus_and_playthrough_targets() {
     let (mut app, _, list) = history_app();
     let mut saved = [entry(1), entry(2), entry(3)];
-    show_cards(&mut app, history_cards(&saved, None));
+    show_cards(&mut app, history_cards(&saved, None, ""));
 
     let initial = &app.world().get::<HistoryList>(list).unwrap().cards;
     let card = &initial[2];
@@ -433,20 +612,20 @@ fn refreshing_and_reordering_cards_preserves_focus_and_playthrough_targets() {
     app.world_mut().get_mut::<ScrollPosition>(list).unwrap().y = 36.0;
 
     saved[2].elapsed = Duration::from_secs(90);
-    show_cards(&mut app, history_cards(&saved, None));
+    show_cards(&mut app, history_cards(&saved, None, ""));
     let world = app.world();
     assert_eq!(world.resource::<InputFocus>().get(), Some(copy));
     assert_eq!(world.get::<ScrollPosition>(list).unwrap().y, 36.0);
     assert_eq!(world.get::<Text>(elapsed).unwrap().0, "1m 30s");
 
     saved[2].last_played_at_ms += 3_600_000;
-    show_cards(&mut app, history_cards(&saved, None));
+    show_cards(&mut app, history_cards(&saved, None, ""));
     let world = app.world();
     assert_eq!(world.resource::<InputFocus>().get(), Some(copy));
     assert_eq!(world.get::<ScrollPosition>(list).unwrap().y, 36.0);
     assert_ne!(world.get::<Text>(last_played).unwrap().0, initial_date);
 
-    show_cards(&mut app, history_cards(&saved, Some(saved[2].clone())));
+    show_cards(&mut app, history_cards(&saved, Some(saved[2].clone()), ""));
     let world = app.world();
     assert_eq!(world.resource::<InputFocus>().get(), Some(copy));
     assert_eq!(world.get::<Children>(list).unwrap()[0], container);
@@ -475,6 +654,14 @@ fn history_metadata_and_actions_fit_at_narrow_widths_and_larger_text_sizes() {
             .add_plugins((AccessibilityPlugin, UiPlugin));
     });
     let camera = app.world_mut().spawn(Camera2d).id();
+    let search = control::<HistorySearch>(&mut app);
+    let clear = control::<ClearHistorySearch>(&mut app);
+    app.world_mut()
+        .get_mut::<EditableText>(search)
+        .unwrap()
+        .editor_mut()
+        .set_text("abcdef");
+    app.update();
     let mut saved = entry(1);
     saved.seed = "abcdef0123456789".repeat(8);
     saved.elapsed = Duration::from_secs(24 * 3600 + 18);
@@ -485,11 +672,11 @@ fn history_metadata_and_actions_fit_at_narrow_widths_and_larger_text_sizes() {
             Date::new_with_year_month_day_hr_min(2026, 11, 14, 20, 42).get_time() as u64;
         saved.last_played_at_ms = saved.created_at_ms + 60_000;
         dates::with_test_locale("ja-JP", || {
-            show_cards(&mut app, history_cards(&[saved.clone()], None));
+            show_cards(&mut app, history_cards(&[saved.clone()], None, ""));
         });
     }
     #[cfg(not(target_family = "wasm"))]
-    show_cards(&mut app, history_cards(&[saved.clone()], None));
+    show_cards(&mut app, history_cards(&[saved.clone()], None, ""));
 
     let world = app.world_mut();
     let mut fonts = world.resource_mut::<Assets<Font>>();
@@ -586,6 +773,20 @@ fn history_metadata_and_actions_fit_at_narrow_widths_and_larger_text_sizes() {
         let position = |entity| world.get::<UiGlobalTransform>(entity).unwrap().translation;
         let [created, last_played] = card.dates.fields.each_ref().map(|field| field.column);
         let top = |entity| position(entity).y - layout(entity).size().y / 2.0;
+        for input in [search, clear] {
+            assert!(layout(input).size().x <= layout(list).size().x);
+            assert!(layout(input).size().y >= 44.0);
+            assert!(position(input).y + layout(input).size().y / 2.0 <= top(list));
+        }
+        let right = |entity| position(entity).x + layout(entity).size().x / 2.0;
+        assert!(layout(clear).size().x >= CLEAR_SEARCH_TARGET_SIZE);
+        assert!(position(clear).x > position(search).x);
+        assert!(right(clear) <= right(search));
+        assert!(top(clear) >= top(search));
+        assert!(
+            position(clear).y + layout(clear).size().y / 2.0
+                <= position(search).y + layout(search).size().y / 2.0
+        );
         assert!(top(created) > position(card.seed).y);
         if wraps {
             assert!(top(last_played) >= top(created) + layout(created).size().y);
@@ -632,7 +833,7 @@ fn history_metadata_and_actions_fit_at_narrow_widths_and_larger_text_sizes() {
         .any(|(text, visibility)| text.0 == "Could not copy" && *visibility != Visibility::Hidden));
 
     saved.elapsed = Duration::MAX;
-    show_cards(&mut app, history_cards(&[saved.clone()], None));
+    show_cards(&mut app, history_cards(&[saved.clone()], None, ""));
     let world = app.world();
     let card = &world.get::<HistoryList>(list).unwrap().cards[0];
     let card_width = world.get::<ComputedNode>(card.container).unwrap().size().x;
@@ -651,7 +852,7 @@ fn history_metadata_and_actions_fit_at_narrow_widths_and_larger_text_sizes() {
     let mut previous_width = 0.0;
     for seed in ["test", "0123456789abcdef"] {
         saved.seed = seed.into();
-        show_cards(&mut app, history_cards(&[saved.clone()], None));
+        show_cards(&mut app, history_cards(&[saved.clone()], None, ""));
         let world = app.world();
         let card = &world.get::<HistoryList>(list).unwrap().cards[0];
         let metadata = world.get::<Children>(card.container).unwrap()[1];
