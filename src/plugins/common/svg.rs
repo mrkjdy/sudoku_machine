@@ -65,7 +65,11 @@ impl AssetLoader for SvgLoader {
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).await?;
         Ok(Svg {
-            tree: usvg::Tree::from_data(&bytes, &usvg::Options::default())?,
+            tree: usvg::Tree::from_data(
+                &bytes,
+                &usvg::Options::default(),
+                &usvg::Resolvers::default(),
+            )?,
             images: HashMap::default(),
         })
     }
@@ -163,7 +167,9 @@ mod tests {
         ];
 
         for (svg, edge) in icons {
-            let tree = usvg::Tree::from_data(svg, &usvg::Options::default()).unwrap();
+            let tree =
+                usvg::Tree::from_data(svg, &usvg::Options::default(), &usvg::Resolvers::default())
+                    .unwrap();
             for scale in [1, 2] {
                 let size = UVec2::splat(edge * scale);
                 let image = rasterize(&tree, size);
