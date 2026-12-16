@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use cucumber::{given, then, when, World};
 use serde_json::{json, Value};
 use xtask::Result;
@@ -111,19 +113,29 @@ async fn choose_history(world: &mut GameWorld) -> Result<()> {
     world.game().click_control("History").await
 }
 
-#[when(expr = "I choose History attempt {int}")]
-async fn choose_history_attempt(world: &mut GameWorld, number: usize) -> Result<()> {
+#[when(regex = r"^I (choose|retry) History attempt (\d+)$")]
+async fn choose_history_attempt(
+    world: &mut GameWorld,
+    action: String,
+    number: usize,
+) -> Result<()> {
     let index = number
         .checked_sub(1)
         .ok_or("History attempt numbers start at 1")?;
+    let target = if action == "retry" {
+        json!({ "HistoryRetry": index })
+    } else {
+        json!({ "HistoryAction": index })
+    };
     world
         .game()
-        .click_target(
-            &format!("History attempt {number}"),
-            CONTROL,
-            json!({ "HistoryAction": index }),
-        )
+        .click_target(&format!("History attempt {number}"), CONTROL, target)
         .await
+}
+
+#[then("the game timer starts at zero")]
+async fn see_reset_game_timer(world: &mut GameWorld) -> Result<()> {
+    world.game().wait_for_timer_start(Duration::ZERO).await
 }
 
 #[then(expr = "the attempt with {int} in row 1, column 2 is restored")]

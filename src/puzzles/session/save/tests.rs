@@ -90,6 +90,17 @@ fn restores_the_v1_board_even_when_its_seed_generates_a_different_board() {
         serde_json::from_str::<Value>(CLASSIC_V1).unwrap()
     );
 
+    let retry = session.retry();
+    assert_ne!(retry.playthrough_id(), session.playthrough_id());
+    assert_eq!(retry.seed(), session.seed());
+    assert_eq!(
+        retry.definition().unwrap().givens(),
+        session.definition().unwrap().givens()
+    );
+    assert!(retry.entries().iter().flatten().all(Option::is_none));
+    assert_eq!(retry.elapsed(), Duration::ZERO);
+    assert_eq!(session.value(0, 2), Some(5));
+
     assert!(!session.set_entry(0, 1, None));
     assert!(session.set_entry(0, 2, None));
     session.advance_time(Duration::from_secs(1));

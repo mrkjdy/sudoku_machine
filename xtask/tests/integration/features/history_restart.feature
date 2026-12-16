@@ -1,4 +1,4 @@
-Feature: Resume puzzles from History after a restart
+Feature: Resume and retry puzzles from History
   Scenario: Resume two attempts with the same seed after restarting
     Given the New Puzzle screen is open
     When I enter the seed "test"
@@ -36,8 +36,35 @@ Feature: Resume puzzles from History after a restart
     When I choose History attempt 2
     Then the attempt with 6 in row 1, column 2 is restored
 
+  Scenario: Retry a saved attempt and keep the earlier progress in History
+    Given the New Puzzle screen is open
+    When I enter the seed "test"
+    And I choose Start
+    Then the Game screen is shown
+    When I click row 1, column 2
+    And I type "6"
+    And the game timer reaches 3 seconds
+    Then the playthrough is saved with "6" in row 1, column 2 and at least 3 seconds
+    When I choose Pause
+    And I close and reopen the game
+    And I choose History
+    Then the History screen is shown
+    When I retry History attempt 1
+    Then the Game screen is shown
+    And row 1, column 1 displays "5"
+    And row 1, column 2 is empty
+    And the game timer starts at zero
+    And the playthrough is saved with "" in row 1, column 2 and at least 0 seconds
+    And storage has two independent playthroughs with the same seed
+    When I choose Pause
+    And I choose History
+    Then the History screen is shown
+    When I choose History attempt 2
+    Then row 1, column 2 displays "6"
+    And the game timer already shows at least 3 seconds
+
   @browser
-  Scenario: Continue a long-seed History card with the keyboard in a narrow window
+  Scenario: Continue and retry a long-seed History card with the keyboard in a narrow window
     Given the New Puzzle screen is open
     When I enter the seed "1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopqrstuvwxyz"
     And I choose Start
@@ -50,6 +77,18 @@ Feature: Resume puzzles from History after a restart
     Then the browser exposes the visible History action as "Continue Classic, seed 1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopqrstuvwxyz, History entry 1"
     When I press Arrow Down
     And I press Arrow Down
+    Then the browser exposes the focused History action as "Retry Classic, seed 1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopqrstuvwxyz, History entry 1"
+    When I press Arrow Down
     Then the browser exposes the focused History action as "Continue Classic, seed 1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopqrstuvwxyz, History entry 1"
     When I press Enter
     Then the Game screen is shown
+    When I choose Pause
+    And I choose History
+    Then the History screen is shown
+    And the browser exposes the visible History action as "Retry Classic, seed 1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopqrstuvwxyz, History entry 1"
+    When I press Arrow Down
+    And I press Arrow Down
+    Then the browser exposes the focused History action as "Retry Classic, seed 1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopqrstuvwxyz, History entry 1"
+    When I press Enter
+    Then the Game screen is shown
+    And the game timer starts at zero

@@ -4,7 +4,9 @@ use bevy::{prelude::*, window::PrimaryWindow};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{Document, Element, Event};
 
-use super::{action_name, elapsed_label, Activate, HistoryCard, HistoryList, InputFocus};
+use super::{
+    action_name, elapsed_label, Activate, HistoryActionKind, HistoryCard, HistoryList, InputFocus,
+};
 
 pub(super) struct BrowserHistory {
     canvas: Element,
@@ -41,21 +43,22 @@ impl BrowserHistory {
         list: &HistoryList,
         focus: Option<Entity>,
     ) -> Result<(), JsValue> {
+        let buttons = || list.cards.iter().flat_map(HistoryCard::buttons);
         if !self
             .actions
             .iter()
             .map(|action| action.entity)
-            .eq(list.cards.iter().map(|card| card.action))
+            .eq(buttons().map(|button| button.entity))
         {
             let mut previous: HashMap<_, _> = self
                 .actions
                 .drain(..)
                 .map(|action| (action.entity, action))
                 .collect();
-            for card in &list.cards {
-                let action = match previous.remove(&card.action) {
+            for button in buttons() {
+                let action = match previous.remove(&button.entity) {
                     Some(action) => action,
-                    None => BrowserAction::new(document, card.action, self.activate.clone())?,
+                    None => BrowserAction::new(document, button.entity, self.activate.clone())?,
                 };
                 self.group.append_child(&action.button)?;
                 self.actions.push(action);
@@ -65,8 +68,13 @@ impl BrowserHistory {
             }
         }
 
-        for (index, (action, card)) in self.actions.iter().zip(&list.cards).enumerate() {
-            action.update(card, index)?;
+        let descriptions = list
+            .cards
+            .iter()
+            .enumerate()
+            .flat_map(|(index, card)| card.buttons().map(|button| (index, card, button.kind)));
+        for (action, (index, card, kind)) in self.actions.iter().zip(descriptions) {
+            action.update(card, kind, index)?;
         }
 
         if let Some(action) = self
@@ -112,8 +120,17 @@ impl BrowserAction {
         })
     }
 
-    fn update(&self, card: &HistoryCard, index: usize) -> Result<(), JsValue> {
-        set_attribute(&self.button, "aria-label", &action_name(&card.data, index))?;
+    fn update(
+        &self,
+        card: &HistoryCard,
+        kind: HistoryActionKind,
+        index: usize,
+    ) -> Result<(), JsValue> {
+        set_attribute(
+            &self.button,
+            "aria-label",
+            &action_name(&card.data, kind, index),
+        )?;
         let elapsed = elapsed_label(card.data.entry.elapsed.as_secs());
         set_attribute(
             &self.button,
