@@ -72,6 +72,11 @@ async fn independent_connections_keep_both_attempts_and_reopen_the_latest_valid_
 
     let restored = reopened.load(id).await.unwrap().unwrap();
     assert_eq!(restored.saved_at_ms, 5);
+    assert_eq!(restored.session.created_at_ms(), original.created_at_ms());
+    assert_eq!(
+        restored.session.last_played_at_ms(),
+        original.last_played_at_ms()
+    );
     assert_eq!(restored.session.value(0, 1), Some(6));
     assert_eq!(restored.session.elapsed(), elapsed);
     assert_eq!(
@@ -190,11 +195,16 @@ async fn failed_save_keeps_local_progress_and_switch_retries_with_the_latest_edi
     let active = app.world().resource::<ActiveGame>();
     assert_eq!(active.playthrough_id(), original_id);
     assert_eq!(active.value(0, 1), Some(8));
+    let last_played_at_ms = active.last_played_at_ms();
     let elapsed = tick * 3;
     assert_eq!(active.elapsed(), elapsed);
     assert!(checkpoint(&app).matches(&committed.session, false));
     let saved = repository.load(original_id).await.unwrap().unwrap();
     assert_eq!(saved.saved_at_ms, committed.saved_at_ms);
+    assert_eq!(
+        saved.session.last_played_at_ms(),
+        committed.session.last_played_at_ms()
+    );
     assert_eq!(saved.session.value(0, 1), Some(5));
     assert_eq!(saved.session.elapsed(), Duration::ZERO);
 
@@ -212,6 +222,7 @@ async fn failed_save_keeps_local_progress_and_switch_retries_with_the_latest_edi
     let retried = repository.load(original_id).await.unwrap().unwrap();
     assert_eq!(retried.session.value(0, 1), Some(8));
     assert_eq!(retried.session.elapsed(), elapsed);
+    assert_eq!(retried.session.last_played_at_ms(), last_played_at_ms);
     app.update();
 
     await_save_completion(&mut app).await;

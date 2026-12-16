@@ -24,6 +24,7 @@ pub(crate) fn timestamp_ms() -> u64 {
 pub struct GameSession {
     playthrough_id: PlaythroughId,
     created_at_ms: u64,
+    last_played_at_ms: u64,
     puzzle_type: PuzzleType,
     seed: String,
     classic: Option<ClassicDefinition>,
@@ -53,9 +54,11 @@ impl GameSession {
         seed: String,
         classic: Option<ClassicDefinition>,
     ) -> Self {
+        let created_at_ms = timestamp_ms();
         Self {
             playthrough_id: rand::random(),
-            created_at_ms: timestamp_ms(),
+            created_at_ms,
+            last_played_at_ms: created_at_ms,
             puzzle_type,
             seed,
             classic,
@@ -70,6 +73,10 @@ impl GameSession {
 
     pub(crate) fn created_at_ms(&self) -> u64 {
         self.created_at_ms
+    }
+
+    pub(crate) fn last_played_at_ms(&self) -> u64 {
+        self.last_played_at_ms
     }
 
     pub fn puzzle_type(&self) -> PuzzleType {
@@ -113,7 +120,11 @@ impl GameSession {
     }
 
     pub fn advance_time(&mut self, delta: Duration) {
-        self.elapsed = self.elapsed.saturating_add(delta);
+        let elapsed = self.elapsed.saturating_add(delta);
+        if elapsed > self.elapsed {
+            self.elapsed = elapsed;
+            self.last_played_at_ms = timestamp_ms();
+        }
     }
 }
 

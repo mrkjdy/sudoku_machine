@@ -100,6 +100,7 @@ fn continue_refreshes_and_pause_and_exit_save_exact_time() {
     let mut app = app_with_repository(repository.clone(), ScreenState::Game);
     let original = session();
     let id = original.playthrough_id();
+    let created_at_ms = original.created_at_ms();
     app.insert_resource(ActiveGame(original));
     app.update();
     let elapsed = Duration::from_millis(375);
@@ -107,25 +108,17 @@ fn continue_refreshes_and_pause_and_exit_save_exact_time() {
         .resource_mut::<ActiveGame>()
         .advance_time(elapsed);
     app.update();
-    assert_eq!(
-        block_on(repository.load(id))
-            .unwrap()
-            .unwrap()
-            .session
-            .elapsed(),
-        Duration::ZERO
-    );
+    let initial = block_on(repository.load(id)).unwrap().unwrap();
+    assert_eq!(initial.session.elapsed(), Duration::ZERO);
+    assert_eq!(initial.session.created_at_ms(), created_at_ms);
+    assert_eq!(initial.session.last_played_at_ms(), created_at_ms);
 
+    let last_played_at_ms = app.world().resource::<ActiveGame>().last_played_at_ms();
     app.world_mut().write_message(AppExit::Success);
     app.update();
-    assert_eq!(
-        block_on(repository.load(id))
-            .unwrap()
-            .unwrap()
-            .session
-            .elapsed(),
-        elapsed
-    );
+    let exited = block_on(repository.load(id)).unwrap().unwrap();
+    assert_eq!(exited.session.elapsed(), elapsed);
+    assert_eq!(exited.session.last_played_at_ms(), last_played_at_ms);
 
     let mut reopened = app_with_repository(repository.clone(), ScreenState::Home);
     reopened.update();
@@ -153,18 +146,17 @@ fn continue_refreshes_and_pause_and_exit_save_exact_time() {
     let resumed = reopened.world().resource::<ActiveGame>();
     assert_eq!(resumed.playthrough_id(), another_id);
     assert_eq!(resumed.value(0, 1), Some(7));
-    assert_ne!(
-        block_on(repository.load(another_id))
-            .unwrap()
-            .unwrap()
-            .saved_at_ms,
-        u64::MAX
+    assert_eq!(resumed.created_at_ms(), another.created_at_ms());
+    let resaved = block_on(repository.load(another_id)).unwrap().unwrap();
+    assert_ne!(resaved.saved_at_ms, u64::MAX);
+    assert_eq!(
+        resaved.session.last_played_at_ms(),
+        another.last_played_at_ms()
     );
 
-    reopened
-        .world_mut()
-        .resource_mut::<ActiveGame>()
-        .advance_time(elapsed);
+    let mut resumed = reopened.world_mut().resource_mut::<ActiveGame>();
+    resumed.advance_time(elapsed);
+    let last_played_at_ms = resumed.last_played_at_ms();
     reopened
         .world_mut()
         .resource_mut::<NextState<ScreenState>>()
@@ -172,6 +164,17 @@ fn continue_refreshes_and_pause_and_exit_save_exact_time() {
     reopened.update();
     let paused = block_on(repository.load(another_id)).unwrap().unwrap();
     assert_eq!(paused.session.elapsed(), elapsed);
+    assert_eq!(paused.session.created_at_ms(), another.created_at_ms());
+    assert_eq!(paused.session.last_played_at_ms(), last_played_at_ms);
+
+    reopened
+        .world_mut()
+        .resource_mut::<NextState<ScreenState>>()
+        .set(ScreenState::History);
+    reopened.update();
+    let viewed = block_on(repository.load(another_id)).unwrap().unwrap();
+    assert_eq!(viewed.saved_at_ms, paused.saved_at_ms);
+    assert_eq!(viewed.session.last_played_at_ms(), last_played_at_ms);
 }
 
 #[test]
@@ -424,6 +427,7 @@ fn history_retry_of_current_attempt_waits_for_a_successful_save() {
     let mut active = app.world_mut().resource_mut::<ActiveGame>();
     assert!(active.set_entry(0, 1, Some(6)));
     active.advance_time(elapsed);
+    let last_played_at_ms = active.last_played_at_ms();
 
     let (completion, pending) = async_channel::bounded(1);
     let mut persistence = app.world_mut().resource_mut::<PlaythroughPersistence>();
@@ -462,6 +466,7 @@ fn history_retry_of_current_attempt_waits_for_a_successful_save() {
     assert_eq!(retry.definition().unwrap().givens(), &clues);
     assert_eq!(retry.value(0, 1), None);
     assert_eq!(retry.elapsed(), Duration::ZERO);
+    assert_eq!(retry.last_played_at_ms(), retry.created_at_ms());
     let records = block_on(repository.list()).unwrap();
     assert_eq!(records.len(), 2);
     let original = block_on(repository.load(original_id))
@@ -471,4 +476,5 @@ fn history_retry_of_current_attempt_waits_for_a_successful_save() {
     assert_eq!(original.seed(), retry.seed());
     assert_eq!(original.value(0, 1), Some(6));
     assert_eq!(original.elapsed(), elapsed);
+    assert_eq!(original.last_played_at_ms(), last_played_at_ms);
 }
