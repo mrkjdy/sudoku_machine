@@ -7,6 +7,7 @@ const CLASSIC_V1: &str = r#"{
     "version": "1",
     "playthrough_id": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
     "created_at_ms": 10,
+    "last_played_at_ms": 15,
     "saved_at_ms": 20,
     "seed": "test",
     "elapsed": {"secs": 12, "nanos": 345678901},
@@ -59,7 +60,8 @@ fn classic_save_round_trips() {
     let saved = restore(&record).unwrap();
     assert_eq!(saved.saved_at_ms, 20);
     let restored = saved.session;
-    assert_eq!(restored.created_at_ms, session.created_at_ms);
+    assert_eq!(restored.created_at_ms(), session.created_at_ms());
+    assert_eq!(restored.last_played_at_ms(), session.last_played_at_ms());
 
     assert_eq!(restored.playthrough_id(), session.playthrough_id());
     assert_eq!(restored.puzzle_type(), session.puzzle_type());
@@ -85,6 +87,8 @@ fn restores_the_v1_board_even_when_its_seed_generates_a_different_board() {
     assert_eq!(session.value(0, 2), Some(5));
     assert_eq!(session.value(8, 0), Some(3));
     assert_eq!(session.elapsed(), Duration::new(12, 345_678_901));
+    assert_eq!(session.created_at_ms(), 10);
+    assert_eq!(session.last_played_at_ms(), 15);
     assert_eq!(
         serde_json::from_str::<Value>(&capture(&session, 20)).unwrap(),
         serde_json::from_str::<Value>(CLASSIC_V1).unwrap()
@@ -92,6 +96,8 @@ fn restores_the_v1_board_even_when_its_seed_generates_a_different_board() {
 
     let retry = session.retry();
     assert_ne!(retry.playthrough_id(), session.playthrough_id());
+    assert_ne!(retry.created_at_ms(), session.created_at_ms());
+    assert_eq!(retry.last_played_at_ms(), retry.created_at_ms());
     assert_eq!(retry.seed(), session.seed());
     assert_eq!(
         retry.definition().unwrap().givens(),
@@ -103,7 +109,11 @@ fn restores_the_v1_board_even_when_its_seed_generates_a_different_board() {
 
     assert!(!session.set_entry(0, 1, None));
     assert!(session.set_entry(0, 2, None));
+    session.advance_time(Duration::ZERO);
+    assert_eq!(session.last_played_at_ms(), 15);
     session.advance_time(Duration::from_secs(1));
+    assert_eq!(session.created_at_ms(), 10);
+    assert!(session.last_played_at_ms() > 15);
     assert_eq!(session.value(0, 2), None);
     assert_eq!(session.elapsed(), Duration::new(13, 345_678_901));
 }
@@ -117,6 +127,7 @@ fn rejects_missing_malformed_and_unsupported_records() {
 
     for (field, value) in [
         ("/version", json!("2")),
+        ("/last_played_at_ms", json!(null)),
         ("/puzzle/variant", json!("knight")),
         ("/puzzle/givens/0", json!([1, 2])),
         ("/puzzle/entries", json!([])),
@@ -129,6 +140,10 @@ fn rejects_missing_malformed_and_unsupported_records() {
             "accepted invalid {field}"
         );
     }
+
+    let mut record: Value = serde_json::from_str(CLASSIC_V1).unwrap();
+    record.as_object_mut().unwrap().remove("last_played_at_ms");
+    assert!(restore(&record.to_string()).is_none());
 }
 
 #[cfg_attr(not(target_family = "wasm"), test)]

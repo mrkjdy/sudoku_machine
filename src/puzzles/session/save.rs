@@ -11,6 +11,7 @@ pub(crate) struct PlaythroughRecord {
     version: RecordVersion,
     playthrough_id: PlaythroughId,
     created_at_ms: u64,
+    last_played_at_ms: u64,
     saved_at_ms: u64,
     seed: String,
     elapsed: Duration,
@@ -43,6 +44,7 @@ impl PlaythroughRecord {
             version: RecordVersion::V1,
             playthrough_id: session.playthrough_id(),
             created_at_ms: session.created_at_ms(),
+            last_played_at_ms: session.last_played_at_ms(),
             saved_at_ms,
             seed: session.seed().to_owned(),
             elapsed: session.elapsed(),
@@ -61,6 +63,7 @@ impl PlaythroughRecord {
         let SavedPuzzle::Classic { entries, .. } = &self.puzzle;
         let elapsed = session.elapsed();
         // The clues, seed and creation timestamp are fixed for a playthrough.
+        // Last played advances with elapsed time and follows the same save cadence.
         self.id() == session.playthrough_id()
             && entries == session.entries()
             && (self.elapsed == elapsed
@@ -78,6 +81,7 @@ impl PlaythroughRecord {
         let mut session = GameSession {
             playthrough_id: self.playthrough_id,
             created_at_ms: self.created_at_ms,
+            last_played_at_ms: self.last_played_at_ms,
             puzzle_type: PuzzleType::Classic,
             seed: self.seed,
             classic: Some(classic),
