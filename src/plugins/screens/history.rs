@@ -20,7 +20,7 @@ use crate::{
         common::{
             bundles::{
                 copy_button::{copy_button, copy_button_status, CopyButton, CopyButtonLayout},
-                text_input::text_input_bundle,
+                text_input::{text_input_bundle, TextInputEdits},
             },
             scene::BundleScene,
             theme::{
@@ -65,14 +65,6 @@ pub(super) fn history_menu_plugin(app: &mut App) {
                 browser_copy::accept_results,
                 browser_accessibility::accept_search_input,
             ),
-        )
-        .add_systems(
-            PreUpdate,
-            (update_history, sync_clear_search)
-                .chain()
-                .before(crate::plugins::keyboard_navigation::route_window_input)
-                .run_if(in_state(ScreenState::History))
-                .run_if(history_query_changed),
         )
         .add_systems(
             PostUpdate,
@@ -400,14 +392,33 @@ fn clear_search(
     focus.set(entity, FocusCause::Navigated);
 }
 
-#[cfg(target_family = "wasm")]
-fn history_query_changed(
+pub(in crate::plugins) fn prepare_history_keyboard(world: &mut World) -> bool {
+    let (query_changed, edits_applied) = world
+        .run_system_cached(apply_search_edits)
+        .expect("History search edits have valid system parameters");
+    if query_changed {
+        world
+            .run_system_cached(update_history)
+            .expect("History controls have valid system parameters");
+        world
+            .run_system_cached(sync_clear_search)
+            .expect("History clear button has valid system parameters");
+    }
+    edits_applied
+}
+
+fn apply_search_edits(
     list: Option<Single<&HistoryList>>,
-    search: Option<Single<&EditableText, With<HistorySearch>>>,
-) -> bool {
-    // The DOM can deliver the final edit and the first navigation key in the same frame.
-    list.zip(search)
-        .is_some_and(|(list, search)| search.value() != list.query.as_str())
+    search: Option<Single<&mut EditableText, With<HistorySearch>>>,
+    edits: Option<TextInputEdits>,
+) -> (bool, bool) {
+    let (Some(list), Some(search)) = (list, search) else {
+        return (false, true);
+    };
+    let mut search = search.into_inner();
+    let edits_applied = (search.pending_edits.is_empty() && search.pending_paste.is_none())
+        || edits.is_some_and(|mut edits| edits.apply(&mut search));
+    (search.value() != list.query.as_str(), edits_applied)
 }
 
 fn update_history(

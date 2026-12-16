@@ -5,6 +5,8 @@ mod history;
 mod home;
 mod new_puzzle;
 
+pub(super) use history::prepare_history_keyboard;
+
 pub fn screen_plugin(app: &mut App) {
     app.init_state::<ScreenState>().add_plugins((
         super::common::bundles::copy_button::copy_button_plugin,

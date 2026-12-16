@@ -37,7 +37,7 @@ use super::{
     },
     nav::{PauseButton, SeedButton},
     puzzles::ActiveGame,
-    screens::ScreenState,
+    screens::{prepare_history_keyboard, ScreenState},
 };
 
 #[derive(Component, Clone, Default)]
@@ -380,7 +380,7 @@ fn screen_transition_pending(world: &World) -> bool {
         .is_some_and(|state| !matches!(state, NextState::Unchanged))
 }
 
-pub(super) fn route_window_input(world: &mut World) {
+fn route_window_input(world: &mut World) {
     let WindowInputBatch { events, mut keys } =
         std::mem::take(&mut *world.resource_mut::<WindowInputBatch>());
     if !screen_transition_pending(world) {
@@ -394,6 +394,8 @@ fn route_window_events(
     keys: &mut ButtonInput<KeyCode>,
     presses: &mut Vec<GamePointerPress>,
 ) -> bool {
+    let in_history =
+        world.get_resource::<State<ScreenState>>().map(State::get) == Some(&ScreenState::History);
     // Direct picking input has no window event to order against. Handle those presses first.
     for press in presses.extract_if(.., |press| {
         !events
@@ -436,6 +438,24 @@ fn route_window_events(
                 keys.release(event.key_code);
                 continue;
             }
+        }
+        if in_history
+            && (matches!(
+                event.key_code,
+                KeyCode::ArrowUp
+                    | KeyCode::ArrowDown
+                    | KeyCode::Tab
+                    | KeyCode::Enter
+                    | KeyCode::NumpadEnter
+            ) || event.key_code == KeyCode::Space
+                && world
+                    .resource::<InputFocus>()
+                    .get()
+                    .is_some_and(|entity| world.get::<ActionButton>(entity).is_some()))
+            && !prepare_history_keyboard(world)
+        {
+            // A browser paste can still be pending. Avoid acting on stale results.
+            continue;
         }
         // Running the handler separately applies its queued activation before
         // the next key can change focus or a control's state.

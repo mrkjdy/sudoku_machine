@@ -2,6 +2,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use bevy::{
     prelude::*,
+    text::EditableText,
     ui::{CalculatedClip, ComputedStackIndex, InteractionDisabled, UiGlobalTransform},
     window::PrimaryWindow,
 };
@@ -19,7 +20,7 @@ use crate::plugins::{
 };
 
 use super::{
-    browser_accessibility::BrowserHistory, HistoryList, InputFocus, ScreenState,
+    browser_accessibility::BrowserHistory, HistoryList, HistorySearch, InputFocus, ScreenState,
     TOUCH_DRAG_THRESHOLD,
 };
 
@@ -83,7 +84,7 @@ struct Press {
     pointer: i32,
     entity: Entity,
     start: Vec2,
-    restore_search_keyboard: bool,
+    touch_clear: bool,
 }
 
 impl BrowserCopy {
@@ -195,9 +196,21 @@ impl CopyState {
         if self.navigating {
             return;
         }
+        let key = event.key();
+        let command = event.ctrl_key() || event.meta_key();
+        let edits_query = match key.as_str() {
+            "Backspace" | "Delete" | "Paste" | "Unidentified" => true,
+            key if command => key.eq_ignore_ascii_case("v"),
+            key => key.chars().count() == 1,
+        };
+        if edits_query && self.focus.is_some_and(|entity| self.is_search(entity)) {
+            // Bevy must filter the new query before this list can mirror keyboard targets.
+            self.navigating = true;
+            return;
+        }
         // Mirror History's queued arrow keys so Enter can use the correct control even
         // when both keys arrive before Bevy publishes its next focus update.
-        match event.key().as_str() {
+        match key.as_str() {
             direction @ ("ArrowUp" | "ArrowDown") => {
                 self.focus = history_arrow_target(
                     self.controls.iter().map(|control| control.entity),
@@ -267,12 +280,8 @@ impl CopyState {
                         pointer,
                         entity: control.entity,
                         start: client,
-                        restore_search_keyboard: control.menu == MenuTarget::HistoryClearSearch
-                            && event.pointer_type() == "touch"
-                            && search
-                                .owner_document()
-                                .and_then(|document| document.active_element())
-                                .is_some_and(|active| search.is_same_node(Some(&active))),
+                        touch_clear: control.menu == MenuTarget::HistoryClearSearch
+                            && event.pointer_type() == "touch",
                     });
                     // Back and Clear act on press. Wait for Bevy to publish the updated controls.
                     self.navigating |= hit.is_some_and(|control| {
@@ -309,7 +318,7 @@ impl CopyState {
                 if Self::dragged(press.start, client) {
                     return;
                 }
-                if press.restore_search_keyboard {
+                if press.touch_clear {
                     // Clearing hides the button before the release can be hit-tested.
                     self.focus_search_after_tap(search);
                     return;
@@ -410,10 +419,11 @@ pub(super) fn sync_targets(
     browser: NonSend<Option<BrowserHistory>>,
     window: Single<&Window, With<PrimaryWindow>>,
     list: Option<Single<&HistoryList>>,
+    search: Option<Single<&EditableText, With<HistorySearch>>>,
     focus: Res<InputFocus>,
     buttons: HistoryControlLayout,
 ) {
-    let (Some(history), Some(list)) = (browser.as_ref(), list) else {
+    let (Some(history), Some(list), Some(search)) = (browser.as_ref(), list, search) else {
         return;
     };
     let mut state = history.copy.state.borrow_mut();
@@ -423,7 +433,8 @@ pub(super) fn sync_targets(
     );
     state.focus = focus.get();
     state.rendered_query.clone_from(&list.query);
-    state.navigating = false;
+    // Bevy can apply a canvas edit in PostUpdate after the list was filtered.
+    state.navigating = search.pending_paste.is_some() || search.value() != list.query.as_str();
     state.controls.clear();
     state.controls.extend(buttons.iter().filter_map(
         |(entity, menu, node, stack_index, transform, visibility, clip, copy)| {

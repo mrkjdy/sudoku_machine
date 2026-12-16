@@ -23,7 +23,7 @@ use bevy::{
     text::{EditableTextSystems, RemSize, TextLayoutInfo, TextPlugin},
     ui::{widget::update_editable_text_styles, UiGlobalTransform, UiPlugin, UiScale},
     ui_widgets::{ScrollAreaPlugin, TextInputPlugin},
-    window::{PrimaryWindow, WindowEvent, WindowRef},
+    window::{Ime, PrimaryWindow, WindowEvent, WindowRef},
 };
 
 use super::*;
@@ -245,6 +245,67 @@ fn typing_filters_history_without_moving_focus_and_clearing_restores_the_list() 
     let cards = &world.get::<HistoryList>(list).unwrap().cards;
     assert_eq!(cards.len(), 1);
     assert_eq!(cards[0].data.action, HistoryActionKind::Continue);
+}
+
+#[cfg_attr(not(target_family = "wasm"), test)]
+#[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+fn keyboard_navigation_uses_search_edits_in_the_same_or_next_frame() {
+    for split_batch in [false, true] {
+        let (mut app, window, _) = history_app_with(|app| {
+            app.add_plugins(text_input_plugin).add_systems(
+                PostUpdate,
+                update_editable_text_styles.before(EditableTextSystems),
+            );
+        });
+        app.insert_resource(ActiveGame(GameSession::from_seed(
+            PuzzleType::Classic,
+            "stone-garden".into(),
+        )));
+        app.update();
+        let search = control::<HistorySearch>(&mut app);
+        app.world_mut()
+            .resource_mut::<InputFocus>()
+            .set(search, FocusCause::Navigated);
+        let key = |key_code, logical_key| {
+            WindowEvent::KeyboardInput(KeyboardInput {
+                key_code,
+                logical_key,
+                state: ButtonState::Pressed,
+                text: None,
+                repeat: false,
+                window,
+            })
+        };
+        for edit in [
+            key(KeyCode::KeyX, Key::Character("miss".into())),
+            WindowEvent::Ime(Ime::Commit {
+                window,
+                value: "ing".into(),
+            }),
+        ] {
+            app.world_mut().write_message(edit);
+        }
+        if split_batch {
+            app.update();
+        }
+        for _ in 0..3 {
+            app.world_mut()
+                .write_message(key(KeyCode::ArrowDown, Key::ArrowDown));
+        }
+        app.world_mut()
+            .write_message(key(KeyCode::Enter, Key::Enter));
+        app.update();
+        app.update();
+
+        // Enter should activate Clear, the only control below Search for this query.
+        let world = app.world();
+        assert_eq!(
+            world.resource::<State<ScreenState>>().get(),
+            &ScreenState::History
+        );
+        assert_eq!(world.resource::<InputFocus>().get(), Some(search));
+        assert_eq!(world.get::<EditableText>(search).unwrap().value(), "");
+    }
 }
 
 #[cfg_attr(not(target_family = "wasm"), test)]

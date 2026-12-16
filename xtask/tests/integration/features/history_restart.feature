@@ -95,6 +95,24 @@ Feature: Resume and retry puzzles from History
       | a touch | tap     | press the key sequence "Arrow Down, Arrow Down, Arrow Down, Arrow Down, Enter" |
 
   @browser
+  Scenario: Touching Clear restores browser focus after leaving History search with the keyboard
+    Given the New Puzzle screen is open
+    When I enter the seed "stone-garden"
+    And I choose Start
+    Then the Game screen is shown
+    When I choose Pause
+    And I choose History
+    Then the History screen is shown
+    When I tap the History search field
+    And I type "missing"
+    And I press Arrow Down
+    And I tap the History clear button
+    And I type "stone"
+    And I choose History attempt 1
+    Then the Game screen is shown
+    And the seed "stone-garden" is displayed
+
+  @browser
   Scenario: Continue and retry a long-seed History card with the keyboard in a narrow window
     Given the New Puzzle screen is open
     When I enter the seed "1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopqrstuvwxyz"
