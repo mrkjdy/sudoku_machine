@@ -77,6 +77,7 @@ pub(in crate::plugins) struct HistoryEntry {
     pub id: PlaythroughId,
     pub puzzle_type: PuzzleType,
     pub seed: String,
+    pub elapsed: Duration,
 }
 
 impl From<&GameSession> for HistoryEntry {
@@ -85,6 +86,7 @@ impl From<&GameSession> for HistoryEntry {
             id: session.playthrough_id(),
             puzzle_type: session.puzzle_type(),
             seed: session.seed().to_owned(),
+            elapsed: session.elapsed(),
         }
     }
 }

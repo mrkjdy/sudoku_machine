@@ -48,7 +48,7 @@ pub(super) enum MenuTarget {
     Home,
     Continue,
     Back,
-    HistoryRow(usize),
+    HistoryAction(usize),
     PuzzleType,
     Seed,
     Start,
@@ -58,7 +58,7 @@ impl MenuTarget {
     fn order_on(self, screen: &ScreenState) -> Option<usize> {
         match (screen, self) {
             (ScreenState::History | ScreenState::NewPuzzle, Self::Back) => Some(0),
-            (ScreenState::History, Self::HistoryRow(index)) => Some(index + 1),
+            (ScreenState::History, Self::HistoryAction(index)) => Some(index + 1),
             (ScreenState::NewPuzzle, Self::PuzzleType) => Some(1),
             (ScreenState::NewPuzzle, Self::Seed) => Some(2),
             (ScreenState::NewPuzzle, Self::Start) => Some(3),
@@ -491,7 +491,12 @@ fn route_key(
     }
 
     // Match Bevy's headless button keyboard behavior, using focus for this key.
-    if !event.repeat && matches!(event.key_code, KeyCode::Enter | KeyCode::Space) {
+    if !event.repeat
+        && matches!(
+            event.key_code,
+            KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space
+        )
+    {
         if let Some(entity) = current.filter(|entity| controls.buttons.contains(*entity)) {
             commands.trigger(Activate { entity });
             return false;

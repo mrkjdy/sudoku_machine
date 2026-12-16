@@ -35,15 +35,29 @@ async fn checkpoint(world: &mut GameWorld) -> Result<()> {
     world.game().browser()?.capture_checkpoint().await
 }
 
-#[when(regex = r"^I press (Arrow Down|Arrow Right|Delete)$")]
+#[when(regex = r"^I press (Arrow Down|Arrow Right|Delete|Enter)$")]
 async fn press_game_key(world: &mut GameWorld, key: String) -> Result<()> {
     let key = match key.as_str() {
         "Arrow Down" => Key::Down,
         "Arrow Right" => Key::Right,
         "Delete" => Key::Delete,
+        "Enter" => Key::Enter,
         _ => return Err(format!("Unexpected game key {key:?}").into()),
     };
     world.game().browser()?.send_keys(key).await
+}
+
+#[then(regex = r#"^the browser exposes the (visible|focused) History action as "([^"]+)"$"#)]
+async fn see_accessible_history_action(
+    world: &mut GameWorld,
+    state: String,
+    name: String,
+) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .wait_for_accessible_history_action(&name, state == "focused")
+        .await
 }
 
 #[then(expr = "the browser exposes a {int} by {int} Sudoku grid")]

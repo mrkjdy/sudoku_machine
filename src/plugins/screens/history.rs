@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use bevy::{
     input::touch::Touches,
@@ -10,7 +10,7 @@ use bevy::{
     },
     prelude::*,
     text::LineBreak,
-    ui::{InteractionDisabled, ScrollPosition},
+    ui::{InteractionDisabled, ScrollPosition, UiSystems},
     ui_widgets::{Activate, ScrollArea, ScrollIntoView},
 };
 
@@ -33,9 +33,19 @@ use crate::{
 
 use super::{ScreenState, MENU_CONTROL_MIN_HEIGHT};
 
+#[cfg(target_family = "wasm")]
+mod browser_accessibility;
+
 const TOUCH_DRAG_THRESHOLD: f32 = 6.0;
 
 pub(super) fn history_menu_plugin(app: &mut App) {
+    #[cfg(target_family = "wasm")]
+    app.init_non_send::<Option<browser_accessibility::BrowserHistory>>()
+        .add_systems(
+            Update,
+            browser_accessibility::sync_history.after(update_history),
+        );
+
     app.add_systems(OnEnter(ScreenState::History), spawn_history)
         .add_systems(
             Update,
@@ -43,8 +53,9 @@ pub(super) fn history_menu_plugin(app: &mut App) {
         )
         .add_systems(
             PostUpdate,
-            scroll_to_focused_row
+            scroll_to_focused_action
                 .after(InputFocusSystems::FocusChangeEvents)
+                .after(UiSystems::Layout)
                 .run_if(in_state(ScreenState::History)),
         );
 }
@@ -54,15 +65,27 @@ struct HistoryStatus;
 
 #[derive(Component, Default)]
 struct HistoryList {
-    rows: Vec<HistoryRowData>,
+    cards: Vec<HistoryCard>,
     dragged_touches: HashSet<u64>,
     reveal: Option<Entity>,
 }
 
 #[derive(PartialEq, Eq)]
-struct HistoryRowData {
+struct HistoryCardData {
     entry: HistoryEntry,
-    current: bool,
+    action: HistoryActionKind,
+}
+
+struct HistoryCard {
+    data: HistoryCardData,
+    container: Entity,
+    title: Entity,
+    current: Entity,
+    elapsed: Entity,
+    seed: Entity,
+    action: Entity,
+    action_text: Entity,
+    action_name: Entity,
 }
 
 #[derive(Component, Clone, Copy)]
@@ -73,9 +96,28 @@ struct HistoryRowData {
     ThemedBorderRadius,
     ThemedBorderRect
 )]
-struct HistoryRow(PlaythroughId);
+struct HistoryAction {
+    id: PlaythroughId,
+    kind: HistoryActionKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HistoryActionKind {
+    Continue,
+    Resume,
+}
+
+impl HistoryActionKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Continue => "Continue",
+            Self::Resume => "Resume",
+        }
+    }
+}
 
 fn spawn_history(mut commands: Commands) {
+    let back_button_space = px(NAV_BUTTON_INSET + NAV_BUTTON_WIDTH + 4.0);
     let list = BundleScene(HistoryList::default);
     #[cfg(any(
         all(target_family = "wasm", feature = "browser-test-ui"),
@@ -89,6 +131,7 @@ fn spawn_history(mut commands: Commands) {
         ~{DespawnOnExit(ScreenState::History)}
         Node {
             width: percent(100.0),
+            min_width: px(0.0),
             height: percent(100.0),
             align_items: AlignItems::Center,
             flex_direction: FlexDirection::Column,
@@ -98,18 +141,26 @@ fn spawn_history(mut commands: Commands) {
         Children [
             Node {
                 width: percent(100.0),
+                min_width: px(0.0),
                 min_height: px(NAV_BUTTON_HEIGHT),
                 flex_shrink: 0.0,
-                padding: UiRect::horizontal(px(NAV_BUTTON_INSET + NAV_BUTTON_WIDTH + 4.0)),
+                padding: UiRect::left(back_button_space),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
             }
             Children [
                 Text("History")
                 TextFont { font_size: FontSize::Rem(1.6) }
-                TextLayout::justify(Justify::Center)
+                TextLayout::new(Justify::Center, LineBreak::WordOrCharacter)
                 ThemedFontWeight::Bold
                 ThemedTextColor
+                Node {
+                    flex_shrink: 0.0,
+                    max_width: percent(100.0),
+                }
+                --
+                // Balance the Back button's space when the title fits.
+                Node { flex_basis: back_button_space }
             ]
             --
             HistoryStatus
@@ -130,6 +181,7 @@ fn spawn_history(mut commands: Commands) {
             Node {
                 width: percent(92.0),
                 max_width: rem(34.0),
+                min_width: px(0.0),
                 min_height: px(0.0),
                 flex_basis: px(0.0),
                 flex_grow: 1.0,
@@ -148,6 +200,7 @@ fn update_history(
     status: Single<(&mut Text, &mut Node), With<HistoryStatus>>,
     persistence: Option<Res<PlaythroughPersistence>>,
     active: Option<Res<ActiveGame>>,
+    focus: Res<InputFocus>,
 ) {
     let (entity, mut list) = list.into_inner();
     if !list.is_added()
@@ -163,23 +216,23 @@ fn update_history(
         Some(HistorySaves::Ready(entries)) => entries.as_slice(),
         _ => &[],
     };
-    let rows = if loading {
+    let cards = if loading {
         Vec::new()
     } else {
         let active = active
             .as_deref()
             .filter(|game| game.definition().is_some())
             .map(|game| HistoryEntry::from(&game.0));
-        history_rows(saved_entries, active)
+        history_cards(saved_entries, active)
     };
     let message = match persistence.as_deref() {
         Some(state) if state.switch_failed => {
-            "Could not save the current puzzle. Try again or select Current to keep playing."
+            "Could not save the current puzzle. Try again or choose Continue to keep playing."
         }
         Some(state) if state.history_resume_failed => "Could not open that puzzle.",
         _ if loading => "Loading saved puzzles…",
         _ if matches!(saves, Some(HistorySaves::Unavailable)) => "Could not load saved puzzles.",
-        _ if rows.is_empty() => "No saved puzzles yet.",
+        _ if cards.is_empty() => "No saved puzzles yet.",
         _ => "",
     };
     let (mut text, mut node) = status.into_inner();
@@ -191,98 +244,365 @@ fn update_history(
             Display::Flex
         };
     }
-    if list.rows != rows {
-        commands.entity(entity).despawn_children();
-        for (index, row) in rows.iter().enumerate() {
-            commands
-                .spawn_scene(history_row(index, row))
-                .insert(ChildOf(entity));
-        }
-        list.rows = rows;
+    if !list.cards.iter().map(|card| &card.data).eq(&cards) {
+        reconcile_cards(&mut commands, entity, &mut list, cards, focus.get());
     }
 }
 
-fn history_rows(saved: &[HistoryEntry], active: Option<HistoryEntry>) -> Vec<HistoryRowData> {
+fn reconcile_cards(
+    commands: &mut Commands,
+    entity: Entity,
+    list: &mut HistoryList,
+    cards: Vec<HistoryCardData>,
+    focused: Option<Entity>,
+) {
+    let mut previous: HashMap<_, _> = list
+        .cards
+        .drain(..)
+        .enumerate()
+        .map(|(index, card)| (card.data.entry.id, (index, card)))
+        .collect();
+    let mut order_changed = previous.len() != cards.len();
+    for (index, data) in cards.into_iter().enumerate() {
+        let card = if let Some((old_index, mut card)) = previous.remove(&data.entry.id) {
+            if old_index != index {
+                order_changed = true;
+                if focused == Some(card.action) {
+                    list.reveal = focused;
+                }
+            }
+            card.update(commands, data, old_index, index);
+            card
+        } else {
+            order_changed = true;
+            HistoryCard::spawn(commands, data, index)
+        };
+        list.cards.push(card);
+    }
+    for (_, card) in previous.into_values() {
+        commands.entity(card.container).despawn();
+    }
+    if order_changed {
+        let children: Vec<_> = list.cards.iter().map(|card| card.container).collect();
+        commands.entity(entity).replace_children(&children);
+    }
+}
+
+fn history_cards(saved: &[HistoryEntry], active: Option<HistoryEntry>) -> Vec<HistoryCardData> {
     let current = active.or_else(|| saved.first().cloned());
     let current_id = current.as_ref().map(|entry| entry.id);
     current
         .into_iter()
-        .map(|entry| HistoryRowData {
+        .map(|entry| HistoryCardData {
             entry,
-            current: true,
+            action: HistoryActionKind::Continue,
         })
         .chain(
             saved
                 .iter()
                 .filter(|entry| Some(entry.id) != current_id)
                 .cloned()
-                .map(|entry| HistoryRowData {
+                .map(|entry| HistoryCardData {
                     entry,
-                    current: false,
+                    action: HistoryActionKind::Resume,
                 }),
         )
         .collect()
 }
 
-fn history_row(index: usize, row: &HistoryRowData) -> impl Scene {
-    let button = HistoryRow(row.entry.id);
-    let target = MenuTarget::HistoryRow(index);
-    let puzzle_type = row.entry.puzzle_type.title();
-    let current = if row.current { " · Current" } else { "" };
-    let label = format!("{puzzle_type}{current}\nSeed {}", row.entry.seed);
-    let scene = bsn! {
+impl HistoryCard {
+    fn spawn(commands: &mut Commands, data: HistoryCardData, index: usize) -> Self {
+        use ThemedFontWeight::{Bold, Regular};
+
+        let title = commands
+            .spawn(card_text(
+                data.entry.puzzle_type.title(),
+                1.1,
+                Bold,
+                Justify::Left,
+            ))
+            .id();
+        let current = commands
+            .spawn((
+                card_text("Current", 0.9, Regular, Justify::Left),
+                current_node(data.action),
+            ))
+            .id();
+        let elapsed = commands
+            .spawn(card_text(
+                elapsed_label(data.entry.elapsed.as_secs()),
+                0.9,
+                Regular,
+                Justify::Right,
+            ))
+            .id();
+        // Constrain the flex item separately so the text keeps its natural width when it fits.
+        let elapsed_slot = commands
+            .spawn((
+                Node {
+                    min_width: px(0.0),
+                    max_width: percent(100.0),
+                    flex_direction: FlexDirection::Column,
+                    flex_shrink: 0.0,
+                    margin: UiRect::left(Val::Auto),
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ))
+            .add_child(elapsed)
+            .id();
+        let heading = commands
+            .spawn((header_row(), Pickable::IGNORE))
+            .add_children(&[title, current])
+            .id();
+        let header = commands
+            .spawn((header_row(), Pickable::IGNORE))
+            .add_children(&[heading, elapsed_slot])
+            .id();
+        let seed = commands
+            .spawn(card_text(
+                format!("Seed {}", data.entry.seed),
+                0.95,
+                Regular,
+                Justify::Left,
+            ))
+            .id();
+        let metadata = commands
+            .spawn((
+                Node {
+                    min_width: px(0.0),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: rem(0.25),
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ))
+            .add_child(seed)
+            .id();
+
+        let action_text = commands
+            .spawn(card_text(data.action.label(), 1.0, Bold, Justify::Center))
+            .id();
+        // The themed button uses the last text child as its accessible name.
+        let action_name = commands
+            .spawn((
+                Text::new(action_name(&data, index)),
+                Node {
+                    display: Display::None,
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ))
+            .id();
+        let mut button = commands.spawn((
+            HistoryAction {
+                id: data.entry.id,
+                kind: data.action,
+            },
+            MenuTarget::HistoryAction(index),
+            Node {
+                width: percent(100.0),
+                min_width: px(0.0),
+                max_width: rem(9.0),
+                min_height: MENU_CONTROL_MIN_HEIGHT,
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                padding: UiRect::axes(rem(0.5), rem(0.25)),
+                ..default()
+            },
+        ));
         button
-        target
-        Node {
-            width: percent(100.0),
-            min_height: MENU_CONTROL_MIN_HEIGHT,
-            flex_shrink: 0.0,
-            flex_direction: FlexDirection::Column,
-            justify_content: JustifyContent::Center,
-            padding: UiRect::axes(rem(0.85), rem(0.55)),
+            .observe(click_action)
+            .observe(activate_action)
+            .observe(reveal_focused_action)
+            .add_children(&[action_text, action_name]);
+        #[cfg(any(
+            all(target_family = "wasm", feature = "browser-test-ui"),
+            all(not(target_family = "wasm"), feature = "native-test-ui"),
+        ))]
+        button.insert(crate::plugins::test_ui::UiControl::HistoryAction(index));
+
+        let action = button.id();
+        let actions = commands
+            .spawn((
+                Node {
+                    flex_wrap: FlexWrap::Wrap,
+                    justify_content: JustifyContent::FlexEnd,
+                    row_gap: rem(0.4),
+                    column_gap: rem(0.4),
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ))
+            .add_child(action)
+            .id();
+        let container = commands
+            .spawn((
+                Node {
+                    width: percent(100.0),
+                    min_width: px(0.0),
+                    flex_shrink: 0.0,
+                    flex_direction: FlexDirection::Column,
+                    border: UiRect::all(px(1.0)),
+                    padding: UiRect::axes(rem(0.75), rem(0.5)),
+                    row_gap: rem(0.4),
+                    ..default()
+                },
+                ThemedBorderColor,
+                ThemedBorderRadius,
+                Pickable::IGNORE,
+            ))
+            .add_children(&[header, metadata, actions])
+            .id();
+
+        Self {
+            data,
+            container,
+            title,
+            current,
+            elapsed,
+            seed,
+            action,
+            action_text,
+            action_name,
         }
-        on(click_row)
-        on(activate_row)
-        on(reveal_focused_row)
-        Children [
-            Text(label)
-            TextFont { font_size: FontSize::Rem(1.0) }
-            TextLayout::new(Justify::Left, LineBreak::WordOrCharacter)
-            ThemedFontWeight::Regular
-            ThemedTextColor
-            ~{Pickable::IGNORE}
-            Node { width: percent(100.0) }
-        ]
-    };
+    }
 
-    #[cfg(any(
-        all(target_family = "wasm", feature = "browser-test-ui"),
-        all(not(target_family = "wasm"), feature = "native-test-ui"),
-    ))]
-    let scene = {
-        let control = crate::plugins::test_ui::UiControl::HistoryRow(index);
-        bsn! { @scene control }
-    };
-
-    scene
+    fn update(
+        &mut self,
+        commands: &mut Commands,
+        data: HistoryCardData,
+        old_index: usize,
+        index: usize,
+    ) {
+        let previous = &self.data;
+        if previous.entry.puzzle_type != data.entry.puzzle_type {
+            commands
+                .entity(self.title)
+                .insert(Text::new(data.entry.puzzle_type.title()));
+        }
+        if previous.entry.seed != data.entry.seed {
+            commands
+                .entity(self.seed)
+                .insert(Text::new(format!("Seed {}", data.entry.seed)));
+        }
+        if previous.entry.elapsed.as_secs() != data.entry.elapsed.as_secs() {
+            commands
+                .entity(self.elapsed)
+                .insert(Text::new(elapsed_label(data.entry.elapsed.as_secs())));
+        }
+        if previous.action != data.action {
+            commands
+                .entity(self.current)
+                .insert(current_node(data.action));
+            commands
+                .entity(self.action_text)
+                .insert(Text::new(data.action.label()));
+            commands.entity(self.action).insert(HistoryAction {
+                id: data.entry.id,
+                kind: data.action,
+            });
+        }
+        if old_index != index {
+            let mut button = commands.entity(self.action);
+            button.insert(MenuTarget::HistoryAction(index));
+            #[cfg(any(
+                all(target_family = "wasm", feature = "browser-test-ui"),
+                all(not(target_family = "wasm"), feature = "native-test-ui"),
+            ))]
+            button.insert(crate::plugins::test_ui::UiControl::HistoryAction(index));
+        }
+        if old_index != index
+            || previous.action != data.action
+            || previous.entry.puzzle_type != data.entry.puzzle_type
+            || previous.entry.seed != data.entry.seed
+        {
+            commands
+                .entity(self.action_name)
+                .insert(Text::new(action_name(&data, index)));
+        }
+        self.data = data;
+    }
 }
 
-fn click_row(
+fn header_row() -> Node {
+    Node {
+        min_width: px(0.0),
+        max_width: percent(100.0),
+        flex_shrink: 0.0,
+        align_items: AlignItems::Baseline,
+        flex_wrap: FlexWrap::Wrap,
+        column_gap: rem(0.5),
+        row_gap: rem(0.15),
+        ..default()
+    }
+}
+
+fn card_text(
+    text: impl Into<String>,
+    size: f32,
+    weight: ThemedFontWeight,
+    justify: Justify,
+) -> impl Bundle {
+    (
+        Text::new(text),
+        TextFont {
+            font_size: FontSize::Rem(size),
+            ..default()
+        },
+        TextLayout::new(justify, LineBreak::WordOrCharacter),
+        weight,
+        ThemedTextColor,
+        Pickable::IGNORE,
+    )
+}
+
+fn current_node(action: HistoryActionKind) -> Node {
+    Node {
+        display: match action {
+            HistoryActionKind::Continue => Display::Flex,
+            HistoryActionKind::Resume => Display::None,
+        },
+        ..default()
+    }
+}
+
+fn elapsed_label(total_seconds: u64) -> String {
+    let hours = total_seconds / 3600;
+    let minutes = total_seconds / 60 % 60;
+    let seconds = total_seconds % 60;
+    match (hours, minutes) {
+        (0, 0) => format!("{seconds}s"),
+        (0, _) => format!("{minutes}m {seconds:02}s"),
+        _ => format!("{hours}h {minutes:02}m {seconds:02}s"),
+    }
+}
+
+fn action_name(data: &HistoryCardData, index: usize) -> String {
+    format!(
+        "{} {}, seed {}, History entry {}",
+        data.action.label(),
+        data.entry.puzzle_type.title(),
+        data.entry.seed,
+        index + 1,
+    )
+}
+
+fn click_action(
     click: On<PointerClick>,
-    rows: Query<(&ChildOf, Has<InteractionDisabled>), With<HistoryRow>>,
+    actions: Query<(), (With<HistoryAction>, Without<InteractionDisabled>)>,
+    parents: Query<&ChildOf>,
     lists: Query<&HistoryList>,
     mut commands: Commands,
 ) {
-    let Ok((parent, false)) = rows.get(click.entity) else {
-        return;
-    };
-    if click.button != PointerButton::Primary {
+    if click.button != PointerButton::Primary || !actions.contains(click.entity) {
         return;
     }
     if let PointerId::Touch(id) = click.pointer.id {
-        if lists
-            .get(parent.parent())
-            .is_ok_and(|list| list.dragged_touches.contains(&id))
+        if parents
+            .iter_ancestors(click.entity)
+            .find_map(|parent| lists.get(parent).ok())
+            .is_some_and(|list| list.dragged_touches.contains(&id))
         {
             return;
         }
@@ -292,9 +612,9 @@ fn click_row(
     });
 }
 
-fn activate_row(
+fn activate_action(
     activation: On<Activate>,
-    rows: Query<&HistoryRow>,
+    actions: Query<&HistoryAction, Without<InteractionDisabled>>,
     screen: Res<State<ScreenState>>,
     mut next: ResMut<NextState<ScreenState>>,
     persistence: Option<ResMut<PlaythroughPersistence>>,
@@ -303,12 +623,14 @@ fn activate_row(
     if *screen.get() != ScreenState::History || !matches!(*next, NextState::Unchanged) {
         return;
     }
-    let Ok(row) = rows.get(activation.entity) else {
+    let Ok(action) = actions.get(activation.entity) else {
         return;
     };
     if let Some(mut persistence) = persistence {
-        persistence.request_resume(row.0);
-    } else if active.is_some_and(|game| game.playthrough_id() == row.0) {
+        persistence.request_resume(action.id);
+    } else if action.kind == HistoryActionKind::Continue
+        && active.is_some_and(|game| game.playthrough_id() == action.id)
+    {
         next.set(ScreenState::Game);
     }
 }
@@ -339,18 +661,9 @@ fn drag_list(
     scroll.y = (scroll.y - delta).clamp(0.0, max.max(0.0));
 }
 
-fn reveal_focused_row(
-    focus: On<FocusGained>,
-    parents: Query<&ChildOf, With<HistoryRow>>,
-    mut lists: Query<&mut HistoryList>,
-) {
-    if focus.cause != FocusCause::Navigated {
-        return;
-    }
-    if let Ok(parent) = parents.get(focus.entity) {
-        if let Ok(mut list) = lists.get_mut(parent.parent()) {
-            list.reveal = Some(focus.entity);
-        }
+fn reveal_focused_action(focus: On<FocusGained>, list: Single<&mut HistoryList>) {
+    if focus.cause == FocusCause::Navigated {
+        list.into_inner().reveal = Some(focus.entity);
     }
 }
 
@@ -364,7 +677,7 @@ fn clear_finished_touches(list: Single<&mut HistoryList>, touches: Option<Res<To
     }
 }
 
-fn scroll_to_focused_row(
+fn scroll_to_focused_action(
     list: Single<&mut HistoryList>,
     focus: Res<InputFocus>,
     mut commands: Commands,

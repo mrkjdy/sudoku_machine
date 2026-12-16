@@ -62,7 +62,7 @@ impl Theme {
             border_radius: BorderRadius::all(Val::Px(6.0)),
             button_normal_background: BackgroundColor(Color::srgb(1.0, 1.0, 1.0)),
             button_hovered_background: BackgroundColor(Color::srgb(0.75, 0.75, 0.75)),
-            button_pressed_background: BackgroundColor(Color::srgb(0.35, 0.35, 0.85)),
+            button_pressed_background: BackgroundColor(Color::srgb(0.44, 0.44, 0.89)),
             puzzle_given_background: BackgroundColor(Color::srgb(0.95, 0.96, 0.99)),
         }
     }
