@@ -136,11 +136,17 @@ impl BrowserAction {
             &action_name(&card.data, kind, index),
         )?;
         let elapsed = elapsed_label(card.data.entry.elapsed.as_secs());
-        set_attribute(
-            &self.button,
-            "aria-description",
-            &format!("Time played: {elapsed}"),
-        )
+        let mut description = format!("Time played: {elapsed}");
+        for date in card
+            .dates
+            .fields
+            .iter()
+            .filter_map(|date| date.description())
+        {
+            description.push_str(". ");
+            description.push_str(&date);
+        }
+        set_attribute(&self.button, "aria-description", &description)
     }
 }
 
