@@ -72,17 +72,23 @@ mod platform {
 
 #[cfg(target_family = "wasm")]
 mod platform {
+    use std::cell::RefCell;
+
     use wasm_bindgen::JsValue;
     use web_sys::js_sys::{
-        Array,
+        Array, Date,
         Intl::{
             DateTimeFormat, DateTimeFormatOptions, DayFormat, MonthFormat, NumericFormat,
             YearFormat,
         },
     };
 
+    const DATE_FONT_CODEPOINTS: &[u32] =
+        include!(concat!(env!("OUT_DIR"), "/date_font_codepoints.rs"));
+
     thread_local! {
-        static FORMATTER: DateTimeFormat = DateTimeFormat::new(&Array::new(), &options());
+        static FORMATTER: RefCell<DateTimeFormat> =
+            RefCell::new(DateTimeFormat::new(&Array::new(), &options()));
     }
 
     fn options() -> DateTimeFormatOptions {
@@ -96,15 +102,49 @@ mod platform {
     }
 
     pub(in super::super) fn format_timestamp(timestamp_ms: u64) -> Option<String> {
-        FORMATTER.with(|formatter| format_in(timestamp_ms, formatter))
+        FORMATTER.with(|formatter| format_in(timestamp_ms, &formatter.borrow()))
     }
 
     fn format_in(timestamp_ms: u64, formatter: &DateTimeFormat) -> Option<String> {
-        formatter
+        let timestamp = JsValue::from_f64(timestamp_ms as f64);
+        let localized = formatter
             .format()
-            .call1(&JsValue::UNDEFINED, &JsValue::from_f64(timestamp_ms as f64))
+            .call1(&JsValue::UNDEFINED, &timestamp)
             .ok()?
-            .as_string()
+            .as_string()?;
+        if localized.chars().all(|character| {
+            character.is_whitespace()
+                || DATE_FONT_CODEPOINTS
+                    .binary_search(&u32::from(character))
+                    .is_ok()
+        }) {
+            return Some(localized);
+        }
+
+        let local = Date::new(&timestamp);
+        Some(format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}",
+            local.get_full_year(),
+            local.get_month() + 1,
+            local.get_date(),
+            local.get_hours(),
+            local.get_minutes(),
+        ))
+    }
+
+    #[cfg(test)]
+    pub(in super::super) fn with_test_locale(locale: &str, test: impl FnOnce()) {
+        struct RestoreFormatter(DateTimeFormat);
+        impl Drop for RestoreFormatter {
+            fn drop(&mut self) {
+                FORMATTER.set(self.0.clone());
+            }
+        }
+
+        let locales = Array::of1(&JsValue::from_str(locale));
+        let _restore =
+            RestoreFormatter(FORMATTER.replace(DateTimeFormat::new(&locales, &options())));
+        test();
     }
 
     #[cfg(test)]
@@ -126,3 +166,6 @@ mod platform {
         );
     }
 }
+
+#[cfg(all(target_family = "wasm", test))]
+pub(super) use platform::with_test_locale;

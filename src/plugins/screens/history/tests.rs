@@ -478,6 +478,17 @@ fn history_metadata_and_actions_fit_at_narrow_widths_and_larger_text_sizes() {
     let mut saved = entry(1);
     saved.seed = "abcdef0123456789".repeat(8);
     saved.elapsed = Duration::from_secs(24 * 3600 + 18);
+    #[cfg(target_family = "wasm")]
+    {
+        use web_sys::js_sys::Date;
+        saved.created_at_ms =
+            Date::new_with_year_month_day_hr_min(2026, 11, 14, 20, 42).get_time() as u64;
+        saved.last_played_at_ms = saved.created_at_ms + 60_000;
+        dates::with_test_locale("ja-JP", || {
+            show_cards(&mut app, history_cards(&[saved.clone()], None));
+        });
+    }
+    #[cfg(not(target_family = "wasm"))]
     show_cards(&mut app, history_cards(&[saved.clone()], None));
 
     let world = app.world_mut();
@@ -510,6 +521,19 @@ fn history_metadata_and_actions_fit_at_narrow_widths_and_larger_text_sizes() {
 
         let world = app.world();
         let card = &world.get::<HistoryList>(list).unwrap().cards[0];
+        #[cfg(target_family = "wasm")]
+        for (field, expected) in card
+            .dates
+            .fields
+            .iter()
+            .zip(["2026-12-14 20:42", "2026-12-14 20:43"])
+        {
+            assert_eq!(world.get::<Text>(field.text).unwrap().0, expected);
+            let rendered = world.get::<TextLayoutInfo>(field.text).unwrap();
+            assert!(
+                rendered.glyphs.len() >= expected.chars().filter(|c| !c.is_whitespace()).count()
+            );
+        }
         let layout = |entity| world.get::<ComputedNode>(entity).unwrap();
         let card_layout = layout(card.container);
         let metadata = world.get::<Children>(card.container).unwrap()[1];

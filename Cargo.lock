@@ -6587,6 +6587,7 @@ dependencies = [
  "strum_macros",
  "sys-locale",
  "tempfile",
+ "ttf-parser",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",

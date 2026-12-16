@@ -35,6 +35,9 @@ web-time = "1"
 [dev-dependencies]
 divan = "0.1.21"
 
+[build-dependencies]
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 futures-util = { version = "0.3.31", features = ["io"] }
 
