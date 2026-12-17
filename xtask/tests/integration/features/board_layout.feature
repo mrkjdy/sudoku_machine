@@ -30,6 +30,8 @@ Feature: Fit the Sudoku board to the viewport
     And I choose Start
     And I resize the browser viewport to 736 by 390
     Then the 366-pixel square board fits beside the Game controls
+    When I enable browser touch emulation
+    Then the 332-pixel square board fits beside the Game controls
     When I resize the browser viewport to 736 by 300
     Then the 276-pixel square board fits beside the Game controls
     When I tap row 1, column 2

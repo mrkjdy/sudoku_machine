@@ -84,6 +84,7 @@ struct GameTimerContainer;
 type TimerContainerFilter = (With<GameTimerContainer>, Without<GameHeader>);
 
 const HEADER_COLUMN_GAP: f32 = 16.0;
+const GAME_ROW_GAP_VH: f32 = 2.0;
 const MAX_BOARD_SIDE: f32 = 680.0;
 const PAD_GAP: f32 = 12.0;
 const LANDSCAPE_CONTROLS_WIDTH: f32 = 304.0;
@@ -145,7 +146,7 @@ fn game_setup(mut commands: Commands, session: Res<ActiveGame>) {
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::FlexStart,
                 padding: UiRect::all(px(NAV_BUTTON_INSET)),
-                row_gap: vh(2.0),
+                row_gap: vh(GAME_ROW_GAP_VH),
                 ..default()
             },
         ))
@@ -331,25 +332,14 @@ fn layout_play_area(
     };
     let header_beside = header_parent.parent() == controls;
     let available = area_node.size() * area_node.inverse_scale_factor();
-    let alongside = header_beside
-        || (available.x >= 520.0
-            && available.x > available.y
-            && available.y >= number_pad::COMPACT_HEIGHT);
-    let controls_width = if header_beside {
-        LANDSCAPE_CONTROLS_WIDTH
-    } else {
-        number_pad::COMPACT_WIDTH
-    };
-    let board_space = if alongside {
-        available - Vec2::new(controls_width + PAD_GAP, 0.0)
-    } else {
-        available - Vec2::new(0.0, number_pad::COMPACT_HEIGHT + PAD_GAP)
-    };
-    let side = board_space.min_element().clamp(0.0, MAX_BOARD_SIDE);
+    let (side, alongside) = fit_board(available, header_beside);
     let board_and_gap = side + PAD_GAP;
     let pad_space = if header_beside {
         let header_height = header_node.size().y * header_node.inverse_scale_factor();
-        Vec2::new(controls_width, available.y - header_height - PAD_GAP)
+        Vec2::new(
+            LANDSCAPE_CONTROLS_WIDTH,
+            available.y - header_height - PAD_GAP,
+        )
     } else if alongside {
         available - Vec2::new(board_and_gap, 0.0)
     } else {
@@ -386,7 +376,7 @@ fn layout_play_area(
     }
     if let Ok(mut style) = styles.get_mut(controls) {
         let width = px(if header_beside {
-            controls_width
+            LANDSCAPE_CONTROLS_WIDTH
         } else {
             pad_layout.size.x
         });
@@ -409,31 +399,58 @@ fn layout_play_area(
     }
 }
 
+fn fit_board(available: Vec2, header_beside: bool) -> (f32, bool) {
+    let alongside = header_beside
+        || (available.x >= 520.0
+            && available.x > available.y
+            && available.y >= number_pad::COMPACT_HEIGHT);
+    let reserved = if header_beside {
+        Vec2::new(LANDSCAPE_CONTROLS_WIDTH + PAD_GAP, 0.0)
+    } else if alongside {
+        Vec2::new(number_pad::COMPACT_WIDTH + PAD_GAP, 0.0)
+    } else {
+        Vec2::new(0.0, number_pad::COMPACT_HEIGHT + PAD_GAP)
+    };
+    let side = (available - reserved)
+        .min_element()
+        .clamp(0.0, MAX_BOARD_SIDE);
+    (side, alongside)
+}
+
 fn place_game_header(
     mut commands: Commands,
     screen: Single<(Entity, &ComputedNode), With<GameScreen>>,
     controls: Single<Entity, With<GameControls>>,
     header: Single<(Entity, &ChildOf), With<GameHeader>>,
     pause: Single<Entity, With<PauseButton>>,
-    timer: Single<Entity, With<GameTimerContainer>>,
+    timer: Single<(Entity, &ComputedNode), With<GameTimerContainer>>,
     mut styles: Query<&mut Node>,
 ) {
     let (screen, screen_node) = screen.into_inner();
     let (header, header_parent) = header.into_inner();
-    let space = screen_node.size() * screen_node.inverse_scale_factor()
-        - Vec2::new(2.0 * NAV_BUTTON_INSET, 2.0 * LANDSCAPE_VERTICAL_INSET);
-    let controls_height = NAV_BUTTON_HEIGHT + PAD_GAP + number_pad::COMPACT_HEIGHT;
-    let board_width = space.x - LANDSCAPE_CONTROLS_WIDTH - PAD_GAP;
-    // Trade some width for the height used by the header when a larger board will fit.
-    let header_beside = (controls_height..=416.0).contains(&space.y)
-        && board_width >= (space.y - NAV_BUTTON_HEIGHT / 2.0).max(180.0);
+    let (timer, timer_node) = timer.into_inner();
+    let screen_size = screen_node.size() * screen_node.inverse_scale_factor();
+    let width = screen_size.x - 2.0 * NAV_BUTTON_INSET;
+    let timer_height = timer_node.size().y * timer_node.inverse_scale_factor();
+    let header_row_height = NAV_BUTTON_HEIGHT.max(timer_height);
+    let controls_height = header_row_height + PAD_GAP + number_pad::COMPACT_HEIGHT;
+    let landscape_height = screen_size.y - 2.0 * LANDSCAPE_VERTICAL_INSET;
+    let (board_beside, _) = fit_board(Vec2::new(width, landscape_height), true);
+    // One header row gives the layout with the header above the board its best case.
+    // Its height does not depend on where the header is currently placed.
+    let row_gap = screen_size.y * GAME_ROW_GAP_VH / 100.0;
+    let height_below_header = screen_size.y - 2.0 * NAV_BUTTON_INSET - header_row_height - row_gap;
+    let (board_below, _) = fit_board(Vec2::new(width, height_below_header), false);
+    let header_beside = (controls_height..=416.0).contains(&landscape_height)
+        && board_beside >= 180.0
+        && board_beside > board_below;
     let parent = if header_beside { *controls } else { screen };
     if header_parent.parent() == parent {
         return;
     }
 
     let Ok([mut screen_style, mut header_style, mut pause_style, mut timer_style]) =
-        styles.get_many_mut([screen, header, *pause, *timer])
+        styles.get_many_mut([screen, header, *pause, timer])
     else {
         return;
     };
