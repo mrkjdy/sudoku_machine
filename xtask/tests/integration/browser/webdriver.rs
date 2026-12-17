@@ -406,6 +406,25 @@ impl GameBrowser {
         .await
     }
 
+    pub(super) async fn focus_puzzle_info_dom_button(&self, label: &str) -> Result<()> {
+        wait_for_ui("focused HTML Puzzle info button", json!(true), async || {
+            let response = self
+                .driver
+                .execute(
+                    r#"
+                    const control = [...document.querySelectorAll('[role="dialog"] button')]
+                        .find(button => button.textContent === arguments[0]);
+                    control?.focus();
+                    return !!control && document.activeElement === control;
+                "#,
+                    vec![json!(label)],
+                )
+                .await?;
+            Ok(response.json().clone())
+        })
+        .await
+    }
+
     async fn control_bounds(&self, control: &str) -> Result<Bounds> {
         let target = self
             .target_bounds(control, CONTROL, &json!(control))

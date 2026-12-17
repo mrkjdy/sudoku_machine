@@ -57,6 +57,30 @@ Feature: Fit the Sudoku board to the viewport
       | Tab        | Enter      |
 
   @browser
+  Scenario Outline: Activate the focused HTML Puzzle info button
+    Given the New Puzzle screen is open
+    When I enter the seed "keyboard-seed"
+    And I choose Start
+    And I tap Puzzle info
+    Then browser focus stays in Puzzle info on "Close"
+    When the browser requires a trusted click for clipboard writes
+    And I focus the browser dialog button "Copy seed keyboard-seed"
+    And I press <activation>
+    And the clipboard write completes
+    Then the browser receives the seed "keyboard-seed" and announces "Copied"
+    And browser focus stays in Puzzle info on "Copy seed keyboard-seed"
+    When the browser requires a trusted click for clipboard writes
+    And I focus the browser dialog button "Close"
+    And I press <activation>
+    Then the browser exposes the focused Puzzle info button
+    And the browser has received 0 clipboard writes
+
+    Examples:
+      | activation |
+      | Enter      |
+      | Space      |
+
+  @browser
   Scenario: Tab and Shift+Tab keep keyboard focus in Puzzle info
     Given the New Puzzle screen is open
     When I enter the seed "test"

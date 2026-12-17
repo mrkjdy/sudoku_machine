@@ -80,14 +80,29 @@ struct DialogKeyboard {
 }
 
 impl DialogKeyboard {
-    fn new(canvas: &Element, copy: impl Fn() + 'static) -> Result<Self, JsValue> {
+    fn new(
+        canvas: &Element,
+        buttons: [Element; 2],
+        copy: impl Fn() + 'static,
+    ) -> Result<Self, JsValue> {
         let control = Rc::new(Cell::new(Some(DialogControl::Close)));
         let focus = control.clone();
         let listener = Closure::<dyn FnMut(KeyboardEvent)>::new(move |event: KeyboardEvent| {
+            let key = event.key();
+            if matches!(key.as_str(), "Enter" | " ")
+                && event.target().is_some_and(|target| {
+                    buttons
+                        .iter()
+                        .any(|button| button.is_same_node(target.dyn_ref()))
+                })
+            {
+                // Let the focused HTML button generate its native click without also activating Bevy focus.
+                event.stop_propagation();
+                return;
+            }
             if !event.is_trusted() || event.is_composing() {
                 return;
             }
-            let key = event.key();
             if key == "Tab" {
                 if event.ctrl_key() || event.meta_key() || event.alt_key() {
                     return;
@@ -430,11 +445,10 @@ impl BrowserDialog {
                 }))
             }
         };
-        let keyboard = DialogKeyboard::new(canvas, {
+        let click_copy = {
             let copy_seed = copy_seed.clone();
-            move || copy_seed(false)
-        })?;
-        let click_copy = move || copy_seed(true);
+            move || copy_seed(true)
+        };
         let pointer = DialogPointer::new(canvas, {
             let click_copy = click_copy.clone();
             move |control| match control {
@@ -449,6 +463,13 @@ impl BrowserDialog {
             "game-puzzle-info-copy",
             &label,
             click_copy,
+        )?;
+        let keyboard = DialogKeyboard::new(
+            canvas,
+            [close.element.clone(), copy.element.clone()],
+            move || {
+                copy_seed(false);
+            },
         )?;
 
         root.append_child(&close.element)?;
