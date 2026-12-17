@@ -148,9 +148,23 @@ async fn checkpoint(world: &mut GameWorld) -> Result<()> {
     world.game().browser()?.capture_checkpoint().await
 }
 
-#[when(regex = r"^I press (Arrow Down|Arrow Up|Arrow Right|Delete|Enter|Space)$")]
+#[when(regex = r"^I press (Arrow Down|Arrow Up|Arrow Right|Delete|Enter|Space|Tab)$")]
 async fn press_game_key(world: &mut GameWorld, key: String) -> Result<()> {
     world.game().browser()?.send_keys(game_key(&key)?).await
+}
+
+#[when("I press Shift+Tab")]
+async fn press_shift_tab(world: &mut GameWorld) -> Result<()> {
+    world.game().browser()?.press_shift_tab().await
+}
+
+#[then(expr = "browser focus stays in Puzzle info on {string}")]
+async fn see_puzzle_info_focus(world: &mut GameWorld, label: String) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .wait_for_puzzle_info_focus(&label)
+        .await
 }
 
 #[when(expr = "I press the key sequence {string}")]
@@ -170,6 +184,7 @@ fn game_key(key: &str) -> Result<Key> {
         "Delete" => Ok(Key::Delete),
         "Enter" => Ok(Key::Enter),
         "Space" => Ok(Key::Space),
+        "Tab" => Ok(Key::Tab),
         _ => Err(format!("Unexpected game key {key:?}").into()),
     }
 }

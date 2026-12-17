@@ -362,6 +362,32 @@ impl GameBrowser {
         Ok(())
     }
 
+    pub(super) async fn press_shift_tab(&self) -> Result<()> {
+        self.driver
+            .action_chain()
+            .key_down(Key::Shift)
+            .send_keys(Key::Tab)
+            .key_up(Key::Shift)
+            .perform()
+            .await?;
+        Ok(())
+    }
+
+    pub(super) async fn wait_for_puzzle_info_focus(&self, label: &str) -> Result<()> {
+        wait_for_ui("focused Puzzle info control", json!(label), async || {
+            let response = self.driver.execute(
+                r#"
+                    const focused = document.activeElement;
+                    if (focused?.tagName !== 'CANVAS') return null;
+                    const control = document.getElementById(focused.getAttribute('aria-activedescendant'));
+                    return control?.closest('[role="dialog"]') ? control.textContent : null;
+                "#,
+                vec![],
+            ).await?;
+            Ok(response.json().clone())
+        }).await
+    }
+
     pub(super) async fn resize_viewport(&self, width: u32, height: u32) -> Result<()> {
         self.driver
             .cdp()

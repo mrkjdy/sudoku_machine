@@ -542,14 +542,14 @@ fn route_key(
                     }
                 }
                 _ => {
-                    let navigate = matches!(
-                        event.key_code,
-                        KeyCode::ArrowUp
-                            | KeyCode::ArrowDown
-                            | KeyCode::ArrowLeft
-                            | KeyCode::ArrowRight
-                    ) || cfg!(not(target_family = "wasm"))
-                        && event.key_code == KeyCode::Tab;
+                    let navigate =
+                        matches!(
+                            event.key_code,
+                            KeyCode::ArrowUp
+                                | KeyCode::ArrowDown
+                                | KeyCode::ArrowLeft
+                                | KeyCode::ArrowRight
+                        ) || (event.key_code == KeyCode::Tab && !key.copy_modifier && !key.alt);
                     if navigate {
                         let next = if current == Some(dialog.close) {
                             dialog.copy

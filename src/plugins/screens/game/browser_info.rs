@@ -86,11 +86,19 @@ impl DialogKeyboard {
             if !event.is_trusted() || event.is_composing() {
                 return;
             }
+            let key = event.key();
+            if key == "Tab" {
+                if event.ctrl_key() || event.meta_key() || event.alt_key() {
+                    return;
+                }
+                // Keep DOM focus on the canvas while Bevy moves focus within the dialog.
+                event.prevent_default();
+            }
             let Some(current) = focus.get() else {
                 return;
             };
-            match event.key().as_str() {
-                "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" if !event.repeat() => {
+            match key.as_str() {
+                "Tab" | "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" if !event.repeat() => {
                     // Keep up with navigation that Bevy will apply in its next update.
                     focus.set(Some(match current {
                         DialogControl::Close => DialogControl::Copy,

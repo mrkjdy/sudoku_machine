@@ -46,11 +46,30 @@ Feature: Fit the Sudoku board to the viewport
     And I tap Puzzle info
     Then Puzzle info exposes the rules, metadata, and seed "keyboard-seed"
     When the browser requires a trusted key press for clipboard writes
-    And I press the key sequence "Arrow Down, <activation>"
+    And I press the key sequence "<navigation>, <activation>"
     And the clipboard write completes
     Then the browser receives the seed "keyboard-seed" and announces "Copied"
 
     Examples:
-      | activation |
-      | Enter      |
-      | Space      |
+      | navigation | activation |
+      | Arrow Down | Enter      |
+      | Arrow Down | Space      |
+      | Tab        | Enter      |
+
+  @browser
+  Scenario: Tab and Shift+Tab keep keyboard focus in Puzzle info
+    Given the New Puzzle screen is open
+    When I enter the seed "test"
+    And I choose Start
+    And I click row 1, column 2
+    And I tap Puzzle info
+    Then browser focus stays in Puzzle info on "Close"
+    When I press Tab
+    Then browser focus stays in Puzzle info on "Copy seed test"
+    When I press Tab
+    Then browser focus stays in Puzzle info on "Close"
+    When I press Shift+Tab
+    Then browser focus stays in Puzzle info on "Copy seed test"
+    When I press Escape
+    Then the Game screen is shown
+    And the browser exposes the focused editable cell as "Row 1, column 2, Empty"
