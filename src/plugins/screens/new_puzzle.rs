@@ -25,10 +25,16 @@ use crate::{
 
 use super::{ScreenState, MENU_CONTROL_MIN_HEIGHT};
 
+#[cfg(target_family = "wasm")]
+mod browser_seed;
+
 const FORM_MAX_WIDTH: Val = Val::Rem(34.0);
 const BODY_FONT_SIZE: FontSize = FontSize::Rem(1.0);
 
 pub fn new_puzzle_menu_plugin(app: &mut App) {
+    #[cfg(target_family = "wasm")]
+    app.add_plugins(browser_seed::browser_seed_plugin);
+
     app.add_systems(OnEnter(ScreenState::NewPuzzle), new_puzzle_menu_setup)
         .add_plugins(dropdown::dropdown_plugin)
         .add_systems(
