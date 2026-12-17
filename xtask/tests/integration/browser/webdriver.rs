@@ -345,12 +345,13 @@ impl GameBrowser {
                     const button = [...document.querySelectorAll('[aria-label="Number pad"] button')]
                         .find(button => button.textContent === arguments[0]);
                     if (!button || button.disabled) throw new Error("Number pad button is unavailable");
-                    button.click();
+                    button.focus();
+                    if (document.activeElement !== button) throw new Error("Number pad button did not take focus");
                 "#,
                 vec![json!(label)],
             )
             .await?;
-        Ok(())
+        self.send_keys(Key::Enter).await
     }
 
     async fn touch_target(

@@ -4,8 +4,8 @@ use bevy::{
     a11y::AccessibilityNode, input_focus::InputFocus, prelude::*, ui::InteractionDisabled,
     ui_widgets::Activate, window::PrimaryWindow,
 };
-use wasm_bindgen::JsValue;
-use web_sys::{Document, Element};
+use wasm_bindgen::{JsCast, JsValue};
+use web_sys::{Document, Element, HtmlElement};
 
 use crate::plugins::common::bundles::puzzle_cell::{
     PuzzleCell, PuzzleCellBoard, PuzzleCellPosition, PUZZLE_BOARD_LABEL,
@@ -116,7 +116,13 @@ impl BrowserNumberPad {
         })
     }
 
-    fn sync(&self, keys: &PadKeys, modal: bool, commands: &mut Commands) -> Result<(), JsValue> {
+    fn sync(
+        &self,
+        canvas: &Element,
+        keys: &PadKeys,
+        modal: bool,
+        commands: &mut Commands,
+    ) -> Result<(), JsValue> {
         if self.group.has_attribute("hidden") != modal {
             self.group.toggle_attribute_with_force("hidden", modal)?;
         }
@@ -128,10 +134,22 @@ impl BrowserNumberPad {
                     .toggle_attribute_with_force("disabled", disabled)?;
             }
         }
+        let mut activated = false;
         for entity in self.presses.take() {
             if !modal && keys.get(entity).is_ok_and(|(_, _, disabled)| !disabled) {
                 commands.trigger(Activate { entity });
+                activated = true;
             }
+        }
+        // Return keyboard input to the grid if an HTML pad button took focus.
+        if activated
+            && self
+                .group
+                .owner_document()
+                .and_then(|document| document.active_element())
+                .is_some_and(|active| self.group.contains(Some(&active)))
+        {
+            canvas.unchecked_ref::<HtmlElement>().focus()?;
         }
         Ok(())
     }
@@ -203,8 +221,12 @@ pub(super) fn sync_board(
         }
         grid.info
             .sync(&grid.canvas, &grid.rows, window, &mut info, &mut focus)?;
-        grid.number_pad
-            .sync(&keys, info.dialog.is_some(), &mut info.commands)?;
+        grid.number_pad.sync(
+            &grid.canvas,
+            &keys,
+            info.dialog.is_some(),
+            &mut info.commands,
+        )?;
         if info.dialog.is_none() && (created || focus.is_changed()) {
             if let Some((position, _)) = focus.get().and_then(|entity| cells.get(entity).ok()) {
                 grid.canvas

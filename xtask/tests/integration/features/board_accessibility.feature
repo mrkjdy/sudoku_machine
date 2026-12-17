@@ -27,6 +27,12 @@ Feature: Expose the Sudoku board to assistive technology
     Then the browser exposes the focused editable cell as "Row 1, column 2, 4"
     When I activate Erase digit from the accessible number pad
     Then the browser exposes the focused editable cell as "Row 1, column 2, Empty"
+    When I press Arrow Right
+    Then the browser exposes the focused editable cell as "Row 1, column 3, Empty"
+    When I type "8"
+    Then the browser exposes the focused editable cell as "Row 1, column 3, 8"
+    When I press Delete
+    Then the browser exposes the focused editable cell as "Row 1, column 3, Empty"
 
   @browser
   Scenario: Navigate and edit the accessible Sudoku grid
