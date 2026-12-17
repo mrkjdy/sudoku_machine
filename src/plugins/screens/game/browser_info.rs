@@ -8,7 +8,7 @@ use bevy::{
     ui_widgets::Activate,
 };
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
-use web_sys::{Document, Element, Event, HtmlElement, MouseEvent, PointerEvent};
+use web_sys::{Document, Element, Event, HtmlElement, KeyboardEvent, MouseEvent, PointerEvent};
 
 use crate::plugins::{
     common::{
@@ -51,13 +51,85 @@ struct BrowserDialog {
     close: BrowserButton,
     copy: BrowserButton,
     pointer: CopyPointer,
-    copied: Rc<Cell<Option<async_channel::Receiver<bool>>>>,
+    keyboard: DialogKeyboard,
+    copied: Rc<Cell<Option<CopyResult>>>,
     close_entity: Entity,
+}
+
+struct CopyResult {
+    result: async_channel::Receiver<bool>,
+    focus_copy: bool,
 }
 
 struct BrowserButton {
     element: Element,
     _on_click: Closure<dyn FnMut(Event)>,
+}
+
+#[derive(Clone, Copy)]
+enum DialogControl {
+    Close,
+    Copy,
+}
+
+struct DialogKeyboard {
+    canvas: Element,
+    control: Rc<Cell<Option<DialogControl>>>,
+    listener: Closure<dyn FnMut(KeyboardEvent)>,
+}
+
+impl DialogKeyboard {
+    fn new(canvas: &Element, copy: impl Fn() + 'static) -> Result<Self, JsValue> {
+        let control = Rc::new(Cell::new(Some(DialogControl::Close)));
+        let focus = control.clone();
+        let listener = Closure::<dyn FnMut(KeyboardEvent)>::new(move |event: KeyboardEvent| {
+            if !event.is_trusted() || event.is_composing() {
+                return;
+            }
+            let Some(current) = focus.get() else {
+                return;
+            };
+            match event.key().as_str() {
+                "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" if !event.repeat() => {
+                    // Keep up with navigation that Bevy will apply in its next update.
+                    focus.set(Some(match current {
+                        DialogControl::Close => DialogControl::Copy,
+                        DialogControl::Copy => DialogControl::Close,
+                    }));
+                }
+                "Enter" | " " if matches!(current, DialogControl::Copy) => {
+                    if !event.repeat() {
+                        copy();
+                    }
+                    event.prevent_default();
+                    event.stop_immediate_propagation();
+                }
+                "Enter" | " " | "Escape" if !event.repeat() => focus.set(None),
+                _ => {}
+            }
+        });
+        let keyboard = Self {
+            canvas: canvas.clone(),
+            control,
+            listener,
+        };
+        keyboard.canvas.add_event_listener_with_callback_and_bool(
+            "keydown",
+            keyboard.listener.as_ref().unchecked_ref(),
+            true,
+        )?;
+        Ok(keyboard)
+    }
+}
+
+impl Drop for DialogKeyboard {
+    fn drop(&mut self) {
+        let _ = self.canvas.remove_event_listener_with_callback_and_bool(
+            "keydown",
+            self.listener.as_ref().unchecked_ref(),
+            true,
+        );
+    }
 }
 
 // Listen on the canvas so touch drags reach Bevy's scroll area.
@@ -229,10 +301,12 @@ impl BrowserInfo {
                 let visible = copy.intersect(bounds(dialog.body)?);
                 (visible.min.cmplt(visible.max).all()).then_some(visible)
             }));
-        if let Some(result) = view.copied.take() {
+        if let Some(copy) = view.copied.take() {
             if let Ok(mut feedback) = info.feedback.get_mut(dialog.copy) {
-                feedback.begin(result);
-                focus.set(dialog.copy, FocusCause::Pressed);
+                feedback.begin(copy.result);
+                if copy.focus_copy {
+                    focus.set(dialog.copy, FocusCause::Pressed);
+                }
             }
         }
         let seconds = session.elapsed().as_secs();
@@ -240,11 +314,11 @@ impl BrowserInfo {
             view.seconds = seconds;
             view.elapsed.set_text_content(Some(&elapsed_label(seconds)));
         }
-        let active = if focus.get() == Some(dialog.copy) {
-            &view.copy
-        } else {
-            &view.close
+        let (control, active) = match focus.get() {
+            Some(entity) if entity == dialog.copy => (DialogControl::Copy, &view.copy),
+            _ => (DialogControl::Close, &view.close),
         };
+        view.keyboard.control.set(Some(control));
         set_attribute(canvas, "aria-activedescendant", &active.element.id())?;
         Ok(())
     }
@@ -276,12 +350,27 @@ impl BrowserDialog {
         let copy_seed = {
             let copied = copied.clone();
             let seed = session.seed().to_owned();
-            move || copied.set(Some(ClipboardResource::copy_during_gesture(seed.clone())))
+            move |focus_copy| {
+                copied.set(Some(CopyResult {
+                    result: ClipboardResource::copy_during_gesture(seed.clone()),
+                    focus_copy,
+                }))
+            }
         };
-        let pointer = CopyPointer::new(canvas, copy_seed.clone())?;
+        let keyboard = DialogKeyboard::new(canvas, {
+            let copy_seed = copy_seed.clone();
+            move || copy_seed(false)
+        })?;
+        let click_copy = move || copy_seed(true);
+        let pointer = CopyPointer::new(canvas, click_copy.clone())?;
         let label = format!("Copy seed {}", session.seed());
-        let copy =
-            BrowserButton::new(document, canvas, "game-puzzle-info-copy", &label, copy_seed)?;
+        let copy = BrowserButton::new(
+            document,
+            canvas,
+            "game-puzzle-info-copy",
+            &label,
+            click_copy,
+        )?;
 
         root.append_child(&close.element)?;
         let rules = document.create_element("p")?;
@@ -306,6 +395,7 @@ impl BrowserDialog {
             close,
             copy,
             pointer,
+            keyboard,
             copied,
             close_entity,
         })

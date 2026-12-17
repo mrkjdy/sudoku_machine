@@ -37,3 +37,20 @@ Feature: Fit the Sudoku board to the viewport
     When I tap Close Puzzle info
     Then the Game screen is shown
     And the browser exposes the focused editable cell as "Row 1, column 1, Empty"
+
+  @browser
+  Scenario Outline: Copy a seed with a trusted keyboard event in Puzzle info
+    Given the New Puzzle screen is open
+    When I enter the seed "keyboard-seed"
+    And I choose Start
+    And I tap Puzzle info
+    Then Puzzle info exposes the rules, metadata, and seed "keyboard-seed"
+    When the browser requires a trusted key press for clipboard writes
+    And I press the key sequence "Arrow Down, <activation>"
+    And the clipboard write completes
+    Then the browser receives the seed "keyboard-seed" and announces "Copied"
+
+    Examples:
+      | activation |
+      | Enter      |
+      | Space      |
