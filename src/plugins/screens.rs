@@ -4,7 +4,14 @@ mod game;
 mod history;
 mod home;
 mod new_puzzle;
+mod playthrough_format;
 
+#[cfg(any(
+    all(target_family = "wasm", feature = "browser-test-ui"),
+    all(not(target_family = "wasm"), feature = "native-test-ui"),
+))]
+pub(in crate::plugins) use game::PuzzleInfoCopy;
+pub(super) use game::{PuzzleInfoButton, PuzzleInfoDialog};
 pub(super) use history::prepare_history_keyboard;
 
 pub fn screen_plugin(app: &mut App) {
@@ -224,10 +231,10 @@ mod tests {
         assert_eq!(world.resource::<ActiveGame>().seed(), "q");
 
         assert_focused_label(press(&mut app, window, &left), "Pause");
-        assert_focused_label(press(&mut app, window, &right), "Copy seed");
+        assert_focused_label(press(&mut app, window, &right), "Puzzle info");
         assert_cell(press(&mut app, window, &down), 0, 0);
         assert_cell(press(&mut app, window, &right), 0, 1);
-        assert_focused_label(press(&mut app, window, &up), "Copy seed");
+        assert_focused_label(press(&mut app, window, &up), "Puzzle info");
         assert_cell(press(&mut app, window, &down), 0, 1);
 
         let world = press(&mut app, window, &escape);

@@ -1,7 +1,4 @@
-use bevy::{
-    a11y::AccessibilityNode, ecs::system::NonSendMarker, input_focus::InputFocus, prelude::*,
-    window::PrimaryWindow,
-};
+use bevy::{a11y::AccessibilityNode, input_focus::InputFocus, prelude::*, window::PrimaryWindow};
 use wasm_bindgen::JsValue;
 use web_sys::{Document, Element};
 
@@ -9,15 +6,24 @@ use crate::plugins::common::bundles::puzzle_cell::{
     PuzzleCell, PuzzleCellBoard, PuzzleCellPosition, PUZZLE_BOARD_LABEL,
 };
 
+use super::browser_info::{BrowserInfo, InfoAccess};
+
 pub(super) struct BrowserGrid {
+    info: BrowserInfo,
     canvas: Element,
     rows: Vec<Element>,
     cells: Vec<Vec<Element>>,
 }
 
 impl BrowserGrid {
-    fn new(document: &Document, canvas: Element, board: &PuzzleCellBoard) -> Result<Self, JsValue> {
+    fn new(
+        document: &Document,
+        canvas: Element,
+        board: &PuzzleCellBoard,
+        opener: Entity,
+    ) -> Result<Self, JsValue> {
         let mut grid = Self {
+            info: BrowserInfo::new(document, &canvas, opener)?,
             canvas,
             rows: Vec::with_capacity(board.rows),
             cells: Vec::with_capacity(board.rows),
@@ -71,24 +77,25 @@ impl Drop for BrowserGrid {
 
 pub(super) fn sync_board(
     board: Option<Res<PuzzleCellBoard>>,
-    focus: Res<InputFocus>,
+    mut focus: ResMut<InputFocus>,
     window: Query<&Window, With<PrimaryWindow>>,
     cells: Query<(&PuzzleCellPosition, Ref<AccessibilityNode>), With<PuzzleCell>>,
-    mut browser: Local<Option<BrowserGrid>>,
-    _main_thread: NonSendMarker,
+    browser: NonSendMut<Option<BrowserGrid>>,
+    mut info: InfoAccess,
 ) {
-    let Some(board) = board else {
+    let browser = browser.into_inner();
+    let (Some(board), Some(opener)) = (board, info.opener.as_ref().map(|opener| **opener)) else {
         *browser = None;
         return;
     };
 
     let result = (|| -> Result<(), JsValue> {
+        let Ok(window) = window.single() else {
+            return Ok(());
+        };
         let created = browser.is_none() || board.is_added();
         if created {
             let Some(document) = web_sys::window().and_then(|window| window.document()) else {
-                return Ok(());
-            };
-            let Ok(window) = window.single() else {
                 return Ok(());
             };
             let Some(canvas) =
@@ -97,9 +104,9 @@ pub(super) fn sync_board(
                 return Ok(());
             };
             *browser = None;
-            *browser = Some(BrowserGrid::new(&document, canvas, &board)?);
+            *browser = Some(BrowserGrid::new(&document, canvas, &board, opener)?);
         }
-        let grid = browser.as_ref().unwrap();
+        let grid = browser.as_mut().unwrap();
 
         for (position, node) in &cells {
             if created || node.is_changed() {
@@ -113,7 +120,9 @@ pub(super) fn sync_board(
                 }
             }
         }
-        if created || focus.is_changed() {
+        grid.info
+            .sync(&grid.canvas, &grid.rows, window, &mut info, &mut focus)?;
+        if info.dialog.is_none() && (created || focus.is_changed()) {
             if let Some((position, _)) = focus.get().and_then(|entity| cells.get(entity).ok()) {
                 grid.canvas
                     .set_attribute("aria-activedescendant", &grid.cell(position).id())?;

@@ -35,11 +35,12 @@ async fn see_clipboard_read(world: &mut GameWorld) -> Result<()> {
 }
 
 #[when(
-    regex = r"^the browser (requires a trusted release for|requires a trusted key press for|rejects) clipboard writes$"
+    regex = r"^the browser (requires a trusted release for|requires a trusted click for|requires a trusted key press for|rejects) clipboard writes$"
 )]
 async fn set_clipboard_writes(world: &mut GameWorld, behavior: String) -> Result<()> {
     let trusted_event = match behavior.as_str() {
         "requires a trusted release for" => Some("pointerup"),
+        "requires a trusted click for" => Some("click"),
         "requires a trusted key press for" => Some("keydown"),
         _ => None,
     };
@@ -74,6 +75,34 @@ async fn touch_history_seed(world: &mut GameWorld, gesture: String, number: usiz
         .browser()?
         .touch_history_copy(index, gesture == "drag from")
         .await
+}
+
+#[when(regex = r"^I tap (Puzzle info|Copy seed in Puzzle info|Close Puzzle info)$")]
+async fn tap_puzzle_info_button(world: &mut GameWorld, button: String) -> Result<()> {
+    let control = match button.as_str() {
+        "Puzzle info" => "PuzzleInfo",
+        "Copy seed in Puzzle info" => "CopySeed",
+        _ => "ClosePuzzleInfo",
+    };
+    world
+        .game()
+        .browser()?
+        .touch_puzzle_info_button(control, false)
+        .await
+}
+
+#[when("I drag from Copy seed in Puzzle info")]
+async fn drag_from_puzzle_info_copy(world: &mut GameWorld) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .touch_puzzle_info_button("CopySeed", true)
+        .await
+}
+
+#[then(expr = "Puzzle info exposes the rules, metadata, and seed {string}")]
+async fn see_puzzle_info(world: &mut GameWorld, seed: String) -> Result<()> {
+    world.game().browser()?.wait_for_puzzle_info(&seed).await
 }
 
 #[when("I tap the History search field")]

@@ -9,10 +9,31 @@ Feature: Fit the Sudoku board to the viewport
     Then the Game screen is shown
     And the square board fills the available space below the single-row header
     When I resize the browser viewport to 390 by 844
-    Then the square board fills the available space below the wrapped header
+    Then the square board fills the available space below the single-row header
     When I resize the browser viewport to 844 by 390
     Then the square board fills the available space below the single-row header
-    When I resize the browser viewport to 460 by 390
+    When I resize the browser viewport to 320 by 390
     Then the square board fills the available space below the wrapped header
     When I resize the browser viewport to 560 by 390
     Then the square board fills the available space below the single-row header
+
+
+  @browser
+  Scenario: Read and copy a long seed from Puzzle info on a phone-sized screen
+    Given the New Puzzle screen is open
+    When I resize the browser viewport to 390 by 844
+    And I enter the seed "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    And I choose Start
+    Then the square board fills the available space below the single-row header
+    When I click row 1, column 1
+    And the browser requires a trusted click for clipboard writes
+    And I tap Puzzle info
+    Then Puzzle info exposes the rules, metadata, and seed "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    When I drag from Copy seed in Puzzle info
+    Then the browser has received 0 clipboard writes
+    When I tap Copy seed in Puzzle info
+    And the clipboard write completes
+    Then the browser receives the seed "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ" and announces "Copied"
+    When I tap Close Puzzle info
+    Then the Game screen is shown
+    And the browser exposes the focused editable cell as "Row 1, column 1, Empty"

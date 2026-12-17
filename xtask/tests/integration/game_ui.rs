@@ -56,6 +56,7 @@ pub(crate) trait Game {
     }
 
     async fn wait_for_game_seed(&self, expected: &str) -> Result<()> {
+        self.click_control("PuzzleInfo").await?;
         wait_for_ui("game seed", json!(expected), async || {
             let rows = self.query(&[TEXT], &[GAME_SEED_LABEL]).await?;
             let [label] = rows.as_slice() else {
@@ -63,7 +64,8 @@ pub(crate) trait Game {
             };
             Ok(label["components"][TEXT].clone())
         })
-        .await
+        .await?;
+        self.click_control("ClosePuzzleInfo").await
     }
 
     async fn wait_for_continue_disabled(&self, disabled: bool) -> Result<()> {

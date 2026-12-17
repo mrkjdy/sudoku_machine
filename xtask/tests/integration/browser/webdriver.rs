@@ -229,6 +229,62 @@ impl GameBrowser {
         .await
     }
 
+    pub(super) async fn touch_puzzle_info_button(&self, control: &str, drag: bool) -> Result<()> {
+        self.touch_control(control, &json!(control), drag).await
+    }
+
+    pub(super) async fn wait_for_puzzle_info(&self, seed: &str) -> Result<()> {
+        self.driver
+            .cdp()
+            .send_raw("Accessibility.enable", ())
+            .await?;
+        let expected = json!({
+            "modal": true,
+            "board_hidden": true,
+            "close": true,
+            "copy": true,
+            "rules": true,
+            "seed": true,
+            "created": true,
+            "last_played": true,
+            "elapsed": true,
+        });
+        wait_for_ui("accessible Puzzle info dialog", expected, async || {
+            let nodes = self.accessibility_nodes().await?;
+            let dialog = nodes
+                .iter()
+                .find(|node| {
+                    node["ignored"] == false
+                        && node["role"]["value"] == "dialog"
+                        && node["name"]["value"] == "Puzzle info"
+                })
+                .ok_or("Chrome did not expose the Puzzle info dialog")?;
+            let button = |name: &str| {
+                accessible_children(&nodes, dialog, "button")
+                    .any(|child| child["name"]["value"] == name)
+            };
+            let text = |predicate: &dyn Fn(&str) -> bool| {
+                nodes.iter().any(|node| {
+                    node["ignored"] == false
+                        && node["role"]["value"] == "StaticText"
+                        && node["name"]["value"].as_str().is_some_and(predicate)
+                })
+            };
+            Ok(json!({
+                "modal": ax_property(dialog, "modal").and_then(|value| value["value"].as_bool()),
+                "board_hidden": sudoku_grid(&nodes).is_none(),
+                "close": button("Close"),
+                "copy": button(&format!("Copy seed {seed}")),
+                "rules": text(&|value| value.contains("row, column, and 3x3 box")),
+                "seed": text(&|value| value == "Seed"),
+                "created": text(&|value| value == "Created"),
+                "last_played": text(&|value| value == "Last played"),
+                "elapsed": text(&|value| value == "Elapsed time"),
+            }))
+        })
+        .await
+    }
+
     pub(super) async fn tap_history_search(&self) -> Result<()> {
         self.touch_control("History search field", &json!("HistorySearch"), false)
             .await?;
@@ -351,7 +407,8 @@ impl GameBrowser {
                 vec![],
             ).await?.convert()?;
             let pause = self.control_bounds("Pause").await?;
-            let seed = self.control_bounds("CopySeed").await?;
+            let info = self.control_bounds("PuzzleInfo").await?;
+            let timer = self.control_bounds("GameTimer").await?;
             let board = self.control_bounds("PuzzleBoard").await?;
 
             // Bounds use physical pixels. Pause's left inset is the game's gutter.
@@ -361,8 +418,8 @@ impl GameBrowser {
                 .min(680.0 * scale);
             let width = board.right - board.left;
             let height = board.bottom - board.top;
-            if (seed.top >= pause.bottom) == wrapped
-                && board.top >= pause.bottom.max(seed.bottom)
+            if (info.top >= pause.bottom) == wrapped
+                && board.top >= pause.bottom.max(info.bottom).max(timer.bottom)
                 && board.left >= gutter - 1.0
                 && board.right <= canvas_width - gutter + 1.0
                 && board.bottom <= canvas_height - gutter + 1.0
@@ -372,7 +429,7 @@ impl GameBrowser {
                 Ok(json!(true))
             } else {
                 Err(format!(
-                    "{width}×{height} board with bounds {board:?} in a {canvas_width}×{canvas_height} canvas, expected a {expected_side}px square below a {} header and within the {gutter}px gutter; Pause {pause:?}, Copy Seed {seed:?}",
+                    "{width}×{height} board with bounds {board:?} in a {canvas_width}×{canvas_height} canvas, expected a {expected_side}px square below a {} header and within the {gutter}px gutter; Pause {pause:?}, Puzzle info {info:?}, timer {timer:?}",
                     if wrapped { "wrapped" } else { "single-row" },
                 ).into())
             }

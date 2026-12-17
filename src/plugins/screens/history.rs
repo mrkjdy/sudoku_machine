@@ -19,7 +19,7 @@ use crate::{
     plugins::{
         common::{
             bundles::{
-                copy_button::{copy_button, copy_button_status, CopyButton, CopyButtonLayout},
+                copy_button::{copy_button, copy_button_status, CopyButton},
                 text_input::{text_input_bundle, TextInputEdits},
             },
             scene::BundleScene,
@@ -39,13 +39,15 @@ use crate::{
     puzzles::PlaythroughId,
 };
 
-use super::{ScreenState, MENU_CONTROL_MIN_HEIGHT};
+use super::{
+    playthrough_format::{self as dates, elapsed_label},
+    ScreenState, MENU_CONTROL_MIN_HEIGHT,
+};
 
 #[cfg(target_family = "wasm")]
 mod browser_accessibility;
 #[cfg(target_family = "wasm")]
 mod browser_copy;
-mod dates;
 
 const TOUCH_DRAG_THRESHOLD: f32 = 6.0;
 const SEARCH_LABEL: &str = "Search History";
@@ -635,10 +637,7 @@ impl HistoryCard {
                 },
                 kind.menu_target(index),
             ))
-            .apply_scene(copy_button(
-                history_seed_button(&data, index),
-                CopyButtonLayout::Wrap,
-            ))
+            .apply_scene(copy_button(history_seed_button(&data, index)))
             .observe(click_action)
             .observe(reveal_focused_action)
             .id();
@@ -1027,17 +1026,6 @@ fn current_node(is_current: bool) -> Node {
             Display::None
         },
         ..default()
-    }
-}
-
-fn elapsed_label(total_seconds: u64) -> String {
-    let hours = total_seconds / 3600;
-    let minutes = total_seconds / 60 % 60;
-    let seconds = total_seconds % 60;
-    match (hours, minutes) {
-        (0, 0) => format!("{seconds}s"),
-        (0, _) => format!("{minutes}m {seconds:02}s"),
-        _ => format!("{hours}h {minutes:02}m {seconds:02}s"),
     }
 }
 

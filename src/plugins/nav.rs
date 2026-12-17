@@ -49,23 +49,6 @@ pub(super) struct BackButton;
 )]
 pub(super) struct PauseButton;
 
-#[derive(Component, Clone, Default)]
-#[require(
-    ActionButton,
-    ThemedBackgroundColor,
-    ThemedBorderColor,
-    ThemedBorderRadius,
-    ThemedBorderRect
-)]
-#[cfg_attr(
-    any(
-        all(target_family = "wasm", feature = "browser-test-ui"),
-        all(not(target_family = "wasm"), feature = "native-test-ui"),
-    ),
-    require(super::test_ui::UiControl::CopySeed)
-)]
-pub(super) struct SeedButton;
-
 fn nav_setup(mut commands: Commands) {
     commands
         .spawn((
@@ -180,6 +163,7 @@ fn nav_escape_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::screens::PuzzleInfoButton;
     use bevy::{
         input::{
             keyboard::{Key, KeyboardInput},
@@ -192,7 +176,7 @@ mod tests {
 
     #[cfg_attr(not(target_family = "wasm"), test)]
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
-    fn keyboard_focuses_copy_seed_and_pause_returns_home() {
+    fn keyboard_focuses_puzzle_info_and_pause_returns_home() {
         let mut app = App::new();
         app.add_plugins((StatesPlugin, InputPlugin, InputFocusPlugin, nav_plugin))
             .insert_state(ScreenState::Game);
@@ -202,7 +186,7 @@ mod tests {
         let pause = world.spawn((PauseButton, NavButton)).observe(go_back).id();
         app.update();
 
-        // The unfinished puzzle types have Pause but no grid or Copy Seed button.
+        // The unfinished puzzle types have Pause but no grid or Puzzle info button.
         app.world_mut().write_message(KeyboardInput {
             key_code: KeyCode::ArrowLeft,
             logical_key: Key::ArrowLeft,
@@ -214,7 +198,7 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<InputFocus>().get(), Some(pause));
 
-        let seed = app.world_mut().spawn(SeedButton).id();
+        let info = app.world_mut().spawn(PuzzleInfoButton).id();
 
         app.world_mut().write_message(KeyboardInput {
             key_code: KeyCode::KeyC,
@@ -225,7 +209,7 @@ mod tests {
             window,
         });
         app.update();
-        assert_eq!(app.world().resource::<InputFocus>().get(), Some(seed));
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(info));
 
         for (key_code, logical_key) in [
             (KeyCode::KeyP, Key::Character("p".into())),
@@ -250,17 +234,17 @@ mod tests {
 
     #[cfg_attr(not(target_family = "wasm"), test)]
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
-    fn escape_clears_copy_seed_focus_before_returning_home() {
+    fn escape_clears_puzzle_info_focus_before_returning_home() {
         let mut app = App::new();
         app.add_plugins(StatesPlugin)
             .insert_state(ScreenState::Game)
             .add_message::<KeyboardInput>()
             .add_plugins(nav_plugin);
 
-        let seed = app.world_mut().spawn(SeedButton).id();
+        let info = app.world_mut().spawn(PuzzleInfoButton).id();
         app.world_mut()
             .resource_mut::<InputFocus>()
-            .set(seed, FocusCause::Navigated);
+            .set(info, FocusCause::Navigated);
         app.update();
 
         for repeat in [false, true, false] {

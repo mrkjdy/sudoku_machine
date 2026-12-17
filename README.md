@@ -273,11 +273,12 @@ and read the response's `value` field.
 | `bevy_input_focus::InputFocus` | Compare `current_focus` with the query row's `entity`. A null or unmatched entity means no control or cell has focus. |
 
 - `UiControl` identifies `Continue`, `NewPuzzle`, `History`, `Back`,
-  `PuzzleType`, `SeedInput`, `Start`, `Pause`, and `CopySeed`. An open
+  `PuzzleType`, `SeedInput`, `Start`, `Pause`, and `PuzzleInfo`. The Game
+  dialog exposes `CopySeed` and `ClosePuzzleInfo`. An open
   dropdown's options use `{ PuzzleTypeOption: index }`, where the index is
   the zero-based puzzle type value.
 - Select `SeedInputValue` from the same module to read the editable seed
-  string. For the in-game seed, query `bevy_ui::widget::text::Text` with a
+  string. With Puzzle info open, query `bevy_ui::widget::text::Text` with a
   `filter.with` on `sudoku_machine::plugins::test_ui::GameSeedLabel`.
 - Query `sudoku_machine::plugins::common::bundles::puzzle_cell::PuzzleCellPosition`
   to find cells on the active board by zero-based `row` and `col`. For cell
