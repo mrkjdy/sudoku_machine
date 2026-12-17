@@ -684,6 +684,7 @@ mod tests {
             .single(world)
             .unwrap();
         world.trigger(Activate { entity: opener });
+        world.flush();
         let copy = world.resource::<PuzzleInfoDialog>().copy;
         world.trigger(Activate { entity: copy });
         JsFuture::from(next_browser_task()).await.unwrap();
