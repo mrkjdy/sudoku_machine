@@ -236,6 +236,146 @@ impl GameBrowser {
         self.touch_control(control, &json!(control), drag).await
     }
 
+    pub(super) async fn scroll_new_puzzle_form(&self) -> Result<()> {
+        let form = self.control_bounds("NewPuzzleForm").await?;
+        let canvas: [f64; 4] = self
+            .driver
+            .execute(
+                r#"
+                    const canvas = document.querySelector("canvas");
+                    const rect = canvas.getBoundingClientRect();
+                    return [rect.left, rect.top, rect.width / canvas.width, rect.height / canvas.height];
+                "#,
+                vec![],
+            )
+            .await?
+            .convert()?;
+        let [left, top, sx, sy] = canvas;
+        let x = (left + (form.left + form.right) / 2.0 * sx).round() as i64;
+        let from = (top + (form.bottom - 12.0) * sy).round() as i64;
+        let to = (top + (form.top + 12.0) * sy).round() as i64;
+        self.touch_at(x, from, &[to]).await
+    }
+
+    pub(super) async fn touch_new_puzzle_control(&self, control: &str, drag: bool) -> Result<()> {
+        self.touch_control(control, &json!(control), drag).await
+    }
+
+    pub(super) async fn wait_for_new_puzzle_control_fit(
+        &self,
+        control: &str,
+        fits: bool,
+    ) -> Result<()> {
+        wait_for_ui(
+            &format!("{control} fits in the New Puzzle form"),
+            json!(fits),
+            async || {
+                let form = self.control_bounds("NewPuzzleForm").await?;
+                let target = self.control_bounds(control).await?;
+                let canvas_height: f64 = self
+                    .driver
+                    .execute("return document.querySelector('canvas').height;", vec![])
+                    .await?
+                    .convert()?;
+                Ok(json!(
+                    target.top >= form.top - 1.0
+                        && target.bottom <= form.bottom.min(canvas_height) + 1.0
+                ))
+            },
+        )
+        .await
+    }
+
+    pub(super) async fn emulate_touch_input(&self) -> Result<()> {
+        self.driver
+            .cdp()
+            .send_raw(
+                "Emulation.setTouchEmulationEnabled",
+                json!({"enabled": true}),
+            )
+            .await?;
+        wait_for_ui("coarse primary pointer", json!(true), async || {
+            let matches = self
+                .driver
+                .execute("return matchMedia('(pointer: coarse)').matches", vec![])
+                .await?;
+            Ok(matches.json().clone())
+        })
+        .await
+    }
+
+    pub(super) async fn simulate_keyboard_height(&self, visible_height: u32) -> Result<()> {
+        self.driver
+            .execute(
+                r#"
+                    Object.defineProperty(visualViewport, "height", {
+                        value: arguments[0],
+                        configurable: true,
+                    });
+                "#,
+                vec![json!(visible_height)],
+            )
+            .await?;
+        wait_for_ui("canvas height with the keyboard open", json!(visible_height), async || {
+            let height = self.driver.execute(
+                "return Math.round(document.querySelector('canvas').getBoundingClientRect().height);",
+                vec![],
+            ).await?;
+            Ok(height.json().clone())
+        })
+        .await
+    }
+
+    pub(super) async fn restore_visual_viewport(&self) -> Result<()> {
+        self.driver
+            .execute("delete visualViewport.height;", vec![])
+            .await?;
+        wait_for_ui("canvas fills the restored viewport", json!(true), async || {
+            let restored = self.driver.execute(
+                "return Math.abs(document.querySelector('canvas').getBoundingClientRect().height - innerHeight) < 1;",
+                vec![],
+            ).await?;
+            Ok(restored.json().clone())
+        })
+        .await
+    }
+
+    pub(super) async fn wait_for_visible_browser_seed(&self) -> Result<()> {
+        wait_for_ui(
+            "focused browser Seed input",
+            json!("new-puzzle-seed"),
+            async || {
+                let active = self
+                    .driver
+                    .execute("return document.activeElement.id;", vec![])
+                    .await?;
+                Ok(active.json().clone())
+            },
+        )
+        .await?;
+        wait_for_ui(
+            "focused HTML Seed fits above the keyboard",
+            json!(true),
+            async || {
+                let visible = self
+                    .driver
+                    .execute(
+                        r#"
+                    const input = document.getElementById("new-puzzle-seed");
+                    const rect = input?.getBoundingClientRect();
+                    return input === document.activeElement && !!rect
+                        && rect.height >= 43 && rect.top >= visualViewport.offsetTop
+                        && rect.bottom <= visualViewport.offsetTop + visualViewport.height;
+                "#,
+                        vec![],
+                    )
+                    .await?;
+                Ok(visible.json().clone())
+            },
+        )
+        .await
+    }
+
     pub(super) async fn wait_for_puzzle_info(&self, seed: &str) -> Result<()> {
         self.driver
             .cdp()
@@ -363,20 +503,23 @@ impl GameBrowser {
     ) -> Result<()> {
         let target = self.target_location(label, component, value).await?;
         let (x, y) = target.viewport_center;
+        let moves = [y - 30, y];
+        self.touch_at(x, y, if drag { &moves } else { &[] }).await
+    }
+
+    async fn touch_at(&self, x: i64, y: i64, moves: &[i64]) -> Result<()> {
         let cdp = self.driver.cdp();
         cdp.send_raw(
             "Input.dispatchTouchEvent",
             json!({"type": "touchStart", "touchPoints": [{"x": x, "y": y}]}),
         )
         .await?;
-        if drag {
-            for y in [y - 30, y] {
-                cdp.send_raw(
-                    "Input.dispatchTouchEvent",
-                    json!({"type": "touchMove", "touchPoints": [{"x": x, "y": y}]}),
-                )
-                .await?;
-            }
+        for y in moves {
+            cdp.send_raw(
+                "Input.dispatchTouchEvent",
+                json!({"type": "touchMove", "touchPoints": [{"x": x, "y": y}]}),
+            )
+            .await?;
         }
         cdp.send_raw(
             "Input.dispatchTouchEvent",

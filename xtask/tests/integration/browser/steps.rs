@@ -13,6 +13,75 @@ async fn resize_viewport(world: &mut GameWorld, width: u32, height: u32) -> Resu
     world.game().browser()?.resize_viewport(width, height).await
 }
 
+#[when("I swipe up in the New Puzzle form")]
+async fn scroll_new_puzzle_form(world: &mut GameWorld) -> Result<()> {
+    world.game().browser()?.scroll_new_puzzle_form().await
+}
+
+#[when(regex = r"^I (tap|drag from) (Start|Seed) in New Puzzle$")]
+async fn touch_new_puzzle_control(
+    world: &mut GameWorld,
+    gesture: String,
+    label: String,
+) -> Result<()> {
+    let control = if label == "Seed" {
+        "SeedInput"
+    } else {
+        "Start"
+    };
+    world
+        .game()
+        .browser()?
+        .touch_new_puzzle_control(control, gesture == "drag from")
+        .await
+}
+
+#[then(regex = r"^(Start|Seed) is (fully visible|clipped) in the New Puzzle form$")]
+async fn see_new_puzzle_control_fit(
+    world: &mut GameWorld,
+    label: String,
+    fit: String,
+) -> Result<()> {
+    let control = if label == "Seed" {
+        "SeedInput"
+    } else {
+        "Start"
+    };
+    world
+        .game()
+        .browser()?
+        .wait_for_new_puzzle_control_fit(control, fit == "fully visible")
+        .await
+}
+
+#[when("I enable browser touch emulation")]
+async fn emulate_touch_input(world: &mut GameWorld) -> Result<()> {
+    world.game().browser()?.emulate_touch_input().await
+}
+
+#[when(expr = "the simulated software keyboard leaves {int} vertical pixels visible")]
+async fn simulate_keyboard_height(world: &mut GameWorld, height: u32) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .simulate_keyboard_height(height)
+        .await
+}
+
+#[when("the simulated software keyboard closes")]
+async fn restore_visual_viewport(world: &mut GameWorld) -> Result<()> {
+    world.game().browser()?.restore_visual_viewport().await
+}
+
+#[then("the browser Seed field remains focused above the keyboard")]
+async fn see_visible_browser_seed(world: &mut GameWorld) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .wait_for_visible_browser_seed()
+        .await
+}
+
 #[then(
     regex = r"^the square board fits below the (wrapped|single-row) header with the number pad (beside|below) it$"
 )]

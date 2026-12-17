@@ -3,7 +3,7 @@ use bevy::{
     a11y::{AccessibilityNode, AccessibilitySystems},
     ecs::entity::EntityHashSet,
     picking::{
-        events::{PointerPress, PointerState},
+        events::{PointerClick, PointerPress, PointerState},
         hover::{HoverMap, Hovered},
         pointer::{PointerButton, PointerId},
         Pickable,
@@ -15,7 +15,7 @@ use bevy::{
 };
 
 use super::{focus::PointerFocusable, node::ThemedBackgroundColor, Theme};
-use crate::plugins::screens::ScreenState;
+use crate::plugins::{common::bundles::touch_scroll::TouchScrollArea, screens::ScreenState};
 
 /// A pickable UI button with themed interaction colors and an accessible role.
 #[derive(Component, Default)]
@@ -40,6 +40,7 @@ pub(in crate::plugins) struct ActivateOnRelease;
 pub fn themed_button_plugin(app: &mut App) {
     app.add_message::<WindowEvent>()
         .add_observer(activate_on_primary_press)
+        .add_observer(activate_on_touch_tap)
         .add_systems(Update, update_button_backgrounds)
         .add_systems(
             PostUpdate,
@@ -170,6 +171,8 @@ fn update_button_backgrounds(
 fn activate_on_primary_press(
     mut press: On<PointerPress>,
     buttons: Query<Has<InteractionDisabled>, (With<ActionButton>, Without<ActivateOnRelease>)>,
+    parents: Query<&ChildOf>,
+    touch_scroll_areas: Query<(), With<TouchScrollArea>>,
     screen: Option<Res<State<ScreenState>>>,
     mut commands: Commands,
 ) {
@@ -181,10 +184,36 @@ fn activate_on_primary_press(
     if press.button == PointerButton::Primary
         && !disabled
         && screen.as_deref().map(State::get) != Some(&ScreenState::Game)
+        && !(matches!(press.pointer.id, PointerId::Touch(_))
+            && parents
+                .iter_ancestors(press.entity)
+                .any(|entity| touch_scroll_areas.contains(entity)))
     {
         commands.trigger(Activate {
             entity: press.entity,
         });
+    }
+}
+
+fn activate_on_touch_tap(
+    mut click: On<PointerClick>,
+    areas: Query<&TouchScrollArea>,
+    buttons: Query<Has<InteractionDisabled>, (With<ActionButton>, Without<ActivateOnRelease>)>,
+    mut commands: Commands,
+) {
+    if click.button != PointerButton::Primary || !matches!(click.pointer.id, PointerId::Touch(_)) {
+        return;
+    }
+    let Ok(area) = areas.get(click.entity) else {
+        return;
+    };
+    let target = click.original_event_target();
+    let Ok(false) = buttons.get(target) else {
+        return;
+    };
+    click.propagate(false);
+    if !area.was_dragged(click.pointer.id) {
+        commands.trigger(Activate { entity: target });
     }
 }
 
