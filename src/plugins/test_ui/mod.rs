@@ -20,9 +20,8 @@ use super::{
         },
         theme::Theme,
     },
-    nav::SeedButton,
     puzzles::PlaythroughPersistence,
-    screens::ScreenState,
+    screens::{PuzzleInfoCopy, ScreenState},
 };
 
 #[derive(Component, Clone, Reflect)]
@@ -43,6 +42,8 @@ pub(super) enum UiControl {
     SeedInput,
     Start,
     Pause,
+    PuzzleInfo,
+    ClosePuzzleInfo,
     CopySeed,
     PuzzleBoard,
     GameTimer,
@@ -146,7 +147,7 @@ fn publish_game_seed_label(
     mut commands: Commands,
     text: Query<(Entity, &CopyButtonText), Without<GameSeedLabel>>,
     parents: Query<&ChildOf>,
-    seeds: Query<(), With<SeedButton>>,
+    seeds: Query<(), With<PuzzleInfoCopy>>,
 ) {
     for (entity, label) in &text {
         if matches!(label, CopyButtonText::Value)

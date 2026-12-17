@@ -10,12 +10,9 @@ use bevy::{
 use crate::{
     plugins::{
         common::{
-            bundles::{
-                copy_button::{copy_button, CopyButton, CopyButtonLayout},
-                puzzle_cell::{
-                    remember_focused_cell, sync_puzzle_cell_values, PuzzleCell, PuzzleCellBoard,
-                    PuzzleCellKind, PuzzleCellPosition, PUZZLE_CELL_NEIGHBOR_HIGHLIGHT_COLOR,
-                },
+            bundles::puzzle_cell::{
+                remember_focused_cell, sync_puzzle_cell_values, PuzzleCell, PuzzleCellBoard,
+                PuzzleCellKind, PuzzleCellPosition, PUZZLE_CELL_NEIGHBOR_HIGHLIGHT_COLOR,
             },
             scene::BundleScene,
             theme::{
@@ -27,8 +24,8 @@ use crate::{
             },
         },
         nav::{
-            go_back, nav_button_bundle, PauseButton, SeedButton, NAV_BUTTON_HEIGHT,
-            NAV_BUTTON_INSET, NAV_BUTTON_WIDTH,
+            go_back, nav_button_bundle, PauseButton, NAV_BUTTON_HEIGHT, NAV_BUTTON_INSET,
+            NAV_BUTTON_WIDTH,
         },
         puzzles::{
             classic::{classic_puzzle_bundle, fit_classic_digits},
@@ -42,6 +39,16 @@ use super::ScreenState;
 
 #[cfg(target_family = "wasm")]
 mod browser_accessibility;
+#[cfg(target_family = "wasm")]
+mod browser_info;
+mod info;
+
+#[cfg(any(
+    all(target_family = "wasm", feature = "browser-test-ui"),
+    all(not(target_family = "wasm"), feature = "native-test-ui"),
+))]
+pub(in crate::plugins) use info::PuzzleInfoCopy;
+pub(in crate::plugins) use info::{PuzzleInfoButton, PuzzleInfoDialog};
 
 #[derive(Component, Clone, Default)]
 struct GameTimerText {
@@ -52,7 +59,10 @@ struct GameTimerText {
 struct GameHeader;
 
 #[derive(Component, Clone, Default)]
-struct GameTitleSeedGroup;
+struct GameTitle;
+
+#[derive(Component)]
+struct GameScreen;
 
 #[derive(Component, Clone, Default)]
 #[require(
@@ -68,10 +78,21 @@ const MAX_BOARD_SIDE: Val = Val::Px(680.0);
 
 pub fn game_plugin(app: &mut App) {
     #[cfg(target_family = "wasm")]
-    app.add_systems(PostUpdate, browser_accessibility::sync_board);
+    app.init_non_send::<Option<browser_accessibility::BrowserGrid>>()
+        .add_systems(
+            PostUpdate,
+            browser_accessibility::sync_board.after(bevy::ui::UiSystems::PostLayout),
+        );
 
     app.add_systems(OnEnter(ScreenState::Game), game_setup)
         .add_systems(OnExit(ScreenState::Game), clear_game_board)
+        .add_systems(
+            Update,
+            (
+                info::update_elapsed.run_if(resource_exists::<PuzzleInfoDialog>),
+                info::despawn_closed_info,
+            ),
+        )
         // PreUpdate still has the screen that was active during the elapsed frame.
         .add_systems(
             PreUpdate,
@@ -99,6 +120,7 @@ pub fn game_plugin(app: &mut App) {
 fn game_setup(mut commands: Commands, session: Res<ActiveGame>) {
     let container_entity = commands
         .spawn((
+            GameScreen,
             DespawnOnExit(ScreenState::Game),
             Node {
                 width: vw(100.0),
@@ -113,12 +135,10 @@ fn game_setup(mut commands: Commands, session: Res<ActiveGame>) {
         ))
         .id();
 
-    let title_and_seed = session
-        .definition()
-        .map(|_| (session.puzzle_type().title(), session.seed().to_owned()));
+    let title = session.definition().map(|_| session.puzzle_type().title());
     commands
         .spawn(ChildOf(container_entity))
-        .apply_scene(game_header(title_and_seed, session.elapsed()));
+        .apply_scene(game_header(title, session.elapsed()));
 
     if let Some(puzzle) = session.definition() {
         let side = puzzle.side();
@@ -141,14 +161,14 @@ fn game_setup(mut commands: Commands, session: Res<ActiveGame>) {
     }
 }
 
-fn game_header(title_and_seed: Option<(&'static str, String)>, elapsed: Duration) -> impl Scene {
-    let timer_left_margin = if title_and_seed.is_some() {
+fn game_header(title: Option<&'static str>, elapsed: Duration) -> impl Scene {
+    let timer_left_margin = if title.is_some() {
         Val::ZERO
     } else {
         Val::Auto
     };
     let timer_margin = UiRect::left(timer_left_margin);
-    let title = title_and_seed.map(|(title, seed)| bsn_list! { @title_seed_group(title, seed) });
+    let title = title.map(|title| bsn_list! { @title_with_info(title) });
     let seconds = elapsed.as_secs();
     let timer_label = format_game_time(seconds);
     let timer = bsn! {
@@ -228,20 +248,14 @@ fn pause_button() -> impl Scene {
     }
 }
 
-fn title_seed_group(title: &'static str, seed: String) -> impl Scene {
-    let button = copy_button(
-        CopyButton::new(seed, "Copy seed"),
-        CopyButtonLayout::Compact,
-    );
-
+fn title_with_info(title: &'static str) -> impl Scene {
     bsn! {
-        GameTitleSeedGroup
+        GameTitle
         Node {
-            flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
             max_width: percent(100.0),
             min_width: Val::ZERO,
-            row_gap: px(8.0),
+            column_gap: px(4.0),
             margin: UiRect::horizontal(Val::Auto),
         }
         Children [
@@ -251,21 +265,21 @@ fn title_seed_group(title: &'static str, seed: String) -> impl Scene {
             ThemedFontWeight::Bold
             ThemedTextColor
             --
-            @button
-            SeedButton
+            @info::info_button()
         ]
     }
 }
 
 fn clear_game_board(mut commands: Commands) {
     commands.remove_resource::<PuzzleCellBoard>();
+    commands.remove_resource::<PuzzleInfoDialog>();
 }
 
 fn game_header_layout_system(
     mut commands: Commands,
     header_query: Query<(Entity, &ComputedNode, &Children), With<GameHeader>>,
     nav_query: Query<(Entity, &ComputedNode), With<PauseButton>>,
-    title_query: Query<(Entity, &ComputedNode), With<GameTitleSeedGroup>>,
+    title_query: Query<(Entity, &ComputedNode), With<GameTitle>>,
     mut timer_query: Query<(Entity, &ComputedNode, &mut Node), With<GameTimerContainer>>,
 ) {
     let Ok((header_entity, header_node, header_children)) = header_query.single() else {
@@ -423,10 +437,10 @@ mod tests {
             .unwrap();
         let children: &[Entity] = world.get::<Children>(header).unwrap();
         let &[pause, title, timer] = children else {
-            panic!("expected Pause, title and seed, and timer in the header");
+            panic!("expected Pause, title and info, and timer in the header");
         };
         assert!(world.get::<PauseButton>(pause).is_some());
-        assert!(world.get::<GameTitleSeedGroup>(title).is_some());
+        assert!(world.get::<GameTitle>(title).is_some());
         assert!(world.get::<GameTimerContainer>(timer).is_some());
 
         for (scale, threshold) in [(1.0_f32, 412.0_f32), (2.0, 824.0)] {
@@ -744,16 +758,16 @@ mod tests {
             .query_filtered::<Entity, With<PauseButton>>()
             .single(world)
             .unwrap();
-        let seed = world
-            .query_filtered::<Entity, With<SeedButton>>()
+        let info = world
+            .query_filtered::<Entity, With<PuzzleInfoButton>>()
             .single(world)
             .unwrap();
 
         for (code, key, target) in [
             (KeyCode::ArrowLeft, Key::ArrowLeft, pause),
-            (KeyCode::ArrowRight, Key::ArrowRight, seed),
+            (KeyCode::ArrowRight, Key::ArrowRight, info),
             (KeyCode::ArrowLeft, Key::ArrowLeft, pause),
-            (KeyCode::ArrowRight, Key::ArrowRight, seed),
+            (KeyCode::ArrowRight, Key::ArrowRight, info),
         ] {
             press_key(&mut app, code, key, false);
             assert_eq!(app.world().resource::<InputFocus>().get(), Some(target));
@@ -771,9 +785,81 @@ mod tests {
 
         let last_cell = app.world().resource::<InputFocus>().get();
         press_key(&mut app, KeyCode::ArrowUp, Key::ArrowUp, false);
-        assert_eq!(app.world().resource::<InputFocus>().get(), Some(seed));
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(info));
         press_key(&mut app, KeyCode::ArrowDown, Key::ArrowDown, false);
         assert_eq!(app.world().resource::<InputFocus>().get(), last_cell);
+    }
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn puzzle_info_keeps_board_input_out_and_restores_focus() {
+        use bevy::input_focus::FocusCause;
+
+        let mut app = game_app();
+        let world = app.world_mut();
+        let window = world
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(world)
+            .unwrap();
+        let opener = world
+            .query_filtered::<Entity, With<PuzzleInfoButton>>()
+            .single(world)
+            .unwrap();
+        let pause = world
+            .query_filtered::<Entity, With<PauseButton>>()
+            .single(world)
+            .unwrap();
+        let entries = *world.resource::<ActiveGame>().entries();
+        let cell = world
+            .query_filtered::<(Entity, &PuzzleCellKind), With<PuzzleCell>>()
+            .iter(world)
+            .find_map(|(cell, kind)| (*kind == PuzzleCellKind::Editable).then_some(cell))
+            .unwrap();
+
+        press_key(&mut app, KeyCode::KeyC, Key::Character("c".into()), false);
+        press_key(&mut app, KeyCode::Enter, Key::Enter, false);
+        let dialog = app.world().resource::<PuzzleInfoDialog>();
+        assert_eq!(
+            app.world().resource::<InputFocus>().get(),
+            Some(dialog.close)
+        );
+        let copy = dialog.copy;
+        press_key(&mut app, KeyCode::ArrowDown, Key::ArrowDown, false);
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(copy));
+        press_key(&mut app, KeyCode::Escape, Key::Escape, false);
+        assert!(!app.world().contains_resource::<PuzzleInfoDialog>());
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(opener));
+
+        let world = app.world_mut();
+        world
+            .resource_mut::<InputFocus>()
+            .set(cell, FocusCause::Navigated);
+        queue_mouse_press(world, window, Some(opener), MouseButton::Left);
+        app.update();
+        let close = app.world().resource::<PuzzleInfoDialog>().close;
+        let world = app.world_mut();
+        assert_eq!(world.resource::<InputFocus>().get(), Some(close));
+        queue_mouse_press(world, window, Some(pause), MouseButton::Left);
+        queue_key(world, KeyCode::Digit4, Key::Character("4".into()), false);
+        app.update();
+        let world = app.world_mut();
+        assert_eq!(
+            world.resource::<State<ScreenState>>().get(),
+            &ScreenState::Game
+        );
+        assert_eq!(world.resource::<InputFocus>().get(), Some(close));
+        assert_eq!(world.resource::<ActiveGame>().entries(), &entries);
+
+        world.resource_mut::<ButtonInput<MouseButton>>().reset_all();
+        queue_mouse_press(world, window, Some(close), MouseButton::Left);
+        app.update();
+        #[cfg(target_family = "wasm")]
+        {
+            assert!(app.world().contains_resource::<PuzzleInfoDialog>());
+            press_key(&mut app, KeyCode::Escape, Key::Escape, false);
+        }
+        assert!(!app.world().contains_resource::<PuzzleInfoDialog>());
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(cell));
     }
 
     #[cfg_attr(not(target_family = "wasm"), test)]

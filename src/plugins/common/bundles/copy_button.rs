@@ -46,12 +46,6 @@ impl CopyButton {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::plugins) enum CopyButtonLayout {
-    Compact,
-    Wrap,
-}
-
 #[derive(Component, Clone, Copy)]
 pub(in crate::plugins) enum CopyButtonText {
     Value,
@@ -109,44 +103,18 @@ pub(in crate::plugins) fn copy_button_plugin(app: &mut App) {
     app.add_systems(Startup, spawn_announcement_region);
 }
 
-pub(in crate::plugins) fn copy_button(button: CopyButton, layout: CopyButtonLayout) -> impl Scene {
-    let compact = layout == CopyButtonLayout::Compact;
-    let value = button.value.clone();
-    let value_marker = CopyButtonText::Value;
+pub(in crate::plugins) fn copy_button(button: CopyButton) -> impl Scene {
+    let display = button.value.clone();
+    let text = CopyButtonText::Value;
     let name_marker = CopyButtonText::Name;
     let name = button.name.clone();
-    let value_layout = if compact {
-        TextLayout::no_wrap()
-    } else {
-        TextLayout::new(Justify::Left, LineBreak::WordOrCharacter)
-    };
-    let value_slot = Node {
-        min_width: px(0.0),
-        max_width: if compact { rem(12.0) } else { Val::Auto },
-        overflow: if compact {
-            Overflow::clip_x()
-        } else {
-            Overflow::visible()
-        },
-        ..default()
-    };
-    let padding = if compact {
-        UiRect::horizontal(px(16.0))
-    } else {
-        UiRect::axes(rem(0.5), rem(0.25))
-    };
-    let align_value_row = if compact {
-        AlignItems::Center
-    } else {
-        AlignItems::FlexStart
-    };
-
+    let value_layout = TextLayout::new(Justify::Left, LineBreak::WordOrCharacter);
     bsn! {
         button
         Node {
             flex_direction: FlexDirection::Column,
             justify_content: JustifyContent::Center,
-            padding: padding,
+            padding: UiRect::axes(rem(0.5), rem(0.25)),
             min_width: px(0.0),
             max_width: percent(100.0),
             min_height: px(44.0),
@@ -155,17 +123,17 @@ pub(in crate::plugins) fn copy_button(button: CopyButton, layout: CopyButtonLayo
         Children [
             Node {
                 min_width: px(0.0),
-                align_items: align_value_row,
+                align_items: AlignItems::FlexStart,
                 justify_content: JustifyContent::SpaceBetween,
                 column_gap: px(12.0),
             }
             ~{Pickable::IGNORE}
             Children [
-                value_slot
+                Node { min_width: px(0.0) }
                 ~{Pickable::IGNORE}
                 Children [
-                    Text(value)
-                    value_marker
+                    Text(display)
+                    text
                     TextFont { font_size: FontSize::Rem(1.0) }
                     value_layout
                     ThemedFontWeight::Regular

@@ -35,11 +35,12 @@ async fn see_clipboard_read(world: &mut GameWorld) -> Result<()> {
 }
 
 #[when(
-    regex = r"^the browser (requires a trusted release for|requires a trusted key press for|rejects) clipboard writes$"
+    regex = r"^the browser (requires a trusted release for|requires a trusted click for|requires a trusted key press for|rejects) clipboard writes$"
 )]
 async fn set_clipboard_writes(world: &mut GameWorld, behavior: String) -> Result<()> {
     let trusted_event = match behavior.as_str() {
         "requires a trusted release for" => Some("pointerup"),
+        "requires a trusted click for" => Some("click"),
         "requires a trusted key press for" => Some("keydown"),
         _ => None,
     };
@@ -74,6 +75,34 @@ async fn touch_history_seed(world: &mut GameWorld, gesture: String, number: usiz
         .browser()?
         .touch_history_copy(index, gesture == "drag from")
         .await
+}
+
+#[when(regex = r"^I tap (Puzzle info|Copy seed in Puzzle info|Close Puzzle info)$")]
+async fn tap_puzzle_info_button(world: &mut GameWorld, button: String) -> Result<()> {
+    let control = match button.as_str() {
+        "Puzzle info" => "PuzzleInfo",
+        "Copy seed in Puzzle info" => "CopySeed",
+        _ => "ClosePuzzleInfo",
+    };
+    world
+        .game()
+        .browser()?
+        .touch_puzzle_info_button(control, false)
+        .await
+}
+
+#[when("I drag from Copy seed in Puzzle info")]
+async fn drag_from_puzzle_info_copy(world: &mut GameWorld) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .touch_puzzle_info_button("CopySeed", true)
+        .await
+}
+
+#[then(expr = "Puzzle info exposes the rules, metadata, and seed {string}")]
+async fn see_puzzle_info(world: &mut GameWorld, seed: String) -> Result<()> {
+    world.game().browser()?.wait_for_puzzle_info(&seed).await
 }
 
 #[when("I tap the History search field")]
@@ -119,9 +148,41 @@ async fn checkpoint(world: &mut GameWorld) -> Result<()> {
     world.game().browser()?.capture_checkpoint().await
 }
 
-#[when(regex = r"^I press (Arrow Down|Arrow Up|Arrow Right|Delete|Enter|Space)$")]
+#[when(regex = r"^I press (Arrow Down|Arrow Up|Arrow Right|Delete|Enter|Space|Tab)$")]
 async fn press_game_key(world: &mut GameWorld, key: String) -> Result<()> {
     world.game().browser()?.send_keys(game_key(&key)?).await
+}
+
+#[when("I press Shift+Tab")]
+async fn press_shift_tab(world: &mut GameWorld) -> Result<()> {
+    world.game().browser()?.press_shift_tab().await
+}
+
+#[then(expr = "browser focus stays in Puzzle info on {string}")]
+async fn see_puzzle_info_focus(world: &mut GameWorld, label: String) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .wait_for_puzzle_info_focus(&label)
+        .await
+}
+
+#[when(expr = "I focus the browser dialog button {string}")]
+async fn focus_browser_dialog_button(world: &mut GameWorld, label: String) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .focus_puzzle_info_dom_button(&label)
+        .await
+}
+
+#[then(expr = "browser and game focus agree on the dialog button {string}")]
+async fn see_puzzle_info_dom_focus(world: &mut GameWorld, label: String) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .wait_for_puzzle_info_dom_focus(&label)
+        .await
 }
 
 #[when(expr = "I press the key sequence {string}")]
@@ -141,6 +202,7 @@ fn game_key(key: &str) -> Result<Key> {
         "Delete" => Ok(Key::Delete),
         "Enter" => Ok(Key::Enter),
         "Space" => Ok(Key::Space),
+        "Tab" => Ok(Key::Tab),
         _ => Err(format!("Unexpected game key {key:?}").into()),
     }
 }
@@ -183,6 +245,15 @@ async fn see_accessible_active_cell(
 #[then("the browser exposes the Sudoku grid with no active cell")]
 async fn see_accessible_grid_without_active_cell(world: &mut GameWorld) -> Result<()> {
     world.game().browser()?.wait_for_accessible_cell(None).await
+}
+
+#[then("the browser exposes the focused Puzzle info button")]
+async fn see_accessible_puzzle_info_opener(world: &mut GameWorld) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .wait_for_accessible_puzzle_info_opener()
+        .await
 }
 
 #[then("the browser no longer exposes the Sudoku grid")]

@@ -19,7 +19,7 @@ use bevy::{
     },
     prelude::*,
     ui::{CalculatedClip, InteractionDisabled, UiGlobalTransform, UiStack},
-    ui_widgets::{Activate, ImeSystems},
+    ui_widgets::{Activate, ImeSystems, ScrollIntoView},
     window::{Ime, WindowEvent},
 };
 
@@ -35,9 +35,9 @@ use super::{
             focus::{request_pointer_focus, EscapeNavigation},
         },
     },
-    nav::{PauseButton, SeedButton},
+    nav::PauseButton,
     puzzles::ActiveGame,
-    screens::{prepare_history_keyboard, ScreenState},
+    screens::{prepare_history_keyboard, PuzzleInfoButton, PuzzleInfoDialog, ScreenState},
 };
 
 #[derive(Component, Clone, Default)]
@@ -351,12 +351,33 @@ fn game_ui_hit(world: &World, window: Entity, position: Vec2) -> Option<Entity> 
 fn route_game_pointer_press(world: &mut World, press: GamePointerPress) {
     let (pointer, window, button) = press.key;
     let target = press.target;
+    if world
+        .get_resource::<PuzzleInfoDialog>()
+        .is_some_and(|dialog| {
+            button != PointerButton::Primary || (target != dialog.close && target != dialog.copy)
+        })
+    {
+        return;
+    }
+    if world.get::<InteractionDisabled>(target).is_some() {
+        return;
+    }
     if button == PointerButton::Primary {
+        let selected = world.resource::<InputFocus>().get();
+        if let Some(cell) = selected.filter(|cell| world.get::<PuzzleCell>(*cell).is_some()) {
+            if let Some(mut board) = world.get_resource_mut::<PuzzleCellBoard>() {
+                board.last_focused_cell = Some(cell);
+            }
+        }
         world.trigger(AcquireFocus {
             focused_entity: target,
             window,
         });
+        // Browser dialog buttons wait for the click so a touch can finish before focus moves.
+        let browser_activates =
+            cfg!(target_family = "wasm") && world.contains_resource::<PuzzleInfoDialog>();
         if world.get::<ActionButton>(target).is_some()
+            && !browser_activates
             && world.get::<InteractionDisabled>(target).is_none()
         {
             world.trigger(Activate { entity: target });
@@ -481,6 +502,7 @@ struct KeyboardControls<'w, 's> {
     menu: Query<'w, 's, (Entity, &'static MenuTarget), Without<InteractionDisabled>>,
     dropdown: DropdownNavigation<'w, 's>,
     game: GameNavigation<'w, 's>,
+    puzzle_info: Option<Res<'w, PuzzleInfoDialog>>,
     text: TextInputKeyboard<'w, 's>,
     buttons: Query<'w, 's, (), (With<ActionButton>, Without<InteractionDisabled>)>,
     windows: Query<'w, 's, (), With<Window>>,
@@ -504,6 +526,42 @@ fn route_key(
     let screen = screen.as_deref().map(State::get);
     let event = &key.event;
     let current = focus.get();
+    if let Some(dialog) = controls.puzzle_info.as_deref() {
+        if !event.repeat {
+            match event.key_code {
+                KeyCode::Escape => commands.trigger(Activate {
+                    entity: dialog.close,
+                }),
+                KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => {
+                    if let Some(entity) =
+                        current.filter(|entity| *entity == dialog.close || *entity == dialog.copy)
+                    {
+                        commands.trigger(Activate { entity });
+                    }
+                }
+                _ => {
+                    let navigate =
+                        matches!(
+                            event.key_code,
+                            KeyCode::ArrowUp
+                                | KeyCode::ArrowDown
+                                | KeyCode::ArrowLeft
+                                | KeyCode::ArrowRight
+                        ) || (event.key_code == KeyCode::Tab && !key.copy_modifier && !key.alt);
+                    if navigate {
+                        let next = if current == Some(dialog.close) {
+                            dialog.copy
+                        } else {
+                            dialog.close
+                        };
+                        focus.set(next, FocusCause::Navigated);
+                        commands.trigger(ScrollIntoView { entity: next });
+                    }
+                }
+            }
+        }
+        return false;
+    }
     if current.is_some_and(|entity| controls.text.is_composing(entity)) {
         return false;
     }
@@ -676,7 +734,7 @@ pub(super) fn history_arrow_target(
 #[derive(SystemParam)]
 struct GameNavigation<'w, 's> {
     pause: Option<Single<'w, 's, Entity, With<PauseButton>>>,
-    seed: Option<Single<'w, 's, Entity, With<SeedButton>>>,
+    info: Option<Single<'w, 's, Entity, With<PuzzleInfoButton>>>,
     cells: Query<'w, 's, (Entity, &'static PuzzleCellPosition), With<PuzzleCell>>,
     board: Option<ResMut<'w, PuzzleCellBoard>>,
     session: Option<ResMut<'w, ActiveGame>>,
@@ -711,14 +769,14 @@ impl GameNavigation<'_, '_> {
         backward: bool,
     ) -> Option<Entity> {
         let pause = self.pause.as_deref().copied();
-        let seed = self.seed.as_deref().copied();
+        let info = self.info.as_deref().copied();
         if !modified && !event.repeat {
             match event.key_code {
                 KeyCode::KeyP => return pause,
-                KeyCode::KeyC => return seed,
+                KeyCode::KeyC => return info,
                 KeyCode::Tab if cfg!(not(target_family = "wasm")) => {
-                    return if current == pause || (backward && current != seed) {
-                        seed.or(pause)
+                    return if current == pause || (backward && current != info) {
+                        info.or(pause)
                     } else {
                         pause
                     };
@@ -735,14 +793,14 @@ impl GameNavigation<'_, '_> {
             _ => return None,
         };
         let Some(board) = self.board.as_deref() else {
-            return if event.repeat { None } else { pause.or(seed) };
+            return if event.repeat { None } else { pause.or(info) };
         };
         if let Some((_, position)) = current
             .or(board.last_focused_cell)
             .and_then(|entity| self.cells.get(entity).ok())
         {
             if current.is_some() && position.row == 0 && row_delta == -1 {
-                return seed.or(pause);
+                return info.or(pause);
             }
             let row = position.row.checked_add_signed(row_delta)?;
             let col = position.col.checked_add_signed(col_delta)?;
@@ -759,8 +817,8 @@ impl GameNavigation<'_, '_> {
 
         match event.key_code {
             KeyCode::ArrowLeft => pause,
-            KeyCode::ArrowRight => seed,
-            KeyCode::ArrowUp if current != pause && current != seed => seed.or(pause),
+            KeyCode::ArrowRight => info,
+            KeyCode::ArrowUp if current != pause && current != info => info.or(pause),
             KeyCode::ArrowDown => board
                 .last_focused_cell
                 .filter(|cell| self.cells.contains(*cell))

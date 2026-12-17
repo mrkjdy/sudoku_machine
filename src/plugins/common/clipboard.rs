@@ -322,9 +322,8 @@ mod tests {
                 },
                 theme::{focus::focus_plugin, Theme},
             },
-            nav::SeedButton,
             puzzles::ActiveGame,
-            screens::{screen_plugin, ScreenState},
+            screens::{screen_plugin, PuzzleInfoButton, PuzzleInfoDialog, ScreenState},
         },
         puzzles::{GameSession, PuzzleType},
     };
@@ -679,10 +678,14 @@ mod tests {
         )));
         let world = app.world_mut();
         world.run_schedule(StateTransition);
-        let copy = world
-            .query_filtered::<Entity, With<SeedButton>>()
+        world.init_resource::<InputFocus>();
+        let opener = world
+            .query_filtered::<Entity, With<PuzzleInfoButton>>()
             .single(world)
             .unwrap();
+        world.trigger(Activate { entity: opener });
+        world.flush();
+        let copy = world.resource::<PuzzleInfoDialog>().copy;
         world.trigger(Activate { entity: copy });
         JsFuture::from(next_browser_task()).await.unwrap();
 

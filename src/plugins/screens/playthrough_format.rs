@@ -169,3 +169,14 @@ mod platform {
 
 #[cfg(all(target_family = "wasm", test))]
 pub(super) use platform::with_test_locale;
+
+pub(super) fn elapsed_label(total_seconds: u64) -> String {
+    let hours = total_seconds / 3600;
+    let minutes = total_seconds / 60 % 60;
+    let seconds = total_seconds % 60;
+    match (hours, minutes) {
+        (0, 0) => format!("{seconds}s"),
+        (0, _) => format!("{minutes}m {seconds:02}s"),
+        _ => format!("{hours}h {minutes:02}m {seconds:02}s"),
+    }
+}

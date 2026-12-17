@@ -229,6 +229,62 @@ impl GameBrowser {
         .await
     }
 
+    pub(super) async fn touch_puzzle_info_button(&self, control: &str, drag: bool) -> Result<()> {
+        self.touch_control(control, &json!(control), drag).await
+    }
+
+    pub(super) async fn wait_for_puzzle_info(&self, seed: &str) -> Result<()> {
+        self.driver
+            .cdp()
+            .send_raw("Accessibility.enable", ())
+            .await?;
+        let expected = json!({
+            "modal": true,
+            "board_hidden": true,
+            "close": true,
+            "copy": true,
+            "rules": true,
+            "seed": true,
+            "created": true,
+            "last_played": true,
+            "elapsed": true,
+        });
+        wait_for_ui("accessible Puzzle info dialog", expected, async || {
+            let nodes = self.accessibility_nodes().await?;
+            let dialog = nodes
+                .iter()
+                .find(|node| {
+                    node["ignored"] == false
+                        && node["role"]["value"] == "dialog"
+                        && node["name"]["value"] == "Puzzle info"
+                })
+                .ok_or("Chrome did not expose the Puzzle info dialog")?;
+            let button = |name: &str| {
+                accessible_children(&nodes, dialog, "button")
+                    .any(|child| child["name"]["value"] == name)
+            };
+            let text = |predicate: &dyn Fn(&str) -> bool| {
+                nodes.iter().any(|node| {
+                    node["ignored"] == false
+                        && node["role"]["value"] == "StaticText"
+                        && node["name"]["value"].as_str().is_some_and(predicate)
+                })
+            };
+            Ok(json!({
+                "modal": ax_property(dialog, "modal").and_then(|value| value["value"].as_bool()),
+                "board_hidden": sudoku_grid(&nodes).is_none(),
+                "close": button("Close"),
+                "copy": button(&format!("Copy seed {seed}")),
+                "rules": text(&|value| value.contains("row, column, and 3x3 box")),
+                "seed": text(&|value| value == "Seed"),
+                "created": text(&|value| value == "Created"),
+                "last_played": text(&|value| value == "Last played"),
+                "elapsed": text(&|value| value == "Elapsed time"),
+            }))
+        })
+        .await
+    }
+
     pub(super) async fn tap_history_search(&self) -> Result<()> {
         self.touch_control("History search field", &json!("HistorySearch"), false)
             .await?;
@@ -306,6 +362,32 @@ impl GameBrowser {
         Ok(())
     }
 
+    pub(super) async fn press_shift_tab(&self) -> Result<()> {
+        self.driver
+            .action_chain()
+            .key_down(Key::Shift)
+            .send_keys(Key::Tab)
+            .key_up(Key::Shift)
+            .perform()
+            .await?;
+        Ok(())
+    }
+
+    pub(super) async fn wait_for_puzzle_info_focus(&self, label: &str) -> Result<()> {
+        wait_for_ui("focused Puzzle info control", json!(label), async || {
+            let response = self.driver.execute(
+                r#"
+                    const focused = document.activeElement;
+                    if (focused?.tagName !== 'CANVAS') return null;
+                    const control = document.getElementById(focused.getAttribute('aria-activedescendant'));
+                    return control?.closest('[role="dialog"]') ? control.textContent : null;
+                "#,
+                vec![],
+            ).await?;
+            Ok(response.json().clone())
+        }).await
+    }
+
     pub(super) async fn resize_viewport(&self, width: u32, height: u32) -> Result<()> {
         self.driver
             .cdp()
@@ -321,6 +403,49 @@ impl GameBrowser {
                 .await?;
             Ok(size.json().clone())
         })
+        .await
+    }
+
+    pub(super) async fn focus_puzzle_info_dom_button(&self, label: &str) -> Result<()> {
+        wait_for_ui("focused HTML Puzzle info button", json!(true), async || {
+            let response = self
+                .driver
+                .execute(
+                    r#"
+                    const control = [...document.querySelectorAll('[role="dialog"] button')]
+                        .find(button => button.textContent === arguments[0]);
+                    control?.focus();
+                    return !!control && document.activeElement === control;
+                "#,
+                    vec![json!(label)],
+                )
+                .await?;
+            Ok(response.json().clone())
+        })
+        .await
+    }
+
+    pub(super) async fn wait_for_puzzle_info_dom_focus(&self, label: &str) -> Result<()> {
+        wait_for_ui(
+            "matching HTML and game focus in Puzzle info",
+            json!(label),
+            async || {
+                let response = self
+                    .driver
+                    .execute(
+                        r#"
+                    const active = document.activeElement;
+                    const canvas = document.querySelector('canvas');
+                    const mirrored = canvas?.getAttribute('aria-activedescendant');
+                    return active?.matches('[role="dialog"] button') && active.id === mirrored
+                        ? active.textContent : null;
+                "#,
+                        vec![],
+                    )
+                    .await?;
+                Ok(response.json().clone())
+            },
+        )
         .await
     }
 
@@ -351,7 +476,8 @@ impl GameBrowser {
                 vec![],
             ).await?.convert()?;
             let pause = self.control_bounds("Pause").await?;
-            let seed = self.control_bounds("CopySeed").await?;
+            let info = self.control_bounds("PuzzleInfo").await?;
+            let timer = self.control_bounds("GameTimer").await?;
             let board = self.control_bounds("PuzzleBoard").await?;
 
             // Bounds use physical pixels. Pause's left inset is the game's gutter.
@@ -361,8 +487,8 @@ impl GameBrowser {
                 .min(680.0 * scale);
             let width = board.right - board.left;
             let height = board.bottom - board.top;
-            if (seed.top >= pause.bottom) == wrapped
-                && board.top >= pause.bottom.max(seed.bottom)
+            if (info.top >= pause.bottom) == wrapped
+                && board.top >= pause.bottom.max(info.bottom).max(timer.bottom)
                 && board.left >= gutter - 1.0
                 && board.right <= canvas_width - gutter + 1.0
                 && board.bottom <= canvas_height - gutter + 1.0
@@ -372,7 +498,7 @@ impl GameBrowser {
                 Ok(json!(true))
             } else {
                 Err(format!(
-                    "{width}×{height} board with bounds {board:?} in a {canvas_width}×{canvas_height} canvas, expected a {expected_side}px square below a {} header and within the {gutter}px gutter; Pause {pause:?}, Copy Seed {seed:?}",
+                    "{width}×{height} board with bounds {board:?} in a {canvas_width}×{canvas_height} canvas, expected a {expected_side}px square below a {} header and within the {gutter}px gutter; Pause {pause:?}, Puzzle info {info:?}, timer {timer:?}",
                     if wrapped { "wrapped" } else { "single-row" },
                 ).into())
             }
@@ -451,6 +577,29 @@ impl GameBrowser {
                 sudoku_grid(&self.accessibility_nodes().await?).is_some()
             ))
         })
+        .await
+    }
+
+    pub(super) async fn wait_for_accessible_puzzle_info_opener(&self) -> Result<()> {
+        self.driver
+            .cdp()
+            .send_raw("Accessibility.enable", ())
+            .await?;
+        wait_for_ui(
+            "Puzzle info button in Chrome's accessibility tree",
+            json!(true),
+            async || {
+                let nodes = self.accessibility_nodes().await?;
+                Ok(json!(nodes.iter().any(|node| {
+                    node["ignored"] == false
+                        && node["role"]["value"] == "button"
+                        && node["name"]["value"] == "Puzzle info"
+                        && ax_property(node, "focused")
+                            .and_then(|property| property["value"].as_bool())
+                            == Some(true)
+                })))
+            },
+        )
         .await
     }
 
