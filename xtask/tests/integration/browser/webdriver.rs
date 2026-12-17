@@ -304,6 +304,122 @@ impl GameBrowser {
         .await
     }
 
+    pub(super) async fn simulate_large_viewport(&self, height: u32) -> Result<()> {
+        self.driver
+            .execute(
+                r#"
+                const root = document.documentElement;
+                if (getComputedStyle(root).getPropertyValue('--game-height').trim() !== '100lvh') {
+                    throw new Error('The landscape canvas did not use 100lvh');
+                }
+                // Chrome emulation has no retractable toolbar. Simulate the larger height.
+                const style = document.createElement('style');
+                style.textContent = `@media (orientation: landscape) {
+                    :root { --game-height: ${arguments[0]}px; }
+                }`;
+                document.head.append(style);
+            "#,
+                vec![json!(height)],
+            )
+            .await?;
+        wait_for_ui("full height of the large canvas", json!(height), async || {
+            let response = self.driver.execute(
+                "return Math.round(document.querySelector('canvas')?.getBoundingClientRect().height);",
+                vec![],
+            ).await?;
+            Ok(response.json().clone())
+        }).await
+    }
+
+    pub(super) async fn wait_for_portrait_canvas(&self) -> Result<()> {
+        wait_for_ui(
+            "full-width dynamic portrait canvas",
+            json!(true),
+            async || {
+                let response = self
+                    .driver
+                    .execute(
+                        r#"
+                    const root = document.documentElement;
+                    const canvas = document.querySelector('canvas')?.getBoundingClientRect();
+                    const height = getComputedStyle(root).getPropertyValue('--game-height').trim();
+                    return !!canvas && height === '100dvh' && Math.abs(canvas.left) <= 1
+                        && Math.abs(canvas.right - root.clientWidth) <= 1
+                        && Math.abs(canvas.height - innerHeight) <= 1;
+                "#,
+                        vec![],
+                    )
+                    .await?;
+                Ok(response.json().clone())
+            },
+        )
+        .await
+    }
+
+    pub(super) async fn wait_for_centered_canvas(&self) -> Result<()> {
+        wait_for_ui(
+            "equal space on both sides of the canvas",
+            json!(true),
+            async || {
+                let [left, right]: [f64; 2] = self
+                    .driver
+                    .execute(
+                        r#"
+                    const canvas = document.querySelector('canvas').getBoundingClientRect();
+                    return [canvas.left, document.documentElement.clientWidth - canvas.right];
+                "#,
+                        vec![],
+                    )
+                    .await?
+                    .convert()?;
+                if left <= 0.0 || (left - right).abs() > 1.0 {
+                    return Err(
+                        format!("Left gutter is {left}px, right gutter is {right}px").into(),
+                    );
+                }
+                Ok(json!(true))
+            },
+        )
+        .await
+    }
+
+    pub(super) async fn scroll_browser_page(&self, upward: bool, left: bool) -> Result<()> {
+        let [x, bottom, top]: [i64; 3] = self.driver.execute(
+            r#"
+                const canvas = document.querySelector('canvas').getBoundingClientRect();
+                const viewport = document.documentElement;
+                const x = arguments[0] ? canvas.left / 2 : (viewport.clientWidth + canvas.right) / 2;
+                return [Math.round(x),
+                    Math.round(viewport.clientHeight * 0.9), Math.round(viewport.clientHeight * 0.1)];
+            "#,
+            vec![json!(left)],
+        ).await?.convert()?;
+        let (start, end) = if upward { (bottom, top) } else { (top, bottom) };
+        let moves =
+            std::array::from_fn::<_, 8, _>(|index| start + (end - start) * (index as i64 + 1) / 8);
+        self.touch_at(x, start, &moves).await
+    }
+
+    pub(super) async fn wait_for_canvas_edge(&self, bottom: bool) -> Result<()> {
+        wait_for_ui("scrolled canvas edge", json!(true), async || {
+            let [scroll_top, canvas_bottom, viewport_height]: [f64; 3] = self.driver.execute(
+                "return [scrollY, document.querySelector('canvas').getBoundingClientRect().bottom, innerHeight];",
+                vec![],
+            ).await?.convert()?;
+            let reached = if bottom {
+                scroll_top > 0.0 && canvas_bottom <= viewport_height + 1.0
+            } else {
+                scroll_top <= 1.0
+            };
+            if !reached {
+                return Err(format!(
+                    "Page scrolled {scroll_top}px, canvas ends at {canvas_bottom}px, viewport is {viewport_height}px tall"
+                ).into());
+            }
+            Ok(json!(true))
+        }).await
+    }
+
     pub(super) async fn simulate_keyboard_height(&self, visible_height: u32) -> Result<()> {
         self.driver
             .execute(
@@ -719,6 +835,47 @@ impl GameBrowser {
             }
         })
         .await
+    }
+
+    pub(super) async fn wait_for_landscape_board(&self, expected_side: u32) -> Result<()> {
+        wait_for_ui("board and controls fit side by side", json!(true), async || {
+            let [width, height, scale]: [f64; 3] = self.driver.execute(
+                r#"
+                    const canvas = document.querySelector("canvas");
+                    return [canvas.width, canvas.height, canvas.width / canvas.getBoundingClientRect().width];
+                "#,
+                vec![],
+            ).await?.convert()?;
+            let board = self.control_bounds("PuzzleBoard").await?;
+            let pause = self.control_bounds("Pause").await?;
+            let info = self.control_bounds("PuzzleInfo").await?;
+            let timer = self.control_bounds("GameTimer").await?;
+            let one = self.bounds("1", &json!({"NumberPadDigit": 1})).await?;
+            let erase = self.control_bounds("ErasePuzzleEntry").await?;
+            let side = (board.right - board.left) / scale;
+            let board_height = (board.bottom - board.top) / scale;
+            let visible = |bounds: &Bounds| {
+                bounds.left >= 0.0 && bounds.right <= width
+                    && bounds.top >= 0.0 && bounds.bottom <= height
+            };
+            if (side - f64::from(expected_side)).abs() > 1.0
+                || (side - board_height).abs() > 1.0
+                || !visible(&board)
+                || [&pause, &info, &timer, &one, &erase].into_iter().any(|control| {
+                    !visible(control) || control.left < board.right
+                })
+                || [&pause, &info, &one, &erase].into_iter().any(|control| {
+                    control.right - control.left < 44.0 * scale - 1.0
+                        || control.bottom - control.top < 44.0 * scale - 1.0
+                })
+                || one.top < pause.bottom.max(info.bottom).max(timer.bottom)
+            {
+                return Err(format!(
+                    "Expected a {expected_side}px square board beside its controls. Got a {side}×{board_height}px board at {board:?} in a {width}×{height} canvas with Pause {pause:?}, Puzzle info {info:?}, timer {timer:?}, 1 {one:?}, and Erase {erase:?}"
+                ).into());
+            }
+            Ok(json!(true))
+        }).await
     }
 
     pub(super) async fn wait_for_pad_to_match_cells(&self) -> Result<()> {

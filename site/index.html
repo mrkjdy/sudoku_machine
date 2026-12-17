@@ -2,22 +2,51 @@
 <html lang="en">
     <head>
         <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
         <link rel="icon" href="./favicon.ico" sizes="16x16 32x32 48x48">
         <style>
+            :root {
+                --game-height: 100vh;
+                --safe-top: env(safe-area-inset-top, 0px);
+                --safe-bottom: env(safe-area-inset-bottom, 0px);
+                overflow: hidden;
+            }
+
             body {
-                margin: 0;
-                height: 100vh;
-                height: 100dvh;
+                --visible-height: var(--game-height);
+                margin: var(--safe-top) env(safe-area-inset-right, 0px)
+                    var(--safe-bottom) env(safe-area-inset-left, 0px);
+                height: calc(var(--visible-height) - var(--safe-top) - var(--safe-bottom));
                 overflow: hidden;
                 background: #fff;
                 color: #0d1117;
             }
 
+            @supports (height: 100dvh) {
+                :root {
+                    --game-height: 100dvh;
+                }
+
+                @media (orientation: landscape) {
+                    :root {
+                        --game-height: 100lvh;
+                        overflow-y: auto;
+                    }
+
+                    @media (pointer: coarse) {
+                        body {
+                            /* Leave room for page swipes while keeping the canvas centered. */
+                            margin-inline: max(min(5vw, 24px),
+                                env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+                        }
+                    }
+                }
+            }
+
             body:has(> #new-puzzle-seed) {
+                --visible-height: min(var(--game-height), var(--seed-viewport-height, var(--game-height)));
                 position: relative;
                 top: var(--seed-viewport-top, 0px);
-                height: min(100dvh, var(--seed-viewport-height, 100dvh));
             }
 
             @media (prefers-color-scheme: dark) {
