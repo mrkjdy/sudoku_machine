@@ -24,6 +24,11 @@ async fn see_board_fit(world: &mut GameWorld, header: String, position: String) 
         .await
 }
 
+#[then("the number pad keys are the size of board cells")]
+async fn see_number_pad_scale(world: &mut GameWorld) -> Result<()> {
+    world.game().browser()?.wait_for_pad_to_match_cells().await
+}
+
 #[when(expr = "I tap row {int}, column {int}")]
 async fn touch_cell(world: &mut GameWorld, row: usize, column: usize) -> Result<()> {
     world.game().browser()?.touch_cell(row, column).await

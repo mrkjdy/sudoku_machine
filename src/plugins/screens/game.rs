@@ -291,20 +291,32 @@ fn clear_game_board(mut commands: Commands) {
 fn layout_play_area(
     area: Query<(Entity, &ComputedNode), With<GamePlayArea>>,
     board: Query<Entity, With<ClassicBoard>>,
+    pad: Query<Entity, With<number_pad::NumberPad>>,
     mut styles: Query<&mut Node>,
+    mut pad_digits: Query<&mut TextFont, With<number_pad::DigitLabel>>,
 ) {
-    let (Ok((area, computed)), Ok(board)) = (area.single(), board.single()) else {
+    let (Ok((area, computed)), Ok(board), Ok(pad)) = (area.single(), board.single(), pad.single())
+    else {
         return;
     };
     let available = computed.size() * computed.inverse_scale_factor();
-    let alongside =
-        available.x >= 520.0 && available.x > available.y && available.y >= number_pad::PAD_HEIGHT;
+    let alongside = available.x >= 520.0
+        && available.x > available.y
+        && available.y >= number_pad::COMPACT_HEIGHT;
+    // Reserve the compact pad first. Enlarge its keys within the space left by the board.
     let board_space = if alongside {
-        Vec2::new(available.x - number_pad::PAD_WIDTH - PAD_GAP, available.y)
+        available - Vec2::new(number_pad::COMPACT_WIDTH + PAD_GAP, 0.0)
     } else {
-        Vec2::new(available.x, available.y - number_pad::PAD_HEIGHT - PAD_GAP)
+        available - Vec2::new(0.0, number_pad::COMPACT_HEIGHT + PAD_GAP)
     };
-    let side = px(board_space.min_element().clamp(0.0, MAX_BOARD_SIDE));
+    let side = board_space.min_element().clamp(0.0, MAX_BOARD_SIDE);
+    let board_and_gap = side + PAD_GAP;
+    let pad_space = if alongside {
+        available - Vec2::new(board_and_gap, 0.0)
+    } else {
+        available - Vec2::new(0.0, board_and_gap)
+    };
+    let pad_layout = number_pad::fit(side, pad_space);
 
     if let Ok(mut style) = styles.get_mut(area) {
         let (direction, align, justify) = if alongside {
@@ -327,9 +339,23 @@ fn layout_play_area(
         }
     }
     if let Ok(mut style) = styles.get_mut(board) {
+        let side = px(side);
         if style.width != side || style.height != side {
             style.width = side;
             style.height = side;
+        }
+    }
+    if let Ok(mut style) = styles.get_mut(pad) {
+        let width = px(pad_layout.size.x);
+        let height = px(pad_layout.size.y);
+        if style.width != width || style.height != height {
+            style.width = width;
+            style.height = height;
+        }
+    }
+    for mut font in &mut pad_digits {
+        if font.font_size != pad_layout.font_size {
+            font.font_size = pad_layout.font_size;
         }
     }
 }

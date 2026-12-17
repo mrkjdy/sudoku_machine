@@ -561,6 +561,7 @@ impl GameBrowser {
                 && one.left >= gutter - 1.0
                 && erase.right <= canvas_width - gutter + 1.0
                 && erase.bottom <= canvas_height - gutter + 1.0
+                && one.right - one.left >= 44.0 * scale - 1.0
                 && erase.bottom - erase.top >= 44.0 * scale - 1.0
                 && (width - height).abs() <= 1.0
                 && (width - expected_side).abs() <= 1.0
@@ -572,6 +573,27 @@ impl GameBrowser {
                     if wrapped { "wrapped" } else { "single-row" },
                 ).into())
             }
+        })
+        .await
+    }
+
+    pub(super) async fn wait_for_pad_to_match_cells(&self) -> Result<()> {
+        wait_for_ui("number pad keys match board cell size", json!(true), async || {
+            let board = self.control_bounds("PuzzleBoard").await?;
+            let one = self.bounds("1", &json!({"NumberPadDigit": 1})).await?;
+            let erase = self.control_bounds("ErasePuzzleEntry").await?;
+            let cell_size = (board.right - board.left) / 9.0;
+            for (label, key) in [("1", one), ("backspace", erase)] {
+                let width = key.right - key.left;
+                let height = key.bottom - key.top;
+                if (width - cell_size).abs() > 1.0 || (height - cell_size).abs() > 1.0 {
+                    return Err(format!(
+                        "Expected the {label} key to match a {cell_size}px board cell, got {width}×{height}px"
+                    )
+                    .into());
+                }
+            }
+            Ok(json!(true))
         })
         .await
     }

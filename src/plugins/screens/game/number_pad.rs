@@ -16,17 +16,49 @@ use crate::{
             text::{ThemedFontWeight, ThemedTextColor},
         },
     },
-    puzzles::CellValue,
+    puzzles::{classic::grid::NUM_COLS, CellValue},
 };
 
 use super::PuzzleInfoDialog;
 
 pub(super) const PAD_LABEL: &str = "Number pad";
 pub(super) const ERASE_LABEL: &str = "Erase digit";
-pub(super) const PAD_WIDTH: f32 = 264.0;
-const KEY_HEIGHT: f32 = 44.0;
+const COLUMNS: u16 = 5;
+const ROWS: u16 = 2;
+const MIN_KEY_WIDTH: f32 = 48.0;
+const MIN_KEY_HEIGHT: f32 = 44.0;
 const KEY_GAP: f32 = 6.0;
-pub(super) const PAD_HEIGHT: f32 = KEY_HEIGHT * 2.0 + KEY_GAP;
+const DIGIT_FONT_SIZE: f32 = 16.0;
+const COLUMN_GAPS: f32 = (COLUMNS - 1) as f32 * KEY_GAP;
+const ROW_GAPS: f32 = (ROWS - 1) as f32 * KEY_GAP;
+pub(super) const COMPACT_WIDTH: f32 = MIN_KEY_WIDTH * COLUMNS as f32 + COLUMN_GAPS;
+pub(super) const COMPACT_HEIGHT: f32 = MIN_KEY_HEIGHT * ROWS as f32 + ROW_GAPS;
+
+#[derive(Component)]
+pub(super) struct NumberPad;
+
+#[derive(Component)]
+pub(super) struct DigitLabel;
+
+pub(super) struct PadLayout {
+    pub(super) size: Vec2,
+    pub(super) font_size: FontSize,
+}
+
+pub(super) fn fit(board_side: f32, available: Vec2) -> PadLayout {
+    let key_side = (board_side / NUM_COLS as f32)
+        .min((available.x - COLUMN_GAPS) / COLUMNS as f32)
+        .min((available.y - ROW_GAPS) / ROWS as f32);
+    let key_width = key_side.max(MIN_KEY_WIDTH);
+    let key_height = key_side.max(MIN_KEY_HEIGHT);
+    PadLayout {
+        size: Vec2::new(
+            key_width * COLUMNS as f32 + COLUMN_GAPS,
+            key_height * ROWS as f32 + ROW_GAPS,
+        ),
+        font_size: FontSize::Px((DIGIT_FONT_SIZE * key_height / MIN_KEY_HEIGHT).round()),
+    }
+}
 
 #[derive(Component, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::plugins) enum NumberPadKey {
@@ -48,17 +80,18 @@ pub(super) fn spawn(commands: &mut Commands, parent: Entity) {
     accessible.set_label(PAD_LABEL);
     let pad = commands
         .spawn((
+            NumberPad,
             ChildOf(parent),
             AccessibilityNode(accessible),
             Pickable::IGNORE,
             Node {
                 display: Display::Grid,
-                width: px(PAD_WIDTH),
+                width: px(COMPACT_WIDTH),
                 max_width: percent(100.0),
-                height: px(PAD_HEIGHT),
+                height: px(COMPACT_HEIGHT),
                 flex_shrink: 0.0,
-                grid_template_columns: RepeatedGridTrack::flex(5, 1.0),
-                grid_template_rows: RepeatedGridTrack::px(2, KEY_HEIGHT),
+                grid_template_columns: RepeatedGridTrack::flex(COLUMNS, 1.0),
+                grid_template_rows: RepeatedGridTrack::flex(ROWS, 1.0),
                 column_gap: px(KEY_GAP),
                 row_gap: px(KEY_GAP),
                 ..default()
@@ -87,8 +120,9 @@ pub(super) fn spawn(commands: &mut Commands, parent: Entity) {
         button.with_children(|parent| match key {
             NumberPadKey::Digit(digit) => {
                 parent.spawn((
+                    DigitLabel,
                     Text::new(digit.to_string()),
-                    TextFont::from_font_size(16.0),
+                    TextFont::from_font_size(DIGIT_FONT_SIZE),
                     ThemedFontWeight::Bold,
                     ThemedTextColor,
                     Pickable::IGNORE,
@@ -98,8 +132,8 @@ pub(super) fn spawn(commands: &mut Commands, parent: Entity) {
                 parent.spawn((
                     SvgIcon::new("icons/backspace.svg"),
                     Node {
-                        width: px(24.0),
-                        height: px(24.0),
+                        height: percent(60.0),
+                        aspect_ratio: Some(1.0),
                         ..default()
                     },
                 ));

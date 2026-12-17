@@ -8,6 +8,12 @@ Feature: Fit the Sudoku board to the viewport
     And I choose Start
     Then the Game screen is shown
     And the square board fits below the single-row header with the number pad beside it
+    When I resize the browser viewport to 1512 by 950
+    Then the square board fits below the single-row header with the number pad beside it
+    And the number pad keys are the size of board cells
+    When I resize the browser viewport to 800 by 1100
+    Then the square board fits below the single-row header with the number pad below it
+    And the number pad keys are the size of board cells
     When I resize the browser viewport to 390 by 844
     Then the square board fits below the single-row header with the number pad below it
     When I resize the browser viewport to 844 by 390
