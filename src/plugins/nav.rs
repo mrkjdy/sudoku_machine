@@ -1,5 +1,8 @@
 use crate::plugins::screens::ScreenState;
-use bevy::{input_focus::InputFocus, picking::Pickable, prelude::*, ui_widgets::Activate};
+use bevy::{
+    input_focus::InputFocus, picking::Pickable, prelude::*, ui_widgets::Activate,
+    window::PrimaryWindow,
+};
 
 use super::keyboard_navigation::{keyboard_navigation_plugin, MenuTarget};
 
@@ -15,6 +18,14 @@ use super::common::{
 pub(super) const NAV_BUTTON_INSET: f32 = 20.0;
 pub(super) const NAV_BUTTON_WIDTH: f32 = 80.0;
 pub(super) const NAV_BUTTON_HEIGHT: f32 = 60.0;
+
+pub(super) fn new_puzzle_header_size(window: Option<&Window>) -> (f32, f32) {
+    if window.is_some_and(|window| window.height() < 260.0) {
+        (8.0, 44.0)
+    } else {
+        (NAV_BUTTON_INSET, NAV_BUTTON_HEIGHT)
+    }
+}
 
 pub fn nav_plugin(app: &mut App) {
     keyboard_navigation_plugin(app);
@@ -102,15 +113,25 @@ pub(super) fn nav_button_bundle(
 }
 
 fn nav_visibility_system(
-    mut button: Single<(Entity, &mut Visibility), With<BackButton>>,
+    mut button: Single<(Entity, &mut Visibility, &mut Node), With<BackButton>>,
     mut input_focus: ResMut<InputFocus>,
     screen_state: Res<State<ScreenState>>,
+    window: Option<Single<&Window, With<PrimaryWindow>>>,
 ) {
     let visibility = match screen_state.get() {
         ScreenState::NewPuzzle | ScreenState::History => Visibility::Visible,
         ScreenState::Game | ScreenState::Home => Visibility::Hidden,
     };
     button.1.set_if_neq(visibility);
+    let (top, height) = if *screen_state.get() == ScreenState::NewPuzzle {
+        new_puzzle_header_size(window.map(Single::into_inner))
+    } else {
+        (NAV_BUTTON_INSET, NAV_BUTTON_HEIGHT)
+    };
+    if button.2.top != px(top) || button.2.height != px(height) {
+        button.2.top = px(top);
+        button.2.height = px(height);
+    }
     if visibility == Visibility::Hidden && input_focus.get() == Some(button.0) {
         input_focus.clear();
     }

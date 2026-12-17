@@ -1,4 +1,12 @@
-use bevy::{picking::Pickable, prelude::*, text::EditableText, ui_widgets::Activate};
+use bevy::{
+    input_focus::{FocusCause, FocusGained, InputFocus, InputFocusSystems},
+    picking::Pickable,
+    prelude::*,
+    text::EditableText,
+    ui::UiSystems,
+    ui_widgets::{Activate, ScrollIntoView},
+    window::PrimaryWindow,
+};
 use strum::IntoEnumIterator;
 
 use crate::{
@@ -6,6 +14,7 @@ use crate::{
         bundles::{
             dropdown::{self, dropdown_bundle, DropdownBundleOptions, DropdownContainer},
             text_input::{text_input_bundle, TextInputEdits},
+            touch_scroll::TouchScrollArea,
         },
         scene::BundleScene,
         theme::{
@@ -17,7 +26,7 @@ use crate::{
         },
     },
     plugins::keyboard_navigation::MenuTarget,
-    plugins::nav::{NAV_BUTTON_HEIGHT, NAV_BUTTON_INSET, NAV_BUTTON_WIDTH},
+    plugins::nav::{new_puzzle_header_size, NAV_BUTTON_INSET, NAV_BUTTON_WIDTH},
     plugins::puzzles::{request_start, PlaythroughPersistence},
     puzzles::{GameSession, PuzzleType},
     utility::seed::SeedRng,
@@ -39,15 +48,38 @@ pub fn new_puzzle_menu_plugin(app: &mut App) {
         .add_plugins(dropdown::dropdown_plugin)
         .add_systems(
             Update,
-            (description_system, show_save_error).run_if(in_state(ScreenState::NewPuzzle)),
+            (description_system, show_save_error, size_header)
+                .run_if(in_state(ScreenState::NewPuzzle)),
+        )
+        .add_systems(
+            PostUpdate,
+            reveal_form_control
+                .after(InputFocusSystems::FocusChangeEvents)
+                .after(UiSystems::PostLayout)
+                .run_if(in_state(ScreenState::NewPuzzle)),
         );
 }
+
+#[derive(Component, Clone, Default)]
+#[cfg_attr(
+    all(target_family = "wasm", feature = "browser-test-ui"),
+    require(super::super::test_ui::UiControl::NewPuzzleForm)
+)]
+struct NewPuzzleForm {
+    reveal: Option<Entity>,
+    size: Vec2,
+}
+
+#[derive(Component, Clone, Default)]
+struct NewPuzzleHeader;
 
 #[derive(Component)]
 struct PuzzleTypeDropdown;
 
 #[derive(Component, Clone, Default)]
 struct SwitchSaveError;
+
+type ChangedSaveError = (With<SwitchSaveError>, Changed<Text>);
 
 #[derive(Component, Clone, Default)]
 #[require(Text, ThemedFontWeight::Regular, ThemedTextColor)]
@@ -97,15 +129,15 @@ fn new_puzzle_menu_setup(mut commands: Commands) {
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Start,
             flex_direction: FlexDirection::Column,
-            padding: UiRect::top(px(NAV_BUTTON_INSET)),
             row_gap: vh(1.5),
         }
         Children [
+            NewPuzzleHeader
             Node {
                 width: percent(100.0),
-                min_height: px(NAV_BUTTON_HEIGHT),
                 // Leave room for Back while keeping the title centered.
                 padding: UiRect::horizontal(px(NAV_BUTTON_INSET + NAV_BUTTON_WIDTH + 4.0)),
+                flex_shrink: 0.0,
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
             }
@@ -117,37 +149,95 @@ fn new_puzzle_menu_setup(mut commands: Commands) {
                 ThemedTextColor
             ]
             --
+            NewPuzzleForm
+            TouchScrollArea
             Node {
-                width: percent(92.0),
-                max_width: FORM_MAX_WIDTH,
+                width: percent(100.0),
+                min_height: px(0.0),
+                flex_basis: px(0.0),
+                flex_grow: 1.0,
                 flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Stretch,
-                row_gap: vh(1.0),
+                align_items: AlignItems::Center,
+                overflow: Overflow::scroll_y(),
             }
+            on(reveal_on_focus)
             Children [
-                @section_heading("Type")
-                --
-                @puzzle_type_dropdown(puzzle_type)
-                --
-                @section_heading("Description")
-                --
-                PuzzleTypeDescriptionText
-                Text(description)
-                TextFont { font_size: BODY_FONT_SIZE }
-                --
-                @section_heading("Seed")
-                --
-                @seed_input()
-                --
-                @start_button()
-                --
-                SwitchSaveError
-                Text::default()
-                TextFont { font_size: BODY_FONT_SIZE }
-                ThemedTextColor
+                Node {
+                    width: percent(92.0),
+                    max_width: FORM_MAX_WIDTH,
+                    flex_direction: FlexDirection::Column,
+                    flex_shrink: 0.0,
+                    row_gap: vh(1.0),
+                    padding: UiRect::axes(px(3.0), px(4.0)),
+                }
+                Children [
+                    @section_heading("Type")
+                    --
+                    @puzzle_type_dropdown(puzzle_type)
+                    --
+                    @section_heading("Description")
+                    --
+                    PuzzleTypeDescriptionText
+                    Text(description)
+                    TextFont { font_size: BODY_FONT_SIZE }
+                    --
+                    @section_heading("Seed")
+                    --
+                    @seed_input()
+                    --
+                    @start_button()
+                    --
+                    SwitchSaveError
+                    Text::default()
+                    TextFont { font_size: BODY_FONT_SIZE }
+                    ThemedTextColor
+                ]
             ]
         ]
     });
+}
+
+fn size_header(
+    mut header: Single<&mut Node, With<NewPuzzleHeader>>,
+    window: Option<Single<&Window, With<PrimaryWindow>>>,
+) {
+    let (top, height) = new_puzzle_header_size(window.map(Single::into_inner));
+    if header.margin.top != px(top) || header.min_height != px(height) {
+        header.margin.top = px(top);
+        header.min_height = px(height);
+    }
+}
+
+fn reveal_on_focus(focus: On<FocusGained>, mut forms: Query<&mut NewPuzzleForm>) {
+    if focus.cause == FocusCause::Navigated {
+        if let Ok(mut form) = forms.get_mut(focus.entity) {
+            form.reveal = Some(focus.original_event_target());
+        }
+    }
+}
+
+fn reveal_form_control(
+    form: Single<(&ComputedNode, &mut NewPuzzleForm)>,
+    focus: Res<InputFocus>,
+    errors: Query<(Entity, &Text), ChangedSaveError>,
+    mut commands: Commands,
+) {
+    let (layout, mut form) = form.into_inner();
+    let resized = form.size != layout.size();
+    form.size = layout.size();
+    let requested = form.reveal.take();
+    if let Ok((entity, error)) = errors.single() {
+        if !error.is_empty() {
+            commands.trigger(ScrollIntoView { entity });
+            return;
+        }
+    }
+    if let Some(entity) = focus
+        .get()
+        .filter(|&entity| resized || requested == Some(entity))
+    {
+        commands.trigger(ScrollIntoView { entity });
+    }
 }
 
 fn show_save_error(
@@ -277,6 +367,7 @@ fn start_puzzle(
 mod tests {
     use super::*;
     use crate::plugins::common::bundles::text_input::{text_input_plugin, TextInput};
+    use crate::plugins::common::bundles::touch_scroll::touch_scroll_plugin;
     use crate::plugins::common::theme::{button::themed_button_plugin, focus::focus_plugin, Theme};
     use crate::plugins::keyboard_navigation::keyboard_navigation_plugin;
     use crate::plugins::puzzles::ActiveGame;
@@ -317,6 +408,7 @@ mod tests {
             focus_plugin,
             StatesPlugin,
             text_input_plugin,
+            touch_scroll_plugin,
             new_puzzle_menu_plugin,
         ))
         .insert_state(ScreenState::NewPuzzle)
@@ -469,6 +561,24 @@ mod tests {
             }
             world.write_message_batch(events);
             app.update();
+
+            if let PointerId::Touch(id) = pointer {
+                assert_eq!(
+                    app.world().resource::<State<ScreenState>>().get(),
+                    &ScreenState::NewPuzzle
+                );
+                let release = TouchInput {
+                    phase: TouchPhase::Ended,
+                    position: Vec2::ZERO,
+                    window,
+                    force: None,
+                    id,
+                };
+                let world = app.world_mut();
+                world.write_message(release);
+                world.write_message(WindowEvent::TouchInput(release));
+                app.update();
+            }
 
             assert_eq!(
                 app.world().resource::<State<ScreenState>>().get(),

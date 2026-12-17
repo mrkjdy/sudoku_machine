@@ -40,6 +40,8 @@ pub(super) enum UiControl {
     PuzzleType,
     PuzzleTypeOption(usize),
     SeedInput,
+    #[cfg(target_family = "wasm")]
+    NewPuzzleForm,
     Start,
     Pause,
     PuzzleInfo,

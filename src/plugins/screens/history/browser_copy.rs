@@ -13,6 +13,7 @@ use crate::plugins::{
     common::{
         bundles::copy_button::{CopyButton, CopyFeedback},
         bundles::text_input::browser::{control_bounds, forward_navigation},
+        bundles::touch_scroll::is_drag,
         clipboard::ClipboardResource,
     },
     keyboard_navigation::{history_arrow_target, MenuTarget},
@@ -20,7 +21,6 @@ use crate::plugins::{
 
 use super::{
     browser_accessibility::BrowserHistory, HistoryList, HistorySearch, InputFocus, ScreenState,
-    TOUCH_DRAG_THRESHOLD,
 };
 
 const POINTER_EVENTS: [&str; 5] = [
@@ -278,9 +278,11 @@ impl CopyState {
                 }
             }
             "pointermove" => {
-                if self.press.as_ref().is_some_and(|press| {
-                    press.pointer == pointer && Self::dragged(press.start, client)
-                }) {
+                if self
+                    .press
+                    .as_ref()
+                    .is_some_and(|press| press.pointer == pointer && is_drag(client - press.start))
+                {
                     self.press = None;
                 }
             }
@@ -296,7 +298,7 @@ impl CopyState {
                 let Some(press) = self.press.take_if(|press| press.pointer == pointer) else {
                     return;
                 };
-                if Self::dragged(press.start, client) {
+                if is_drag(client - press.start) {
                     return;
                 }
                 if press.touch_clear {
@@ -330,10 +332,6 @@ impl CopyState {
     fn focus_search_after_tap(&mut self, search: &HtmlInputElement) {
         self.search_tap = true;
         let _ = search.focus();
-    }
-
-    fn dragged(start: Vec2, end: Vec2) -> bool {
-        start.distance_squared(end) >= TOUCH_DRAG_THRESHOLD.powi(2)
     }
 
     fn is_copy(&self, entity: Entity) -> bool {

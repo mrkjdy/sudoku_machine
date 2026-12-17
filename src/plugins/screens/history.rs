@@ -1,18 +1,13 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use bevy::{
     a11y::AccessibilityNode,
-    input::touch::Touches,
     input_focus::{FocusCause, FocusGained, InputFocus, InputFocusSystems},
-    picking::{
-        events::{PointerClick, PointerDrag},
-        pointer::{PointerButton, PointerId},
-        Pickable,
-    },
+    picking::{events::PointerClick, pointer::PointerButton, Pickable},
     prelude::*,
     text::{EditableText, LineBreak},
     ui::{InteractionDisabled, ScrollPosition, UiSystems},
-    ui_widgets::{Activate, ScrollArea, ScrollIntoView},
+    ui_widgets::{Activate, ScrollIntoView},
 };
 
 use crate::{
@@ -21,6 +16,7 @@ use crate::{
             bundles::{
                 copy_button::{copy_button, copy_button_status, CopyButton},
                 text_input::{text_input_bundle, TextInputEdits},
+                touch_scroll::TouchScrollArea,
             },
             scene::BundleScene,
             theme::{
@@ -49,7 +45,6 @@ mod browser_accessibility;
 #[cfg(target_family = "wasm")]
 mod browser_copy;
 
-const TOUCH_DRAG_THRESHOLD: f32 = 6.0;
 const SEARCH_LABEL: &str = "Search History";
 const CLEAR_SEARCH_LABEL: &str = "Clear search";
 const CLEAR_SEARCH_TARGET_SIZE: f32 = 44.0;
@@ -78,8 +73,7 @@ pub(super) fn history_menu_plugin(app: &mut App) {
     app.add_systems(OnEnter(ScreenState::History), spawn_history)
         .add_systems(
             Update,
-            (update_history, sync_clear_search, clear_finished_touches)
-                .run_if(in_state(ScreenState::History)),
+            (update_history, sync_clear_search).run_if(in_state(ScreenState::History)),
         )
         .add_systems(
             PostUpdate,
@@ -127,7 +121,6 @@ struct ClearHistorySearch;
 struct HistoryList {
     cards: Vec<HistoryCard>,
     query: String,
-    dragged_touches: HashSet<u64>,
     reveal: Option<Entity>,
 }
 
@@ -284,7 +277,7 @@ fn spawn_history(mut commands: Commands) {
             }
             --
             @list
-            ScrollArea
+            TouchScrollArea
             Pickable::default()
             Node {
                 width: percent(92.0),
@@ -297,7 +290,6 @@ fn spawn_history(mut commands: Commands) {
                 row_gap: rem(0.5),
                 overflow: Overflow::scroll_y(),
             }
-            on(drag_list)
         ]
     });
 }
@@ -1051,7 +1043,7 @@ fn click_action(
     actions: Query<&HistoryAction, Without<InteractionDisabled>>,
     #[cfg(target_family = "wasm")] browser: NonSend<Option<browser_accessibility::BrowserHistory>>,
     parents: Query<&ChildOf>,
-    lists: Query<&HistoryList>,
+    scroll_areas: Query<&TouchScrollArea>,
     mut commands: Commands,
 ) {
     if click.button != PointerButton::Primary {
@@ -1067,14 +1059,12 @@ fn click_action(
     }
     #[cfg(not(target_family = "wasm"))]
     let _ = action;
-    if let PointerId::Touch(id) = click.pointer.id {
-        if parents
-            .iter_ancestors(click.entity)
-            .find_map(|parent| lists.get(parent).ok())
-            .is_some_and(|list| list.dragged_touches.contains(&id))
-        {
-            return;
-        }
+    if parents
+        .iter_ancestors(click.entity)
+        .find_map(|parent| scroll_areas.get(parent).ok())
+        .is_some_and(|area| area.was_dragged(click.pointer.id))
+    {
+        return;
     }
     commands.trigger(Activate {
         entity: click.entity,
@@ -1110,45 +1100,9 @@ fn activate_action(
     }
 }
 
-fn drag_list(
-    mut drag: On<PointerDrag>,
-    mut lists: Query<(&mut HistoryList, &ComputedNode, &mut ScrollPosition)>,
-) {
-    let PointerId::Touch(id) = drag.pointer.id else {
-        return;
-    };
-    let Ok((mut list, layout, mut scroll)) = lists.get_mut(drag.entity) else {
-        return;
-    };
-    if drag.button != PointerButton::Primary {
-        return;
-    }
-    drag.propagate(false);
-    let delta = if list.dragged_touches.contains(&id) {
-        drag.delta.y
-    } else if drag.distance.length_squared() >= TOUCH_DRAG_THRESHOLD.powi(2) {
-        list.dragged_touches.insert(id);
-        drag.distance.y
-    } else {
-        return;
-    };
-    let max = (layout.content_size().y - layout.size().y) * layout.inverse_scale_factor();
-    scroll.y = (scroll.y - delta).clamp(0.0, max.max(0.0));
-}
-
 fn reveal_focused_action(focus: On<FocusGained>, list: Single<&mut HistoryList>) {
     if focus.cause == FocusCause::Navigated {
         list.into_inner().reveal = Some(focus.entity);
-    }
-}
-
-fn clear_finished_touches(list: Single<&mut HistoryList>, touches: Option<Res<Touches>>) {
-    let mut list = list.into_inner();
-    if !list.dragged_touches.is_empty() {
-        if let Some(touches) = touches {
-            list.dragged_touches
-                .retain(|&id| touches.get_pressed(id).is_some());
-        }
     }
 }
 

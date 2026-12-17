@@ -15,7 +15,7 @@ use bevy::{
     picking::{
         backend::{HitData, PointerHits},
         events::{Pointer, PointerScroll},
-        pointer::Location,
+        pointer::{Location, PointerId},
         DefaultPickingPlugins,
     },
     scene::ScenePlugin,
@@ -29,7 +29,10 @@ use bevy::{
 use super::*;
 use crate::{
     plugins::{
-        common::bundles::{copy_button::copy_button_plugin, text_input::text_input_plugin},
+        common::bundles::{
+            copy_button::copy_button_plugin, text_input::text_input_plugin,
+            touch_scroll::touch_scroll_plugin,
+        },
         common::theme::{
             button::{themed_button_plugin, ActionButton},
             focus::focus_plugin,
@@ -69,7 +72,7 @@ fn history_app_with(configure: impl FnOnce(&mut App)) -> (App, Entity, Entity) {
         themed_node_plugin,
         nav_plugin,
     ))
-    .add_plugins((history_menu_plugin, copy_button_plugin))
+    .add_plugins((history_menu_plugin, copy_button_plugin, touch_scroll_plugin))
     .init_resource::<Theme>()
     .init_resource::<UiScale>()
     .insert_state(ScreenState::History);
