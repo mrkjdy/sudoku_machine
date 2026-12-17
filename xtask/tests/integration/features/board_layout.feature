@@ -68,7 +68,7 @@ Feature: Fit the Sudoku board to the viewport
     And I press <activation>
     And the clipboard write completes
     Then the browser receives the seed "keyboard-seed" and announces "Copied"
-    And browser focus stays in Puzzle info on "Copy seed keyboard-seed"
+    And browser and game focus agree on the dialog button "Copy seed keyboard-seed"
     When the browser requires a trusted click for clipboard writes
     And I focus the browser dialog button "Close"
     And I press <activation>
@@ -79,6 +79,31 @@ Feature: Fit the Sudoku board to the viewport
       | activation |
       | Enter      |
       | Space      |
+
+  @browser
+  Scenario: Navigate from the focused HTML Puzzle info button
+    Given the New Puzzle screen is open
+    When I enter the seed "test"
+    And I choose Start
+    And I click row 1, column 2
+    And I tap Puzzle info
+    Then browser focus stays in Puzzle info on "Close"
+    When I focus the browser dialog button "Close"
+    And I press Tab
+    Then browser and game focus agree on the dialog button "Copy seed test"
+    When I press Shift+Tab
+    Then browser and game focus agree on the dialog button "Close"
+    When I press Arrow Up
+    Then browser and game focus agree on the dialog button "Copy seed test"
+    When I press Arrow Down
+    Then browser and game focus agree on the dialog button "Close"
+    When the browser requires a trusted click for clipboard writes
+    And I press the key sequence "Tab, Enter"
+    And the clipboard write completes
+    Then the browser receives the seed "test" and announces "Copied"
+    And browser and game focus agree on the dialog button "Copy seed test"
+    When I press Escape
+    Then the browser exposes the focused editable cell as "Row 1, column 2, Empty"
 
   @browser
   Scenario: Tab and Shift+Tab keep keyboard focus in Puzzle info

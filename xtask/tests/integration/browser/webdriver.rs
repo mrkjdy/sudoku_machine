@@ -425,6 +425,30 @@ impl GameBrowser {
         .await
     }
 
+    pub(super) async fn wait_for_puzzle_info_dom_focus(&self, label: &str) -> Result<()> {
+        wait_for_ui(
+            "matching HTML and game focus in Puzzle info",
+            json!(label),
+            async || {
+                let response = self
+                    .driver
+                    .execute(
+                        r#"
+                    const active = document.activeElement;
+                    const canvas = document.querySelector('canvas');
+                    const mirrored = canvas?.getAttribute('aria-activedescendant');
+                    return active?.matches('[role="dialog"] button') && active.id === mirrored
+                        ? active.textContent : null;
+                "#,
+                        vec![],
+                    )
+                    .await?;
+                Ok(response.json().clone())
+            },
+        )
+        .await
+    }
+
     async fn control_bounds(&self, control: &str) -> Result<Bounds> {
         let target = self
             .target_bounds(control, CONTROL, &json!(control))

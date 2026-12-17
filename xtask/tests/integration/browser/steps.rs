@@ -176,6 +176,15 @@ async fn focus_browser_dialog_button(world: &mut GameWorld, label: String) -> Re
         .await
 }
 
+#[then(expr = "browser and game focus agree on the dialog button {string}")]
+async fn see_puzzle_info_dom_focus(world: &mut GameWorld, label: String) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .wait_for_puzzle_info_dom_focus(&label)
+        .await
+}
+
 #[when(expr = "I press the key sequence {string}")]
 async fn press_game_keys(world: &mut GameWorld, keys: String) -> Result<()> {
     let sequence = keys
