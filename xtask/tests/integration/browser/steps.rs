@@ -14,13 +14,41 @@ async fn resize_viewport(world: &mut GameWorld, width: u32, height: u32) -> Resu
 }
 
 #[then(
-    regex = r"^the square board fills the available space below the (wrapped|single-row) header$"
+    regex = r"^the square board fits below the (wrapped|single-row) header with the number pad (beside|below) it$"
 )]
-async fn see_board_fit(world: &mut GameWorld, header: String) -> Result<()> {
+async fn see_board_fit(world: &mut GameWorld, header: String, position: String) -> Result<()> {
     world
         .game()
         .browser()?
-        .wait_for_board_fit(header == "wrapped")
+        .wait_for_board_fit(header == "wrapped", position == "beside")
+        .await
+}
+
+#[when(expr = "I tap row {int}, column {int}")]
+async fn touch_cell(world: &mut GameWorld, row: usize, column: usize) -> Result<()> {
+    world.game().browser()?.touch_cell(row, column).await
+}
+
+#[when(regex = r"^I tap (\d|backspace) on the number pad$")]
+async fn touch_pad_key(world: &mut GameWorld, label: String) -> Result<()> {
+    world.game().browser()?.touch_pad_key(&label).await
+}
+
+#[when(regex = r"^I activate (\d|Erase digit) from the accessible number pad$")]
+async fn activate_accessible_pad_key(world: &mut GameWorld, label: String) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .activate_accessible_pad_key(&label)
+        .await
+}
+
+#[then(regex = r"^the browser exposes all number pad buttons as (enabled|disabled)$")]
+async fn see_accessible_pad(world: &mut GameWorld, state: String) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .wait_for_accessible_pad(state == "enabled")
         .await
 }
 

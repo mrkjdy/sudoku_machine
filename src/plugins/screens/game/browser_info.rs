@@ -25,7 +25,7 @@ use crate::plugins::{
 
 use super::info::{info_dates, PuzzleInfoButton, PuzzleInfoDialog, ELAPSED_LABEL, INFO_LABEL};
 
-const INFO_LINK_STYLE: &str =
+pub(super) const VISUALLY_HIDDEN_STYLE: &str =
     "position:fixed;inset:0 auto auto 0;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)";
 
 #[derive(SystemParam)]
@@ -35,7 +35,7 @@ pub(super) struct InfoAccess<'w, 's> {
     pub(super) session: Option<Res<'w, ActiveGame>>,
     bounds: Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform)>,
     feedback: Query<'w, 's, &'static mut CopyFeedback>,
-    commands: Commands<'w, 's>,
+    pub(super) commands: Commands<'w, 's>,
 }
 
 pub(super) struct BrowserInfo {
@@ -62,8 +62,8 @@ struct CopyResult {
     focus_copy: bool,
 }
 
-struct BrowserButton {
-    element: Element,
+pub(super) struct BrowserButton {
+    pub(super) element: Element,
     _on_click: Closure<dyn FnMut(Event)>,
 }
 
@@ -299,7 +299,9 @@ impl BrowserInfo {
                 }
             }
         })?;
-        opener.element.set_attribute("style", INFO_LINK_STYLE)?;
+        opener
+            .element
+            .set_attribute("style", VISUALLY_HIDDEN_STYLE)?;
         opener.element.set_attribute("aria-haspopup", "dialog")?;
         let on_opener_key = {
             let canvas = canvas.clone();
@@ -558,7 +560,7 @@ impl Drop for BrowserDialog {
 }
 
 impl BrowserButton {
-    fn new(
+    pub(super) fn new(
         document: &Document,
         id: &str,
         label: &str,

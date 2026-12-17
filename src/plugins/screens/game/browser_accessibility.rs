@@ -1,4 +1,9 @@
-use bevy::{a11y::AccessibilityNode, input_focus::InputFocus, prelude::*, window::PrimaryWindow};
+use std::{cell::RefCell, rc::Rc};
+
+use bevy::{
+    a11y::AccessibilityNode, input_focus::InputFocus, prelude::*, ui::InteractionDisabled,
+    ui_widgets::Activate, window::PrimaryWindow,
+};
 use wasm_bindgen::JsValue;
 use web_sys::{Document, Element};
 
@@ -6,10 +11,16 @@ use crate::plugins::common::bundles::puzzle_cell::{
     PuzzleCell, PuzzleCellBoard, PuzzleCellPosition, PUZZLE_BOARD_LABEL,
 };
 
-use super::browser_info::{BrowserInfo, InfoAccess};
+use super::{
+    browser_info::{BrowserButton, BrowserInfo, InfoAccess, VISUALLY_HIDDEN_STYLE},
+    number_pad::{NumberPadKey, ERASE_LABEL, PAD_LABEL},
+};
+
+type PadKeys<'w, 's> = Query<'w, 's, (Entity, &'static NumberPadKey, Has<InteractionDisabled>)>;
 
 pub(super) struct BrowserGrid {
     info: BrowserInfo,
+    number_pad: BrowserNumberPad,
     canvas: Element,
     rows: Vec<Element>,
     cells: Vec<Vec<Element>>,
@@ -21,9 +32,11 @@ impl BrowserGrid {
         canvas: Element,
         board: &PuzzleCellBoard,
         opener: Entity,
+        keys: &PadKeys,
     ) -> Result<Self, JsValue> {
         let mut grid = Self {
             info: BrowserInfo::new(document, &canvas, opener)?,
+            number_pad: BrowserNumberPad::new(document, &canvas, keys)?,
             canvas,
             rows: Vec::with_capacity(board.rows),
             cells: Vec::with_capacity(board.rows),
@@ -63,6 +76,73 @@ impl BrowserGrid {
     }
 }
 
+struct BrowserNumberPad {
+    group: Element,
+    buttons: Vec<(Entity, BrowserButton)>,
+    presses: Rc<RefCell<Vec<Entity>>>,
+}
+
+impl BrowserNumberPad {
+    fn new(document: &Document, canvas: &Element, keys: &PadKeys) -> Result<Self, JsValue> {
+        let parent = canvas
+            .parent_element()
+            .ok_or_else(|| JsValue::from_str("Game canvas is detached"))?;
+        // The number pad is a sibling so the Sudoku grid contains only rows and cells.
+        let group = document.create_element("div")?;
+        group.set_attribute("role", "group")?;
+        group.set_attribute("aria-label", PAD_LABEL)?;
+        group.set_attribute("style", VISUALLY_HIDDEN_STYLE)?;
+        let presses = Rc::new(RefCell::new(Vec::new()));
+        let mut keys: Vec<_> = keys.iter().collect();
+        keys.sort_by_key(|(_, key, _)| **key);
+        let mut buttons = Vec::with_capacity(keys.len());
+        for (entity, key, _) in keys {
+            let (id, label) = match key {
+                NumberPadKey::Digit(digit) => (format!("game-pad-{digit}"), digit.to_string()),
+                NumberPadKey::Erase => ("game-pad-erase".to_owned(), ERASE_LABEL.to_owned()),
+            };
+            let button = BrowserButton::new(document, &id, &label, {
+                let presses = presses.clone();
+                move || presses.borrow_mut().push(entity)
+            })?;
+            group.append_child(&button.element)?;
+            buttons.push((entity, button));
+        }
+        parent.append_child(&group)?;
+        Ok(Self {
+            group,
+            buttons,
+            presses,
+        })
+    }
+
+    fn sync(&self, keys: &PadKeys, modal: bool, commands: &mut Commands) -> Result<(), JsValue> {
+        if self.group.has_attribute("hidden") != modal {
+            self.group.toggle_attribute_with_force("hidden", modal)?;
+        }
+        for (entity, button) in &self.buttons {
+            let disabled = modal || !keys.get(*entity).is_ok_and(|(_, _, disabled)| !disabled);
+            if button.element.has_attribute("disabled") != disabled {
+                button
+                    .element
+                    .toggle_attribute_with_force("disabled", disabled)?;
+            }
+        }
+        for entity in self.presses.take() {
+            if !modal && keys.get(entity).is_ok_and(|(_, _, disabled)| !disabled) {
+                commands.trigger(Activate { entity });
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for BrowserNumberPad {
+    fn drop(&mut self) {
+        self.group.remove();
+    }
+}
+
 impl Drop for BrowserGrid {
     fn drop(&mut self) {
         let _ = self.canvas.remove_attribute("aria-activedescendant");
@@ -80,6 +160,7 @@ pub(super) fn sync_board(
     mut focus: ResMut<InputFocus>,
     window: Query<&Window, With<PrimaryWindow>>,
     cells: Query<(&PuzzleCellPosition, Ref<AccessibilityNode>), With<PuzzleCell>>,
+    keys: PadKeys,
     browser: NonSendMut<Option<BrowserGrid>>,
     mut info: InfoAccess,
 ) {
@@ -104,7 +185,7 @@ pub(super) fn sync_board(
                 return Ok(());
             };
             *browser = None;
-            *browser = Some(BrowserGrid::new(&document, canvas, &board, opener)?);
+            *browser = Some(BrowserGrid::new(&document, canvas, &board, opener, &keys)?);
         }
         let grid = browser.as_mut().unwrap();
 
@@ -122,6 +203,8 @@ pub(super) fn sync_board(
         }
         grid.info
             .sync(&grid.canvas, &grid.rows, window, &mut info, &mut focus)?;
+        grid.number_pad
+            .sync(&keys, info.dialog.is_some(), &mut info.commands)?;
         if info.dialog.is_none() && (created || focus.is_changed()) {
             if let Some((position, _)) = focus.get().and_then(|entity| cells.get(entity).ok()) {
                 grid.canvas

@@ -223,7 +223,7 @@ pub(crate) trait Game {
     }
 }
 
-fn cell_position(row: usize, column: usize) -> Result<Value> {
+pub(crate) fn cell_position(row: usize, column: usize) -> Result<Value> {
     let row = row.checked_sub(1).ok_or("Row numbers start at 1")?;
     let col = column.checked_sub(1).ok_or("Column numbers start at 1")?;
     Ok(json!({ "row": row, "col": col }))

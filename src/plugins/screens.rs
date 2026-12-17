@@ -11,7 +11,7 @@ mod playthrough_format;
     all(not(target_family = "wasm"), feature = "native-test-ui"),
 ))]
 pub(in crate::plugins) use game::PuzzleInfoCopy;
-pub(super) use game::{PuzzleInfoButton, PuzzleInfoDialog};
+pub(super) use game::{NumberPadKey, PuzzleInfoButton, PuzzleInfoDialog};
 pub(super) use history::prepare_history_keyboard;
 
 pub fn screen_plugin(app: &mut App) {

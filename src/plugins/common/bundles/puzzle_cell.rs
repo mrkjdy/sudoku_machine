@@ -1,6 +1,7 @@
 use accesskit::{Node as AccessKitNode, Role};
 use bevy::{
     a11y::AccessibilityNode,
+    ecs::system::SystemParam,
     input_focus::InputFocus,
     picking::{hover::Hovered, Pickable},
     prelude::*,
@@ -16,7 +17,7 @@ use crate::{
         },
         puzzles::ActiveGame,
     },
-    puzzles::{classic::grid::NUM_ROWS, Grid},
+    puzzles::{classic::grid::NUM_ROWS, CellValue, Grid},
 };
 
 #[derive(Default, Clone)]
@@ -86,6 +87,24 @@ pub struct PuzzleCellValue;
 pub struct PuzzleCellPosition {
     pub row: usize,
     pub col: usize,
+}
+
+#[derive(SystemParam)]
+pub(in crate::plugins) struct CellEntries<'w, 's> {
+    pub(in crate::plugins) cells:
+        Query<'w, 's, (Entity, &'static PuzzleCellPosition), With<PuzzleCell>>,
+    session: Option<ResMut<'w, ActiveGame>>,
+}
+
+impl CellEntries<'_, '_> {
+    pub(in crate::plugins) fn apply(&mut self, cell: Entity, value: CellValue) -> bool {
+        let (Some(session), Ok((_, position))) =
+            (self.session.as_deref_mut(), self.cells.get(cell))
+        else {
+            return false;
+        };
+        session.set_entry(position.row, position.col, value)
+    }
 }
 
 #[derive(Resource)]
