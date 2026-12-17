@@ -18,7 +18,7 @@ Feature: Expose the Sudoku board to assistive technology
     When I tap 6 on the number pad
     Then the browser exposes the focused editable cell as "Row 1, column 2, 6"
     When I resize the browser viewport to 844 by 390
-    Then the square board fits below the single-row header with the number pad beside it
+    Then the 366-pixel square board fits beside the Game controls
     When I tap 9 on the number pad
     Then the browser exposes the focused editable cell as "Row 1, column 2, 9"
     When I tap backspace on the number pad

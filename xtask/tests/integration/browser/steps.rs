@@ -59,6 +59,43 @@ async fn emulate_touch_input(world: &mut GameWorld) -> Result<()> {
     world.game().browser()?.emulate_touch_input().await
 }
 
+#[when(expr = "I simulate a {int}-pixel large viewport behind the browser toolbar")]
+async fn simulate_large_viewport(world: &mut GameWorld, height: u32) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .simulate_large_viewport(height)
+        .await
+}
+
+#[then("the game canvas is centered between the page gutters")]
+async fn see_centered_canvas(world: &mut GameWorld) -> Result<()> {
+    world.game().browser()?.wait_for_centered_canvas().await
+}
+
+#[then("the game canvas fills the visible portrait viewport")]
+async fn see_portrait_canvas(world: &mut GameWorld) -> Result<()> {
+    world.game().browser()?.wait_for_portrait_canvas().await
+}
+
+#[when(regex = r"^I swipe (up|down) in the (left|right) page gutter$")]
+async fn scroll_browser_page(world: &mut GameWorld, direction: String, side: String) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .scroll_browser_page(direction == "up", side == "left")
+        .await
+}
+
+#[then(regex = r"^the browser scrolls to the (top|bottom) of the game canvas$")]
+async fn see_browser_page_edge(world: &mut GameWorld, edge: String) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .wait_for_canvas_edge(edge == "bottom")
+        .await
+}
+
 #[when(expr = "the simulated software keyboard leaves {int} vertical pixels visible")]
 async fn simulate_keyboard_height(world: &mut GameWorld, height: u32) -> Result<()> {
     world
@@ -91,6 +128,11 @@ async fn see_board_fit(world: &mut GameWorld, header: String, position: String) 
         .browser()?
         .wait_for_board_fit(header == "wrapped", position == "beside")
         .await
+}
+
+#[then(expr = "the {int}-pixel square board fits beside the Game controls")]
+async fn see_landscape_board_fit(world: &mut GameWorld, side: u32) -> Result<()> {
+    world.game().browser()?.wait_for_landscape_board(side).await
 }
 
 #[then("the number pad keys are the size of board cells")]

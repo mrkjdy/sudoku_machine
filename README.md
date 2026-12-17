@@ -89,6 +89,12 @@ cargo runww --host 0.0.0.0 --tls cert.pem key.pem
 
 Open `https://<computer-LAN-IP>:8000` or use the LAN hostname on the certificate.
 
+In landscape, the browser game uses `100lvh`, the height available with the
+browser toolbar collapsed. On iPhone Safari, if the toolbar opens after
+rotation, tap the Page Menu button beside the address, then More (…) and Hide
+Toolbar. You can also swipe up in either side gutter to scroll the page.
+Portrait follows the visible viewport at `100dvh` without gutters.
+
 To prepare a local WebGPU site with the development profile, run
 
 ```sh

@@ -17,11 +17,53 @@ Feature: Fit the Sudoku board to the viewport
     When I resize the browser viewport to 390 by 844
     Then the square board fits below the single-row header with the number pad below it
     When I resize the browser viewport to 844 by 390
-    Then the square board fits below the single-row header with the number pad beside it
+    Then the 366-pixel square board fits beside the Game controls
     When I resize the browser viewport to 320 by 390
     Then the square board fits below the wrapped header with the number pad below it
     When I resize the browser viewport to 560 by 390
     Then the square board fits below the single-row header with the number pad beside it
+
+  @browser
+  Scenario: Play on a short landscape board and rotate back to portrait
+    Given the New Puzzle screen is open
+    When I enter the seed "test"
+    And I choose Start
+    And I resize the browser viewport to 736 by 390
+    Then the 366-pixel square board fits beside the Game controls
+    When I resize the browser viewport to 736 by 300
+    Then the 276-pixel square board fits beside the Game controls
+    When I tap row 1, column 2
+    And I tap 6 on the number pad
+    Then row 1, column 2 displays "6"
+    When I tap Puzzle info
+    Then browser focus stays in Puzzle info on "Close"
+    When I tap Close Puzzle info
+    Then the Game screen is shown
+    When I resize the browser viewport to 390 by 844
+    Then the square board fits below the single-row header with the number pad below it
+    And row 1, column 2 displays "6"
+
+  @browser
+  Scenario: Play in landscape when the toolbar covers part of the game
+    Given the game is open on Home
+    When I resize the browser viewport to 390 by 844
+    And I enable browser touch emulation
+    Then the game canvas fills the visible portrait viewport
+    When I resize the browser viewport to 784 by 300
+    And I simulate a 390-pixel large viewport behind the browser toolbar
+    Then the game canvas is centered between the page gutters
+    When I choose New Puzzle
+    And I enter the seed "test"
+    When I swipe up in the right page gutter
+    Then the browser scrolls to the bottom of the game canvas
+    When I tap Start in New Puzzle
+    Then the Game screen is shown
+    And the 366-pixel square board fits beside the Game controls
+    When I swipe down in the left page gutter
+    Then the browser scrolls to the top of the game canvas
+    When I resize the browser viewport to 390 by 844
+    Then the game canvas fills the visible portrait viewport
+    And the square board fits below the single-row header with the number pad below it
 
 
   @browser
