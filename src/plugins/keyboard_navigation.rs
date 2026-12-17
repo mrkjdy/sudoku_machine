@@ -27,7 +27,7 @@ use super::{
     common::{
         bundles::{
             dropdown::DropdownNavigation,
-            puzzle_cell::{PuzzleCell, PuzzleCellBoard, PuzzleCellPosition},
+            puzzle_cell::{CellEntries, PuzzleCell, PuzzleCellBoard},
             text_input::{route_ime, TextInputKeyboard},
         },
         theme::{
@@ -36,8 +36,9 @@ use super::{
         },
     },
     nav::PauseButton,
-    puzzles::ActiveGame,
-    screens::{prepare_history_keyboard, PuzzleInfoButton, PuzzleInfoDialog, ScreenState},
+    screens::{
+        prepare_history_keyboard, NumberPadKey, PuzzleInfoButton, PuzzleInfoDialog, ScreenState,
+    },
 };
 
 #[derive(Component, Clone, Default)]
@@ -359,6 +360,14 @@ fn route_game_pointer_press(world: &mut World, press: GamePointerPress) {
     {
         return;
     }
+    // Check the selected cell in the observer, after any earlier press in this batch.
+    if world.get::<NumberPadKey>(target).is_some() {
+        if button == PointerButton::Primary {
+            world.trigger(Activate { entity: target });
+            world.flush();
+        }
+        return;
+    }
     if world.get::<InteractionDisabled>(target).is_some() {
         return;
     }
@@ -566,7 +575,7 @@ fn route_key(
         return false;
     }
     if let (Some(cell), Some(board)) = (
-        current.filter(|entity| controls.game.cells.contains(*entity)),
+        current.filter(|entity| controls.game.entries.cells.contains(*entity)),
         controls.game.board.as_deref_mut(),
     ) {
         board.last_focused_cell = Some(cell);
@@ -735,9 +744,8 @@ pub(super) fn history_arrow_target(
 struct GameNavigation<'w, 's> {
     pause: Option<Single<'w, 's, Entity, With<PauseButton>>>,
     info: Option<Single<'w, 's, Entity, With<PuzzleInfoButton>>>,
-    cells: Query<'w, 's, (Entity, &'static PuzzleCellPosition), With<PuzzleCell>>,
+    entries: CellEntries<'w, 's>,
     board: Option<ResMut<'w, PuzzleCellBoard>>,
-    session: Option<ResMut<'w, ActiveGame>>,
 }
 
 impl GameNavigation<'_, '_> {
@@ -753,12 +761,7 @@ impl GameNavigation<'_, '_> {
             Key::Backspace | Key::Delete => None,
             _ => return false,
         };
-        let (Some(session), Ok((_, position))) =
-            (self.session.as_deref_mut(), self.cells.get(cell))
-        else {
-            return false;
-        };
-        session.set_entry(position.row, position.col, value)
+        self.entries.apply(cell, value)
     }
 
     fn target(
@@ -797,7 +800,7 @@ impl GameNavigation<'_, '_> {
         };
         if let Some((_, position)) = current
             .or(board.last_focused_cell)
-            .and_then(|entity| self.cells.get(entity).ok())
+            .and_then(|entity| self.entries.cells.get(entity).ok())
         {
             if current.is_some() && position.row == 0 && row_delta == -1 {
                 return info.or(pause);
@@ -807,7 +810,7 @@ impl GameNavigation<'_, '_> {
             if row >= board.rows || col >= board.cols {
                 return None;
             }
-            return self.cells.iter().find_map(|(entity, candidate)| {
+            return self.entries.cells.iter().find_map(|(entity, candidate)| {
                 (candidate.row == row && candidate.col == col).then_some(entity)
             });
         }
@@ -821,9 +824,9 @@ impl GameNavigation<'_, '_> {
             KeyCode::ArrowUp if current != pause && current != info => info.or(pause),
             KeyCode::ArrowDown => board
                 .last_focused_cell
-                .filter(|cell| self.cells.contains(*cell))
+                .filter(|cell| self.entries.cells.contains(*cell))
                 .or_else(|| {
-                    self.cells.iter().find_map(|(cell, position)| {
+                    self.entries.cells.iter().find_map(|(cell, position)| {
                         (position.row == 0 && position.col == 0).then_some(cell)
                     })
                 }),

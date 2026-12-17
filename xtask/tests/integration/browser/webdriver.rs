@@ -8,7 +8,10 @@ use thirtyfour::prelude::*;
 use tokio::time::{sleep, timeout};
 use xtask::{wasm::browser_integration::BrowserSessionConfig, Result};
 
-use crate::game_ui::{wait_for_ui, Game, TargetBounds, CONTROL, POLL_INTERVAL, UI_TIMEOUT};
+use crate::game_ui::{
+    cell_position, wait_for_ui, Game, TargetBounds, CELL_POSITION, CONTROL, POLL_INTERVAL,
+    UI_TIMEOUT,
+};
 
 #[derive(PartialEq)]
 struct TargetLocation {
@@ -313,7 +316,52 @@ impl GameBrowser {
     }
 
     async fn touch_control(&self, label: &str, control: &Value, drag: bool) -> Result<()> {
-        let target = self.target_location(label, CONTROL, control).await?;
+        self.touch_target(label, CONTROL, control, drag).await
+    }
+
+    pub(super) async fn touch_cell(&self, row: usize, column: usize) -> Result<()> {
+        self.touch_target(
+            &format!("row {row}, column {column}"),
+            CELL_POSITION,
+            &cell_position(row, column)?,
+            false,
+        )
+        .await
+    }
+
+    pub(super) async fn touch_pad_key(&self, label: &str) -> Result<()> {
+        let control = if label == "backspace" {
+            json!("ErasePuzzleEntry")
+        } else {
+            json!({"NumberPadDigit": label.parse::<u8>()?})
+        };
+        self.touch_control(label, &control, false).await
+    }
+
+    pub(super) async fn activate_accessible_pad_key(&self, label: &str) -> Result<()> {
+        self.driver
+            .execute(
+                r#"
+                    const button = [...document.querySelectorAll('[aria-label="Number pad"] button')]
+                        .find(button => button.textContent === arguments[0]);
+                    if (!button || button.disabled) throw new Error("Number pad button is unavailable");
+                    button.focus();
+                    if (document.activeElement !== button) throw new Error("Number pad button did not take focus");
+                "#,
+                vec![json!(label)],
+            )
+            .await?;
+        self.send_keys(Key::Enter).await
+    }
+
+    async fn touch_target(
+        &self,
+        label: &str,
+        component: &str,
+        value: &Value,
+        drag: bool,
+    ) -> Result<()> {
+        let target = self.target_location(label, component, value).await?;
         let (x, y) = target.viewport_center;
         let cdp = self.driver.cdp();
         cdp.send_raw(
@@ -450,13 +498,15 @@ impl GameBrowser {
     }
 
     async fn control_bounds(&self, control: &str) -> Result<Bounds> {
-        let target = self
-            .target_bounds(control, CONTROL, &json!(control))
-            .await?;
+        self.bounds(control, &json!(control)).await
+    }
+
+    async fn bounds(&self, label: &str, control: &Value) -> Result<Bounds> {
+        let target = self.target_bounds(label, CONTROL, control).await?;
         let [Some(left), Some(top), Some(right), Some(bottom)] =
             ["left", "top", "right", "bottom"].map(|edge| target.bounds[edge].as_f64())
         else {
-            return Err(format!("Invalid {control} bounds: {}", target.bounds).into());
+            return Err(format!("Invalid {label} bounds: {}", target.bounds).into());
         };
         Ok(Bounds {
             left,
@@ -466,8 +516,8 @@ impl GameBrowser {
         })
     }
 
-    pub(super) async fn wait_for_board_fit(&self, wrapped: bool) -> Result<()> {
-        wait_for_ui("board fits below the Game header", json!(true), async || {
+    pub(super) async fn wait_for_board_fit(&self, wrapped: bool, alongside: bool) -> Result<()> {
+        wait_for_ui("board and number pad fit below the Game header", json!(true), async || {
             let [canvas_width, canvas_height, scale]: [f64; 3] = self.driver.execute(
                 r#"
                     const canvas = document.querySelector("canvas");
@@ -479,30 +529,110 @@ impl GameBrowser {
             let info = self.control_bounds("PuzzleInfo").await?;
             let timer = self.control_bounds("GameTimer").await?;
             let board = self.control_bounds("PuzzleBoard").await?;
+            let one = self.bounds("1", &json!({"NumberPadDigit": 1})).await?;
+            let erase = self.control_bounds("ErasePuzzleEntry").await?;
 
             // Bounds use physical pixels. Pause's left inset is the game's gutter.
             let gutter = pause.left;
-            let expected_side = (canvas_width - 2.0 * gutter)
-                .min(canvas_height - board.top - gutter)
-                .min(680.0 * scale);
+            let pad_width = erase.right - one.left;
+            let pad_height = erase.bottom - one.top;
+            let gap = 12.0 * scale;
+            let available_width = canvas_width - 2.0 * gutter;
+            let available_height = canvas_height - board.top - gutter;
+            let expected_side = if alongside {
+                (available_width - pad_width - gap).min(available_height)
+            } else {
+                available_width.min(available_height - pad_height - gap)
+            }
+            .min(680.0 * scale);
             let width = board.right - board.left;
             let height = board.bottom - board.top;
+            let pad_fits = if alongside {
+                (one.left - board.right - gap).abs() <= 1.0
+                    && (one.top - board.top).abs() <= 1.0
+            } else {
+                (one.top - board.bottom - gap).abs() <= 1.0
+            };
             if (info.top >= pause.bottom) == wrapped
                 && board.top >= pause.bottom.max(info.bottom).max(timer.bottom)
                 && board.left >= gutter - 1.0
                 && board.right <= canvas_width - gutter + 1.0
                 && board.bottom <= canvas_height - gutter + 1.0
+                && pad_fits
+                && one.left >= gutter - 1.0
+                && erase.right <= canvas_width - gutter + 1.0
+                && erase.bottom <= canvas_height - gutter + 1.0
+                && one.right - one.left >= 44.0 * scale - 1.0
+                && erase.bottom - erase.top >= 44.0 * scale - 1.0
                 && (width - height).abs() <= 1.0
                 && (width - expected_side).abs() <= 1.0
             {
                 Ok(json!(true))
             } else {
                 Err(format!(
-                    "{width}×{height} board with bounds {board:?} in a {canvas_width}×{canvas_height} canvas, expected a {expected_side}px square below a {} header and within the {gutter}px gutter; Pause {pause:?}, Puzzle info {info:?}, timer {timer:?}",
+                    "{width}×{height} board {board:?} and pad from {one:?} to {erase:?} in a {canvas_width}×{canvas_height} canvas, expected a {expected_side}px square below a {} header and within the {gutter}px gutter. Pause {pause:?}, Puzzle info {info:?}, timer {timer:?}",
                     if wrapped { "wrapped" } else { "single-row" },
                 ).into())
             }
         })
+        .await
+    }
+
+    pub(super) async fn wait_for_pad_to_match_cells(&self) -> Result<()> {
+        wait_for_ui("number pad keys match board cell size", json!(true), async || {
+            let board = self.control_bounds("PuzzleBoard").await?;
+            let one = self.bounds("1", &json!({"NumberPadDigit": 1})).await?;
+            let erase = self.control_bounds("ErasePuzzleEntry").await?;
+            let cell_size = (board.right - board.left) / 9.0;
+            for (label, key) in [("1", one), ("backspace", erase)] {
+                let width = key.right - key.left;
+                let height = key.bottom - key.top;
+                if (width - cell_size).abs() > 1.0 || (height - cell_size).abs() > 1.0 {
+                    return Err(format!(
+                        "Expected the {label} key to match a {cell_size}px board cell, got {width}×{height}px"
+                    )
+                    .into());
+                }
+            }
+            Ok(json!(true))
+        })
+        .await
+    }
+
+    pub(super) async fn wait_for_accessible_pad(&self, enabled: bool) -> Result<()> {
+        self.driver
+            .cdp()
+            .send_raw("Accessibility.enable", ())
+            .await?;
+        let expected: Vec<_> = (1..=9)
+            .map(|digit| digit.to_string())
+            .chain(["Erase digit".to_owned()])
+            .map(|label| json!([label, enabled]))
+            .collect();
+        wait_for_ui(
+            "accessible number pad buttons",
+            json!(expected),
+            async || {
+                let nodes = self.accessibility_nodes().await?;
+                let pad = nodes
+                    .iter()
+                    .find(|node| {
+                        node["ignored"] == false
+                            && node["role"]["value"] == "group"
+                            && node["name"]["value"] == "Number pad"
+                    })
+                    .ok_or("Chrome did not expose the number pad")?;
+                let buttons: Vec<_> = accessible_children(&nodes, pad, "button")
+                    .map(|button| {
+                        let disabled = ax_property(button, "disabled")
+                            .and_then(|value| value["value"].as_bool())
+                            .unwrap_or(false);
+                        json!([button["name"]["value"], !disabled])
+                    })
+                    .collect();
+                Ok(json!(buttons))
+            },
+        )
         .await
     }
 

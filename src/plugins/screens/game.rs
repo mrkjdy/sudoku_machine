@@ -3,7 +3,7 @@ use std::time::Duration;
 use bevy::{
     ecs::schedule::common_conditions::{resource_exists, resource_exists_and_changed},
     input_focus::InputFocus,
-    picking::{events::PointerState, hover::Hovered, pointer::PointerButton},
+    picking::{events::PointerState, hover::Hovered, pointer::PointerButton, Pickable},
     prelude::*,
 };
 
@@ -28,7 +28,7 @@ use crate::{
             NAV_BUTTON_WIDTH,
         },
         puzzles::{
-            classic::{classic_puzzle_bundle, fit_classic_digits},
+            classic::{classic_puzzle_bundle, fit_classic_digits, ClassicBoard},
             ActiveGame,
         },
     },
@@ -42,6 +42,7 @@ mod browser_accessibility;
 #[cfg(target_family = "wasm")]
 mod browser_info;
 mod info;
+mod number_pad;
 
 #[cfg(any(
     all(target_family = "wasm", feature = "browser-test-ui"),
@@ -49,6 +50,7 @@ mod info;
 ))]
 pub(in crate::plugins) use info::PuzzleInfoCopy;
 pub(in crate::plugins) use info::{PuzzleInfoButton, PuzzleInfoDialog};
+pub(in crate::plugins) use number_pad::NumberPadKey;
 
 #[derive(Component, Clone, Default)]
 struct GameTimerText {
@@ -64,6 +66,9 @@ struct GameTitle;
 #[derive(Component)]
 struct GameScreen;
 
+#[derive(Component)]
+struct GamePlayArea;
+
 #[derive(Component, Clone, Default)]
 #[require(
     ThemedBackgroundColor,
@@ -74,7 +79,8 @@ struct GameScreen;
 struct GameTimerContainer;
 
 const HEADER_COLUMN_GAP: f32 = 16.0;
-const MAX_BOARD_SIDE: Val = Val::Px(680.0);
+const MAX_BOARD_SIDE: f32 = 680.0;
+const PAD_GAP: f32 = 12.0;
 
 pub fn game_plugin(app: &mut App) {
     #[cfg(target_family = "wasm")]
@@ -109,6 +115,8 @@ pub fn game_plugin(app: &mut App) {
                     .run_if(in_state(ScreenState::Game))
                     .run_if(resource_exists::<ActiveGame>),
                 game_header_layout_system.run_if(in_state(ScreenState::Game)),
+                layout_play_area.run_if(in_state(ScreenState::Game)),
+                number_pad::sync_enabled.run_if(in_state(ScreenState::Game)),
                 fit_classic_digits.run_if(in_state(ScreenState::Game)),
                 game_timer_system
                     .run_if(in_state(ScreenState::Game))
@@ -142,21 +150,26 @@ fn game_setup(mut commands: Commands, session: Res<ActiveGame>) {
 
     if let Some(puzzle) = session.definition() {
         let side = puzzle.side();
-        commands
+        let play_area = commands
             .spawn((
+                GamePlayArea,
+                Pickable::IGNORE,
                 Node {
                     width: percent(100.0),
-                    max_width: MAX_BOARD_SIDE,
                     flex_grow: 1.0,
                     flex_basis: Val::ZERO,
                     min_height: Val::ZERO,
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
+                    row_gap: px(PAD_GAP),
+                    column_gap: px(PAD_GAP),
                     ..default()
                 },
                 ChildOf(container_entity),
             ))
-            .with_child(classic_puzzle_bundle(puzzle, &session));
+            .with_child(classic_puzzle_bundle(puzzle, &session))
+            .id();
+        number_pad::spawn(&mut commands, play_area);
         commands.insert_resource(PuzzleCellBoard::new(side, side));
     }
 }
@@ -273,6 +286,78 @@ fn title_with_info(title: &'static str) -> impl Scene {
 fn clear_game_board(mut commands: Commands) {
     commands.remove_resource::<PuzzleCellBoard>();
     commands.remove_resource::<PuzzleInfoDialog>();
+}
+
+fn layout_play_area(
+    area: Query<(Entity, &ComputedNode), With<GamePlayArea>>,
+    board: Query<Entity, With<ClassicBoard>>,
+    pad: Query<Entity, With<number_pad::NumberPad>>,
+    mut styles: Query<&mut Node>,
+    mut pad_digits: Query<&mut TextFont, With<number_pad::DigitLabel>>,
+) {
+    let (Ok((area, computed)), Ok(board), Ok(pad)) = (area.single(), board.single(), pad.single())
+    else {
+        return;
+    };
+    let available = computed.size() * computed.inverse_scale_factor();
+    let alongside = available.x >= 520.0
+        && available.x > available.y
+        && available.y >= number_pad::COMPACT_HEIGHT;
+    // Reserve the compact pad first. Enlarge its keys within the space left by the board.
+    let board_space = if alongside {
+        available - Vec2::new(number_pad::COMPACT_WIDTH + PAD_GAP, 0.0)
+    } else {
+        available - Vec2::new(0.0, number_pad::COMPACT_HEIGHT + PAD_GAP)
+    };
+    let side = board_space.min_element().clamp(0.0, MAX_BOARD_SIDE);
+    let board_and_gap = side + PAD_GAP;
+    let pad_space = if alongside {
+        available - Vec2::new(board_and_gap, 0.0)
+    } else {
+        available - Vec2::new(0.0, board_and_gap)
+    };
+    let pad_layout = number_pad::fit(side, pad_space);
+
+    if let Ok(mut style) = styles.get_mut(area) {
+        let (direction, align, justify) = if alongside {
+            (
+                FlexDirection::Row,
+                AlignItems::FlexStart,
+                JustifyContent::Center,
+            )
+        } else {
+            (
+                FlexDirection::Column,
+                AlignItems::Center,
+                JustifyContent::FlexStart,
+            )
+        };
+        if style.flex_direction != direction {
+            style.flex_direction = direction;
+            style.align_items = align;
+            style.justify_content = justify;
+        }
+    }
+    if let Ok(mut style) = styles.get_mut(board) {
+        let side = px(side);
+        if style.width != side || style.height != side {
+            style.width = side;
+            style.height = side;
+        }
+    }
+    if let Ok(mut style) = styles.get_mut(pad) {
+        let width = px(pad_layout.size.x);
+        let height = px(pad_layout.size.y);
+        if style.width != width || style.height != height {
+            style.width = width;
+            style.height = height;
+        }
+    }
+    for mut font in &mut pad_digits {
+        if font.font_size != pad_layout.font_size {
+            font.font_size = pad_layout.font_size;
+        }
+    }
 }
 
 fn game_header_layout_system(
@@ -492,6 +577,14 @@ mod tests {
         };
 
         let world = app.world_mut();
+        let erase_key = world
+            .query::<(&NumberPadKey, &AccessibilityNode)>()
+            .iter(world)
+            .find_map(|(key, node)| (*key == NumberPadKey::Erase).then_some(node))
+            .unwrap();
+        assert_eq!(erase_key.role(), Role::Button);
+        assert_eq!(erase_key.label(), Some("Erase digit"));
+
         let givens = *world
             .resource::<ActiveGame>()
             .definition()

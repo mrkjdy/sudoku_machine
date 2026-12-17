@@ -158,8 +158,9 @@ mod tests {
     #[cfg_attr(not(target_family = "wasm"), test)]
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
     fn ui_icons_rasterize_to_tintable_textures_at_each_scale() {
-        let icons: [(&[u8], u32); 6] = [
+        let icons: [(&[u8], u32); 7] = [
             (include_bytes!("../../../assets/icons/back.svg"), 40),
+            (include_bytes!("../../../assets/icons/backspace.svg"), 24),
             (include_bytes!("../../../assets/icons/pause.svg"), 40),
             (include_bytes!("../../../assets/icons/copy.svg"), 24),
             (include_bytes!("../../../assets/icons/info.svg"), 24),

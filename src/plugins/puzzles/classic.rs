@@ -26,6 +26,9 @@ const THIN_LINE: f32 = 1.0;
 const THICK_LINE: f32 = 3.0;
 const DIGIT_SIZE_REM: f32 = 1.8;
 
+#[derive(Component)]
+pub(in crate::plugins) struct ClassicBoard;
+
 fn block_separator_width(index: usize, max_index: usize) -> f32 {
     if index >= max_index {
         0.0
@@ -127,16 +130,12 @@ pub(in crate::plugins) fn classic_puzzle_bundle(
         .map(move |(row, (givens, values))| row_bundle(givens, values, row, side));
 
     (
+        ClassicBoard,
         Node {
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Stretch,
             justify_content: JustifyContent::Stretch,
-            // Resolve the size against the space the panel has after flex layout.
-            position_type: PositionType::Absolute,
-            top: Val::ZERO,
-            width: percent(100.0),
-            max_height: percent(100.0),
-            aspect_ratio: Some(1.0),
+            flex_shrink: 0.0,
             ..default()
         },
         AccessibilityNode(accessible),

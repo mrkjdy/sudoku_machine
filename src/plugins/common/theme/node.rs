@@ -56,11 +56,17 @@ pub fn themed_node_plugin(app: &mut App) {
 
 fn themed_icon_color_system(
     theme: Res<Theme>,
-    mut icons: Query<(&mut ImageNode, Ref<ThemedIconColor>)>,
+    disabled_buttons: Query<(), (With<ThemedButton>, With<InteractionDisabled>)>,
+    mut icons: Query<(&mut ImageNode, Option<&ChildOf>), With<ThemedIconColor>>,
 ) {
-    for (mut image, themed_color) in &mut icons {
-        if theme.is_changed() || themed_color.is_added() {
-            image.color = theme.text_color;
+    for (mut image, parent) in &mut icons {
+        let color = if parent.is_some_and(|parent| disabled_buttons.contains(parent.parent())) {
+            theme.disabled_text_color
+        } else {
+            theme.text_color
+        };
+        if image.color != color {
+            image.color = color;
         }
     }
 }
