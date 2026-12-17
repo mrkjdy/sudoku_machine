@@ -373,13 +373,11 @@ fn route_game_pointer_press(world: &mut World, press: GamePointerPress) {
             focused_entity: target,
             window,
         });
-        // The browser copies on a trusted click after it can distinguish a tap from a drag.
-        let browser_copies = cfg!(target_family = "wasm")
-            && world
-                .get_resource::<PuzzleInfoDialog>()
-                .is_some_and(|dialog| dialog.copy == target);
+        // Browser dialog buttons wait for the click so a touch can finish before focus moves.
+        let browser_activates =
+            cfg!(target_family = "wasm") && world.contains_resource::<PuzzleInfoDialog>();
         if world.get::<ActionButton>(target).is_some()
-            && !browser_copies
+            && !browser_activates
             && world.get::<InteractionDisabled>(target).is_none()
         {
             world.trigger(Activate { entity: target });

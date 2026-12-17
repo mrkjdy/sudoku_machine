@@ -853,6 +853,11 @@ mod tests {
         world.resource_mut::<ButtonInput<MouseButton>>().reset_all();
         queue_mouse_press(world, window, Some(close), MouseButton::Left);
         app.update();
+        #[cfg(target_family = "wasm")]
+        {
+            assert!(app.world().contains_resource::<PuzzleInfoDialog>());
+            press_key(&mut app, KeyCode::Escape, Key::Escape, false);
+        }
         assert!(!app.world().contains_resource::<PuzzleInfoDialog>());
         assert_eq!(app.world().resource::<InputFocus>().get(), Some(cell));
     }

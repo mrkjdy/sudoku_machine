@@ -73,3 +73,19 @@ Feature: Fit the Sudoku board to the viewport
     When I press Escape
     Then the Game screen is shown
     And the browser exposes the focused editable cell as "Row 1, column 2, Empty"
+
+  @browser
+  Scenario: Closing Puzzle info without a selected cell restores browser focus to its opener
+    Given the New Puzzle screen is open
+    When I enter the seed "test"
+    And I choose Start
+    And I tap Puzzle info
+    Then browser focus stays in Puzzle info on "Close"
+    When I press Escape
+    Then the browser exposes the focused Puzzle info button
+    When I press Enter
+    Then browser focus stays in Puzzle info on "Close"
+    When I tap Close Puzzle info
+    Then the browser exposes the focused Puzzle info button
+    When I press Arrow Down
+    Then the browser exposes the focused read-only cell as "Row 1, column 1, 5, read-only"

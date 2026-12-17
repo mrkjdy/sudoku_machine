@@ -15,7 +15,7 @@ use crate::plugins::{
         bundles::{
             copy_button::CopyFeedback,
             puzzle_cell::PUZZLE_BOARD_LABEL,
-            text_input::browser::{control_bounds, set_attribute},
+            text_input::browser::{control_bounds, forward_navigation, set_attribute},
         },
         clipboard::ClipboardResource,
     },
@@ -40,6 +40,7 @@ pub(super) struct InfoAccess<'w, 's> {
 
 pub(super) struct BrowserInfo {
     opener: BrowserButton,
+    on_opener_key: Closure<dyn FnMut(KeyboardEvent)>,
     dialog: Option<BrowserDialog>,
     pending: Rc<Cell<Option<Entity>>>,
 }
@@ -50,7 +51,7 @@ struct BrowserDialog {
     seconds: u64,
     close: BrowserButton,
     copy: BrowserButton,
-    pointer: CopyPointer,
+    pointer: DialogPointer,
     keyboard: DialogKeyboard,
     copied: Rc<Cell<Option<CopyResult>>>,
     close_entity: Entity,
@@ -66,7 +67,7 @@ struct BrowserButton {
     _on_click: Closure<dyn FnMut(Event)>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum DialogControl {
     Close,
     Copy,
@@ -141,18 +142,24 @@ impl Drop for DialogKeyboard {
 }
 
 // Listen on the canvas so touch drags reach Bevy's scroll area.
-const COPY_DRAG_THRESHOLD: f32 = 6.0;
-const COPY_POINTER_EVENTS: [&str; 4] = ["pointerdown", "pointermove", "pointercancel", "click"];
+const DRAG_THRESHOLD: f32 = 6.0;
+const POINTER_EVENTS: [&str; 4] = ["pointerdown", "pointermove", "pointercancel", "click"];
 
-struct CopyPointer {
+#[derive(Clone, Copy, Default)]
+struct DialogBounds {
+    close: Option<Rect>,
+    copy: Option<Rect>,
+}
+
+struct DialogPointer {
     canvas: Element,
-    bounds: Rc<Cell<Option<Rect>>>,
+    bounds: Rc<Cell<DialogBounds>>,
     listener: Closure<dyn FnMut(Event)>,
 }
 
-impl CopyPointer {
-    fn new(canvas: &Element, activate: impl Fn() + 'static) -> Result<Self, JsValue> {
-        let bounds = Rc::new(Cell::<Option<Rect>>::new(None));
+impl DialogPointer {
+    fn new(canvas: &Element, activate: impl Fn(DialogControl) + 'static) -> Result<Self, JsValue> {
+        let bounds = Rc::new(Cell::new(DialogBounds::default()));
         let hit = bounds.clone();
         let mut press = None;
         let listener = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
@@ -163,7 +170,13 @@ impl CopyPointer {
                 return;
             };
             let point = Vec2::new(mouse.client_x() as f32, mouse.client_y() as f32);
-            let inside = hit.get().is_some_and(|bounds| bounds.contains(point));
+            let bounds = hit.get();
+            let target = [
+                (DialogControl::Close, bounds.close),
+                (DialogControl::Copy, bounds.copy),
+            ]
+            .into_iter()
+            .find_map(|(control, rect)| rect.filter(|rect| rect.contains(point)).map(|_| control));
             let kind = event.type_();
             match kind.as_str() {
                 "pointerdown" => {
@@ -173,22 +186,32 @@ impl CopyPointer {
                     else {
                         return;
                     };
-                    press =
-                        (pointer.button() == 0 && inside).then_some((pointer.pointer_id(), point));
+                    if pointer.button() == 0 {
+                        press = target.map(|control| (pointer.pointer_id(), point, control));
+                    } else {
+                        press = None;
+                    }
                 }
                 "pointermove" | "pointercancel" => {
-                    if let (Some(pointer), Some((id, start))) =
+                    if let (Some(pointer), Some((id, start, _))) =
                         (event.dyn_ref::<PointerEvent>(), press)
                     {
                         if pointer.pointer_id() == id
                             && (kind == "pointercancel"
-                                || start.distance_squared(point) >= COPY_DRAG_THRESHOLD.powi(2))
+                                || start.distance_squared(point) >= DRAG_THRESHOLD.powi(2))
                         {
                             press = None;
                         }
                     }
                 }
-                "click" if mouse.button() == 0 && press.take().is_some() && inside => activate(),
+                "click" if mouse.button() == 0 => {
+                    let Some((_, _, pressed)) = press.take() else {
+                        return;
+                    };
+                    if target == Some(pressed) {
+                        activate(pressed);
+                    }
+                }
                 _ => {}
             }
         });
@@ -197,7 +220,7 @@ impl CopyPointer {
             bounds,
             listener,
         };
-        for event in COPY_POINTER_EVENTS {
+        for event in POINTER_EVENTS {
             pointer.canvas.add_event_listener_with_callback_and_bool(
                 event,
                 pointer.listener.as_ref().unchecked_ref(),
@@ -208,9 +231,9 @@ impl CopyPointer {
     }
 }
 
-impl Drop for CopyPointer {
+impl Drop for DialogPointer {
     fn drop(&mut self) {
-        for event in COPY_POINTER_EVENTS {
+        for event in POINTER_EVENTS {
             let _ = self.canvas.remove_event_listener_with_callback_and_bool(
                 event,
                 self.listener.as_ref().unchecked_ref(),
@@ -236,9 +259,34 @@ impl BrowserInfo {
         })?;
         opener.element.set_attribute("style", INFO_LINK_STYLE)?;
         opener.element.set_attribute("aria-haspopup", "dialog")?;
+        let on_opener_key = {
+            let canvas = canvas.clone();
+            Closure::<dyn FnMut(KeyboardEvent)>::new(move |event: KeyboardEvent| {
+                if !event.is_trusted()
+                    || event.is_composing()
+                    || event.alt_key()
+                    || event.ctrl_key()
+                    || event.meta_key()
+                {
+                    return;
+                }
+                // Enter and Space activate the HTML button. Send navigation away from it to Bevy.
+                let navigate = matches!(event.key().as_str(), "ArrowDown" | "ArrowLeft" | "Escape")
+                    || event.code() == "KeyP";
+                if navigate {
+                    if let Err(error) = forward_navigation(&canvas, &event) {
+                        warn!("Could not forward Puzzle info navigation: {error:?}");
+                    }
+                }
+            })
+        };
+        opener
+            .element
+            .add_event_listener_with_callback("keydown", on_opener_key.as_ref().unchecked_ref())?;
         parent.append_child(&opener.element)?;
         Ok(Self {
             opener,
+            on_opener_key,
             dialog: None,
             pending,
         })
@@ -272,6 +320,14 @@ impl BrowserInfo {
                 for row in rows {
                     row.remove_attribute("hidden")?;
                 }
+                // The opener is a sibling of the grid, so restore its DOM focus directly.
+                if info
+                    .opener
+                    .as_ref()
+                    .is_some_and(|opener| focus.get() == Some(**opener))
+                {
+                    self.opener.element.unchecked_ref::<HtmlElement>().focus()?;
+                }
             }
             return Ok(());
         };
@@ -303,12 +359,13 @@ impl BrowserInfo {
             let (node, transform) = info.bounds.get(entity).ok()?;
             control_bounds(canvas, window, node, transform)
         };
-        view.pointer
-            .bounds
-            .set(bounds(dialog.copy).and_then(|copy| {
+        view.pointer.bounds.set(DialogBounds {
+            close: bounds(dialog.close),
+            copy: bounds(dialog.copy).and_then(|copy| {
                 let visible = copy.intersect(bounds(dialog.body)?);
                 (visible.min.cmplt(visible.max).all()).then_some(visible)
-            }));
+            }),
+        });
         if let Some(copy) = view.copied.take() {
             if let Ok(mut feedback) = info.feedback.get_mut(dialog.copy) {
                 feedback.begin(copy.result);
@@ -332,6 +389,15 @@ impl BrowserInfo {
     }
 }
 
+impl Drop for BrowserInfo {
+    fn drop(&mut self) {
+        let _ = self.opener.element.remove_event_listener_with_callback(
+            "keydown",
+            self.on_opener_key.as_ref().unchecked_ref(),
+        );
+    }
+}
+
 impl BrowserDialog {
     fn new(
         document: &Document,
@@ -345,14 +411,13 @@ impl BrowserDialog {
         root.set_attribute("aria-label", INFO_LABEL)?;
         root.set_attribute("aria-modal", "true")?;
         let close_entity = dialog.close;
+        let close_dialog = move || pending.set(Some(close_entity));
         let close = BrowserButton::new(
             document,
             canvas,
             "game-puzzle-info-close",
             "Close",
-            move || {
-                pending.set(Some(close_entity));
-            },
+            close_dialog.clone(),
         )?;
         let copied = Rc::new(Cell::new(None));
         let copy_seed = {
@@ -370,7 +435,13 @@ impl BrowserDialog {
             move || copy_seed(false)
         })?;
         let click_copy = move || copy_seed(true);
-        let pointer = CopyPointer::new(canvas, click_copy.clone())?;
+        let pointer = DialogPointer::new(canvas, {
+            let click_copy = click_copy.clone();
+            move |control| match control {
+                DialogControl::Close => close_dialog(),
+                DialogControl::Copy => click_copy(),
+            }
+        })?;
         let label = format!("Copy seed {}", session.seed());
         let copy = BrowserButton::new(
             document,

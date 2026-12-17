@@ -537,6 +537,29 @@ impl GameBrowser {
         .await
     }
 
+    pub(super) async fn wait_for_accessible_puzzle_info_opener(&self) -> Result<()> {
+        self.driver
+            .cdp()
+            .send_raw("Accessibility.enable", ())
+            .await?;
+        wait_for_ui(
+            "Puzzle info button in Chrome's accessibility tree",
+            json!(true),
+            async || {
+                let nodes = self.accessibility_nodes().await?;
+                Ok(json!(nodes.iter().any(|node| {
+                    node["ignored"] == false
+                        && node["role"]["value"] == "button"
+                        && node["name"]["value"] == "Puzzle info"
+                        && ax_property(node, "focused")
+                            .and_then(|property| property["value"].as_bool())
+                            == Some(true)
+                })))
+            },
+        )
+        .await
+    }
+
     pub(super) async fn wait_for_accessible_history_action(
         &self,
         name: &str,

@@ -229,6 +229,15 @@ async fn see_accessible_grid_without_active_cell(world: &mut GameWorld) -> Resul
     world.game().browser()?.wait_for_accessible_cell(None).await
 }
 
+#[then("the browser exposes the focused Puzzle info button")]
+async fn see_accessible_puzzle_info_opener(world: &mut GameWorld) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .wait_for_accessible_puzzle_info_opener()
+        .await
+}
+
 #[then("the browser no longer exposes the Sudoku grid")]
 async fn see_accessible_grid_close(world: &mut GameWorld) -> Result<()> {
     world
