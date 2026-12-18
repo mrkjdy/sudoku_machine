@@ -119,7 +119,7 @@ pub fn game_plugin(app: &mut App) {
                 sync_puzzle_cell_values
                     .run_if(in_state(ScreenState::Game))
                     .run_if(resource_exists_and_changed::<ActiveGame>),
-                update_cell_backgrounds
+                update_cell_styles
                     .run_if(in_state(ScreenState::Game))
                     .run_if(resource_exists::<ActiveGame>),
                 place_game_header.run_if(in_state(ScreenState::Game)),
@@ -542,46 +542,64 @@ fn format_game_time(total_seconds: u64) -> String {
     format!("{minutes}:{seconds:02}")
 }
 
-fn update_cell_backgrounds(
+type CellStyleQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static PuzzleCellPosition,
+        &'static PuzzleCellKind,
+        &'static Hovered,
+        &'static mut BackgroundColor,
+        &'static mut Outline,
+    ),
+    With<PuzzleCell>,
+>;
+
+fn update_cell_styles(
     theme: Res<Theme>,
     session: Res<ActiveGame>,
     focus: Res<InputFocus>,
     pointers: Option<Res<PointerState>>,
-    positions: Query<&PuzzleCellPosition, With<PuzzleCell>>,
-    mut cells: Query<(
-        Entity,
-        &PuzzleCellPosition,
-        &PuzzleCellKind,
-        &Hovered,
-        &mut BackgroundColor,
-    )>,
+    mut cells: CellStyleQuery,
 ) {
+    let selected_cell = focus.get();
     let mut peers = [[false; NUM_ROWS]; NUM_ROWS];
-    if let (Some(puzzle), Some(position)) = (
+    if let (Some(puzzle), Some((_, position, ..))) = (
         session.definition(),
-        focus.get().and_then(|entity| positions.get(entity).ok()),
+        selected_cell.and_then(|entity| cells.get(entity).ok()),
     ) {
         for (row, col) in puzzle.peers(position.row, position.col) {
             peers[row][col] = true;
         }
     }
 
-    for (entity, position, kind, hovered, mut background) in &mut cells {
+    for (entity, position, kind, hovered, mut background, mut outline) in &mut cells {
         // Picking tracks the original press target through drag, release, and cancel.
         let pressed = pointers.as_ref().is_some_and(|pointers| {
             pointers.pointer_buttons.iter().any(|((_, button), state)| {
                 *button == PointerButton::Primary && state.pressing.contains_key(&entity)
             })
         });
+        let selected = selected_cell == Some(entity);
         let neighbor = peers[position.row][position.col];
         let color = match (*kind, pressed, hovered.get(), neighbor) {
             (PuzzleCellKind::Editable, true, _, _) => theme.button_pressed_background.0,
+            _ if selected => theme.puzzle_selection_background,
             (PuzzleCellKind::Editable, _, true, _) => theme.button_hovered_background.0,
             (_, _, false, true) => PUZZLE_CELL_NEIGHBOR_HIGHLIGHT_COLOR,
             (PuzzleCellKind::Given, ..) => theme.puzzle_given_background_color(),
             (PuzzleCellKind::Editable, ..) => theme.button_normal_background_color(),
         };
         background.set_if_neq(BackgroundColor(color));
+        let outline_color = if selected {
+            theme.puzzle_selection_outline
+        } else {
+            Color::NONE
+        };
+        if outline.color != outline_color {
+            outline.color = outline_color;
+        }
     }
 }
 
@@ -732,6 +750,7 @@ mod tests {
             }
         }
 
+        let mut previous_cell = None;
         // Down enters the board on the first cell. Right moves to its editable neighbor.
         for (key_code, key, column, value, read_only) in [
             (KeyCode::ArrowDown, Key::ArrowDown, 1, "5", true),
@@ -748,6 +767,23 @@ mod tests {
             press_key(&mut app, key_code, key, false);
             let world = app.world();
             let focused_cell = world.resource::<InputFocus>().get().unwrap();
+            let theme = world.resource::<Theme>();
+            assert_eq!(
+                world.get::<Outline>(focused_cell).unwrap().color,
+                theme.puzzle_selection_outline
+            );
+            assert_eq!(
+                world.get::<BackgroundColor>(focused_cell).unwrap().0,
+                theme.puzzle_selection_background
+            );
+            if let Some(previous) = previous_cell.filter(|&cell| cell != focused_cell) {
+                assert_eq!(world.get::<Outline>(previous).unwrap().color, Color::NONE);
+                assert_eq!(
+                    world.get::<BackgroundColor>(previous).unwrap().0,
+                    PUZZLE_CELL_NEIGHBOR_HIGHLIGHT_COLOR
+                );
+            }
+            previous_cell = Some(focused_cell);
             let node = world.get::<AccessibilityNode>(focused_cell).unwrap();
             let value_entity = world.get::<Children>(focused_cell).unwrap()[0];
             let text = &world.get::<Text>(value_entity).unwrap().0;
@@ -800,7 +836,7 @@ mod tests {
 
     #[cfg_attr(not(target_family = "wasm"), test)]
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
-    fn cell_hover_and_press_take_precedence_over_neighbor_colors() {
+    fn cell_selection_and_pointer_states_are_distinct_from_peers() {
         let mut app = game_app();
         let world = app.world_mut();
         let window = world
@@ -819,12 +855,15 @@ mod tests {
         let editable = cell_at(1);
         let neighbor = cell_at(2);
         let color = |app: &App, cell| *app.world().get::<BackgroundColor>(cell).unwrap();
+        let outline = |app: &App, cell| app.world().get::<Outline>(cell).unwrap().color;
         let theme = world.resource::<Theme>().clone();
 
         queue_mouse_press(world, window, Some(given), MouseButton::Left);
         app.update();
         assert_eq!(app.world().resource::<InputFocus>().get(), Some(given));
-        assert_eq!(color(&app, given).0, theme.puzzle_given_background_color());
+        assert_eq!(color(&app, given).0, theme.puzzle_selection_background);
+        assert_eq!(outline(&app, given), theme.puzzle_selection_outline);
+        assert_eq!(outline(&app, editable), Color::NONE);
         assert_eq!(
             color(&app, editable).0,
             PUZZLE_CELL_NEIGHBOR_HIGHLIGHT_COLOR
@@ -854,17 +893,27 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<InputFocus>().get(), Some(editable));
         assert_eq!(color(&app, editable), theme.button_pressed_background);
+        assert_eq!(outline(&app, editable), theme.puzzle_selection_outline);
+        assert_eq!(outline(&app, given), Color::NONE);
         assert_eq!(color(&app, given).0, PUZZLE_CELL_NEIGHBOR_HIGHLIGHT_COLOR);
 
         let world = app.world_mut();
         world.write_message(release);
         world.write_message(WindowEvent::MouseButtonInput(release));
+        world.write_message(PointerHits::new(
+            PointerId::Mouse,
+            vec![(editable, HitData::new(window, 0.0, None, None))],
+            0.0,
+        ));
         app.update();
+        assert_eq!(color(&app, editable).0, theme.puzzle_selection_background);
+        assert_eq!(outline(&app, editable), theme.puzzle_selection_outline);
+        press_key(&mut app, KeyCode::Escape, Key::Escape, false);
+        assert_eq!(outline(&app, editable), Color::NONE);
         assert_eq!(
             color(&app, editable).0,
             theme.button_normal_background_color()
         );
-        press_key(&mut app, KeyCode::Escape, Key::Escape, false);
         assert_eq!(color(&app, given).0, theme.puzzle_given_background_color());
         assert_eq!(
             color(&app, neighbor).0,
@@ -895,9 +944,9 @@ mod tests {
 
         let world = app.world_mut();
         assert_eq!(world.resource::<InputFocus>().get(), Some(cell));
-        assert_ne!(
-            world.get::<BorderColor>(cell),
-            Some(&BorderColor::all(Color::NONE))
+        assert_eq!(
+            world.get::<Outline>(cell).unwrap().color,
+            world.resource::<Theme>().puzzle_selection_outline
         );
         assert_eq!(
             world
@@ -910,10 +959,7 @@ mod tests {
         app.update();
         let world = app.world_mut();
         assert_eq!(world.resource::<InputFocus>().get(), None);
-        assert_eq!(
-            world.get::<BorderColor>(cell),
-            Some(&BorderColor::all(Color::NONE))
-        );
+        assert_eq!(world.get::<Outline>(cell).unwrap().color, Color::NONE);
 
         press_key(&mut app, KeyCode::ArrowRight, Key::ArrowRight, false);
         let world = app.world();
@@ -921,9 +967,9 @@ mod tests {
         let focused_position = world.get::<PuzzleCellPosition>(focused_cell).unwrap();
         assert_eq!(focused_position.row, position.row);
         assert_eq!(focused_position.col, position.col + 1);
-        assert_ne!(
-            world.get::<BorderColor>(focused_cell),
-            Some(&BorderColor::all(Color::NONE))
+        assert_eq!(
+            world.get::<Outline>(focused_cell).unwrap().color,
+            world.resource::<Theme>().puzzle_selection_outline
         );
 
         for repeat in [false, true] {
@@ -931,8 +977,8 @@ mod tests {
             let world = app.world();
             assert_eq!(world.resource::<InputFocus>().get(), None);
             assert_eq!(
-                world.get::<BorderColor>(focused_cell),
-                Some(&BorderColor::all(Color::NONE))
+                world.get::<Outline>(focused_cell).unwrap().color,
+                Color::NONE
             );
             assert!(matches!(
                 world.resource::<NextState<ScreenState>>(),
