@@ -34,6 +34,17 @@ const CLASSIC_V1: &str = r#"{
             [null, null, null, null, null, null, null, null, null],
             [null, null, null, null, null, null, null, null, null],
             [3, null, null, null, null, null, null, null, null]
+        ],
+        "candidates": [
+            [0, 0, 0, 10, 0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]
         ]
     }
 }"#;
@@ -86,6 +97,10 @@ fn restores_the_v1_board_even_when_its_seed_generates_a_different_board() {
     assert_eq!(session.value(0, 1), Some(3));
     assert_eq!(session.value(0, 2), Some(5));
     assert_eq!(session.value(8, 0), Some(3));
+    assert_eq!(
+        session.candidates()[0][3].iter().collect::<Vec<_>>(),
+        [2, 4]
+    );
     assert_eq!(session.elapsed(), Duration::new(12, 345_678_901));
     assert_eq!(session.created_at_ms(), 10);
     assert_eq!(session.last_played_at_ms(), 15);
@@ -104,6 +119,7 @@ fn restores_the_v1_board_even_when_its_seed_generates_a_different_board() {
         session.definition().unwrap().givens()
     );
     assert!(retry.entries().iter().flatten().all(Option::is_none));
+    assert_eq!(*retry.candidates(), ClassicCandidates::default());
     assert_eq!(retry.elapsed(), Duration::ZERO);
     assert_eq!(session.value(0, 2), Some(5));
 
@@ -144,6 +160,34 @@ fn rejects_missing_malformed_and_unsupported_records() {
     let mut record: Value = serde_json::from_str(CLASSIC_V1).unwrap();
     record.as_object_mut().unwrap().remove("last_played_at_ms");
     assert!(restore(&record.to_string()).is_none());
+}
+
+#[cfg_attr(not(target_family = "wasm"), test)]
+#[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+fn v1_requires_candidates_on_empty_cells_in_the_classic_digit_range() {
+    let mut record: Value = serde_json::from_str(CLASSIC_V1).unwrap();
+    for (col, marks) in [(0, 1), (2, 1), (3, 512)] {
+        record["puzzle"]["candidates"][0][col] = json!(marks);
+        assert!(restore(&record.to_string()).is_none());
+        record["puzzle"]["candidates"][0][col] = json!(0);
+    }
+
+    record["puzzle"]
+        .as_object_mut()
+        .unwrap()
+        .remove("candidates");
+    assert!(restore(&record.to_string()).is_none());
+}
+
+#[cfg_attr(not(target_family = "wasm"), test)]
+#[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+fn a_candidate_edit_is_a_save_change_even_with_the_same_number_of_marks() {
+    let mut session = restore(CLASSIC_V1).unwrap().session;
+    let record = PlaythroughRecord::capture(&session, 20).unwrap();
+    assert!(record.matches(&session, true));
+    assert!(session.edit_candidates(0, 3, Some(2)));
+    assert!(session.edit_candidates(0, 3, Some(3)));
+    assert!(!record.matches(&session, true));
 }
 
 #[cfg_attr(not(target_family = "wasm"), test)]

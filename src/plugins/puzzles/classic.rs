@@ -9,8 +9,9 @@ use bevy::{
 use crate::{
     plugins::common::{
         bundles::puzzle_cell::{
-            puzzle_cell_bundle, PuzzleCell, PuzzleCellBundleOptions, PuzzleCellPosition,
-            PuzzleCellValue, PUZZLE_BOARD_LABEL,
+            puzzle_cell_bundle, CandidateDigit, PuzzleCell, PuzzleCellBundleOptions,
+            PuzzleCellPosition, PuzzleCellValue, CANDIDATE_INSET, CANDIDATE_LINE_HEIGHT,
+            PUZZLE_BOARD_LABEL,
         },
         theme::node::{
             ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect,
@@ -152,9 +153,16 @@ pub(in crate::plugins) fn classic_puzzle_bundle(
     )
 }
 
+type CellDigits<'w, 's> = Query<
+    'w,
+    's,
+    (&'static mut TextFont, Has<CandidateDigit>),
+    Or<(With<PuzzleCellValue>, With<CandidateDigit>)>,
+>;
+
 pub(in crate::plugins) fn fit_classic_digits(
     cells: Query<&ComputedNode, With<PuzzleCell>>,
-    mut values: Query<&mut TextFont, With<PuzzleCellValue>>,
+    mut values: CellDigits,
     rem_size: Option<Res<RemSize>>,
 ) {
     let Some(cell_side) = cells
@@ -178,9 +186,15 @@ pub(in crate::plugins) fn fit_classic_digits(
     } else {
         FontSize::Rem(DIGIT_SIZE_REM)
     };
-    for mut font in &mut values {
-        if font.font_size != font_size {
-            font.font_size = font_size;
+    let candidate_size = FontSize::Px(
+        ((cell_side - 2.0 * CANDIDATE_INSET) / (3.0 * CANDIDATE_LINE_HEIGHT))
+            .floor()
+            .clamp(1.0, rem_size),
+    );
+    for (mut font, candidate) in &mut values {
+        let size = if candidate { candidate_size } else { font_size };
+        if font.font_size != size {
+            font.font_size = size;
         }
     }
 }

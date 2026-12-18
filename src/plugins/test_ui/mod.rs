@@ -51,6 +51,8 @@ pub(super) enum UiControl {
     #[cfg(target_family = "wasm")]
     NumberPadDigit(u8),
     #[cfg(target_family = "wasm")]
+    NumberPadMode,
+    #[cfg(target_family = "wasm")]
     ErasePuzzleEntry,
     GameTimer,
 }

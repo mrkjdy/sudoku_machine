@@ -564,12 +564,32 @@ impl BrowserButton {
         document: &Document,
         id: &str,
         label: &str,
-        mut activate: impl FnMut() + 'static,
+        activate: impl FnMut() + 'static,
     ) -> Result<Self, JsValue> {
         let element = document.create_element("button")?;
-        element.set_id(id);
         element.set_attribute("type", "button")?;
         element.set_attribute("tabindex", "-1")?;
+        Self::with_click(element, id, label, activate)
+    }
+
+    pub(super) fn non_focusable(
+        document: &Document,
+        id: &str,
+        label: &str,
+        activate: impl FnMut() + 'static,
+    ) -> Result<Self, JsValue> {
+        let element = document.create_element("div")?;
+        element.set_attribute("role", "button")?;
+        Self::with_click(element, id, label, activate)
+    }
+
+    fn with_click(
+        element: Element,
+        id: &str,
+        label: &str,
+        mut activate: impl FnMut() + 'static,
+    ) -> Result<Self, JsValue> {
+        element.set_id(id);
         element.set_text_content(Some(label));
         let on_click = Closure::<dyn FnMut(Event)>::new(move |_| activate());
         element.add_event_listener_with_callback("click", on_click.as_ref().unchecked_ref())?;

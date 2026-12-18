@@ -150,7 +150,21 @@ async fn touch_pad_key(world: &mut GameWorld, label: String) -> Result<()> {
     world.game().browser()?.touch_pad_key(&label).await
 }
 
-#[when(regex = r"^I activate (\d|Erase digit) from the accessible number pad$")]
+#[when("I tap the number pad mode toggle")]
+async fn touch_pad_mode(world: &mut GameWorld) -> Result<()> {
+    world.game().browser()?.touch_pad_mode().await
+}
+
+#[then(regex = r"^the browser exposes the Mark candidates toggle as (pressed|released)$")]
+async fn see_pad_mode(world: &mut GameWorld, state: String) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .wait_for_pad_mode(state == "pressed")
+        .await
+}
+
+#[when(regex = r"^I activate (\d|Erase digit|Mark candidates) from the accessible number pad$")]
 async fn activate_accessible_pad_key(world: &mut GameWorld, label: String) -> Result<()> {
     world
         .game()

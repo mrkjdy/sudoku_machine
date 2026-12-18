@@ -1,11 +1,11 @@
 use std::{cell::RefCell, rc::Rc};
 
 use bevy::{
-    a11y::AccessibilityNode, input_focus::InputFocus, prelude::*, ui::InteractionDisabled,
-    ui_widgets::Activate, window::PrimaryWindow,
+    a11y::AccessibilityNode, ecs::system::SystemParam, input_focus::InputFocus, prelude::*,
+    ui::InteractionDisabled, ui_widgets::Activate, window::PrimaryWindow,
 };
-use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{Document, Element, HtmlElement};
+use wasm_bindgen::JsValue;
+use web_sys::{Document, Element};
 
 use crate::plugins::common::bundles::puzzle_cell::{
     PuzzleCell, PuzzleCellBoard, PuzzleCellPosition, PUZZLE_BOARD_LABEL,
@@ -13,10 +13,16 @@ use crate::plugins::common::bundles::puzzle_cell::{
 
 use super::{
     browser_info::{BrowserButton, BrowserInfo, InfoAccess, VISUALLY_HIDDEN_STYLE},
-    number_pad::{NumberPadKey, ERASE_LABEL, PAD_LABEL},
+    number_pad::{NumberPadKey, PadMode, MODE_DESCRIPTION, MODE_LABEL, PAD_LABEL},
 };
 
 type PadKeys<'w, 's> = Query<'w, 's, (Entity, &'static NumberPadKey, Has<InteractionDisabled>)>;
+
+#[derive(SystemParam)]
+pub(super) struct PadAccess<'w, 's> {
+    keys: PadKeys<'w, 's>,
+    mode: Res<'w, PadMode>,
+}
 
 pub(super) struct BrowserGrid {
     info: BrowserInfo,
@@ -78,7 +84,7 @@ impl BrowserGrid {
 
 struct BrowserNumberPad {
     group: Element,
-    buttons: Vec<(Entity, BrowserButton)>,
+    buttons: Vec<(Entity, NumberPadKey, BrowserButton)>,
     presses: Rc<RefCell<Vec<Entity>>>,
 }
 
@@ -96,17 +102,45 @@ impl BrowserNumberPad {
         let mut keys: Vec<_> = keys.iter().collect();
         keys.sort_by_key(|(_, key, _)| **key);
         let mut buttons = Vec::with_capacity(keys.len());
-        for (entity, key, _) in keys {
-            let (id, label) = match key {
-                NumberPadKey::Digit(digit) => (format!("game-pad-{digit}"), digit.to_string()),
-                NumberPadKey::Erase => ("game-pad-erase".to_owned(), ERASE_LABEL.to_owned()),
-            };
-            let button = BrowserButton::new(document, &id, &label, {
+        for (entity, &key, _) in keys {
+            let activate = {
                 let presses = presses.clone();
                 move || presses.borrow_mut().push(entity)
-            })?;
-            group.append_child(&button.element)?;
-            buttons.push((entity, button));
+            };
+            let button = match key {
+                NumberPadKey::Digit(digit) => BrowserButton::non_focusable(
+                    document,
+                    &format!("game-pad-{digit}"),
+                    &digit.to_string(),
+                    activate,
+                )?,
+                NumberPadKey::Erase => BrowserButton::non_focusable(
+                    document,
+                    "game-pad-erase",
+                    PadMode::Digits.erase_label(),
+                    activate,
+                )?,
+                NumberPadKey::ToggleMode => {
+                    let button = BrowserButton::non_focusable(
+                        document,
+                        "game-pad-mode",
+                        MODE_LABEL,
+                        activate,
+                    )?;
+                    button.element.set_attribute("aria-keyshortcuts", "Space")?;
+                    button
+                        .element
+                        .set_attribute("aria-description", MODE_DESCRIPTION)?;
+                    button.element.set_attribute("aria-pressed", "false")?;
+                    button
+                }
+            };
+            if key == NumberPadKey::ToggleMode {
+                group.insert_before(&button.element, group.first_child().as_ref())?;
+            } else {
+                group.append_child(&button.element)?;
+            }
+            buttons.push((entity, key, button));
         }
         parent.append_child(&group)?;
         Ok(Self {
@@ -118,38 +152,51 @@ impl BrowserNumberPad {
 
     fn sync(
         &self,
-        canvas: &Element,
         keys: &PadKeys,
+        mut mode: PadMode,
         modal: bool,
         commands: &mut Commands,
     ) -> Result<(), JsValue> {
         if self.group.has_attribute("hidden") != modal {
             self.group.toggle_attribute_with_force("hidden", modal)?;
         }
-        for (entity, button) in &self.buttons {
-            let disabled = modal || !keys.get(*entity).is_ok_and(|(_, _, disabled)| !disabled);
-            if button.element.has_attribute("disabled") != disabled {
-                button
-                    .element
-                    .toggle_attribute_with_force("disabled", disabled)?;
-            }
-        }
-        let mut activated = false;
         for entity in self.presses.take() {
-            if !modal && keys.get(entity).is_ok_and(|(_, _, disabled)| !disabled) {
-                commands.trigger(Activate { entity });
-                activated = true;
+            if !modal {
+                if let Ok((_, key, false)) = keys.get(entity) {
+                    commands.trigger(Activate { entity });
+                    if *key == NumberPadKey::ToggleMode {
+                        mode = mode.toggled();
+                    }
+                }
             }
         }
-        // Return keyboard input to the grid if an HTML pad button took focus.
-        if activated
-            && self
-                .group
-                .owner_document()
-                .and_then(|document| document.active_element())
-                .is_some_and(|active| self.group.contains(Some(&active)))
-        {
-            canvas.unchecked_ref::<HtmlElement>().focus()?;
+        for (entity, key, button) in &self.buttons {
+            let disabled = modal || !keys.get(*entity).is_ok_and(|(_, _, disabled)| !disabled);
+            if button.element.has_attribute("aria-disabled") != disabled {
+                if disabled {
+                    button.element.set_attribute("aria-disabled", "true")?;
+                } else {
+                    button.element.remove_attribute("aria-disabled")?;
+                }
+            }
+            match key {
+                NumberPadKey::ToggleMode => {
+                    let pressed = if mode == PadMode::Candidates {
+                        "true"
+                    } else {
+                        "false"
+                    };
+                    if button.element.get_attribute("aria-pressed").as_deref() != Some(pressed) {
+                        button.element.set_attribute("aria-pressed", pressed)?;
+                    }
+                }
+                NumberPadKey::Erase
+                    if button.element.text_content().as_deref() != Some(mode.erase_label()) =>
+                {
+                    button.element.set_text_content(Some(mode.erase_label()));
+                }
+                _ => {}
+            }
         }
         Ok(())
     }
@@ -178,7 +225,7 @@ pub(super) fn sync_board(
     mut focus: ResMut<InputFocus>,
     window: Query<&Window, With<PrimaryWindow>>,
     cells: Query<(&PuzzleCellPosition, Ref<AccessibilityNode>), With<PuzzleCell>>,
-    keys: PadKeys,
+    pad: PadAccess,
     browser: NonSendMut<Option<BrowserGrid>>,
     mut info: InfoAccess,
 ) {
@@ -203,7 +250,9 @@ pub(super) fn sync_board(
                 return Ok(());
             };
             *browser = None;
-            *browser = Some(BrowserGrid::new(&document, canvas, &board, opener, &keys)?);
+            *browser = Some(BrowserGrid::new(
+                &document, canvas, &board, opener, &pad.keys,
+            )?);
         }
         let grid = browser.as_mut().unwrap();
 
@@ -222,8 +271,8 @@ pub(super) fn sync_board(
         grid.info
             .sync(&grid.canvas, &grid.rows, window, &mut info, &mut focus)?;
         grid.number_pad.sync(
-            &grid.canvas,
-            &keys,
+            &pad.keys,
+            *pad.mode,
             info.dialog.is_some(),
             &mut info.commands,
         )?;

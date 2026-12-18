@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use bevy::{
-    ecs::schedule::common_conditions::{resource_exists, resource_exists_and_changed},
+    ecs::schedule::common_conditions::resource_exists,
     input_focus::InputFocus,
     picking::{events::PointerState, hover::Hovered, pointer::PointerButton, Pickable},
     prelude::*,
@@ -16,6 +16,7 @@ use crate::{
             },
             scene::BundleScene,
             theme::{
+                button::KeyboardButtonPresses,
                 node::{
                     ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect,
                 },
@@ -50,7 +51,7 @@ mod number_pad;
 ))]
 pub(in crate::plugins) use info::PuzzleInfoCopy;
 pub(in crate::plugins) use info::{PuzzleInfoButton, PuzzleInfoDialog};
-pub(in crate::plugins) use number_pad::NumberPadKey;
+pub(in crate::plugins) use number_pad::{NumberPadKey, PadMode};
 
 #[derive(Component, Clone, Default)]
 struct GameTimerText {
@@ -88,9 +89,19 @@ const GAME_ROW_GAP_VH: f32 = 2.0;
 const MAX_BOARD_SIDE: f32 = 680.0;
 const PAD_GAP: f32 = 12.0;
 const LANDSCAPE_CONTROLS_WIDTH: f32 = 304.0;
+const NARROW_LANDSCAPE_CONTROLS_WIDTH: f32 = 224.0;
+const WIDE_PLAY_AREA_MIN_WIDTH: f32 = 520.0;
 const LANDSCAPE_VERTICAL_INSET: f32 = 12.0;
+const NARROW_HEADER_ROW_HEIGHT: f32 = 44.0;
+const NARROW_HEADER_ROW_GAP: f32 = 6.0;
 
 pub fn game_plugin(app: &mut App) {
+    #[cfg(not(target_family = "wasm"))]
+    app.add_message::<bevy::a11y::ActionRequest>().add_systems(
+        Update,
+        number_pad::activate_accessible_key.run_if(in_state(ScreenState::Game)),
+    );
+
     #[cfg(target_family = "wasm")]
     app.init_non_send::<Option<browser_accessibility::BrowserGrid>>()
         .add_systems(
@@ -98,7 +109,8 @@ pub fn game_plugin(app: &mut App) {
             browser_accessibility::sync_board.after(bevy::ui::UiSystems::PostLayout),
         );
 
-    app.add_systems(OnEnter(ScreenState::Game), game_setup)
+    app.init_resource::<number_pad::PadMode>()
+        .add_systems(OnEnter(ScreenState::Game), game_setup)
         .add_systems(OnExit(ScreenState::Game), clear_game_board)
         .add_systems(
             Update,
@@ -118,7 +130,7 @@ pub fn game_plugin(app: &mut App) {
                 remember_focused_cell,
                 sync_puzzle_cell_values
                     .run_if(in_state(ScreenState::Game))
-                    .run_if(resource_exists_and_changed::<ActiveGame>),
+                    .run_if(resource_exists::<ActiveGame>),
                 update_cell_styles
                     .run_if(in_state(ScreenState::Game))
                     .run_if(resource_exists::<ActiveGame>),
@@ -126,7 +138,10 @@ pub fn game_plugin(app: &mut App) {
                 game_header_layout_system.run_if(in_state(ScreenState::Game)),
                 layout_play_area.run_if(in_state(ScreenState::Game)),
                 number_pad::sync_enabled.run_if(in_state(ScreenState::Game)),
-                fit_classic_digits.run_if(in_state(ScreenState::Game)),
+                number_pad::sync_mode.run_if(in_state(ScreenState::Game)),
+                fit_classic_digits
+                    .after(sync_puzzle_cell_values)
+                    .run_if(in_state(ScreenState::Game)),
                 game_timer_system
                     .run_if(in_state(ScreenState::Game))
                     .run_if(resource_exists::<ActiveGame>),
@@ -194,6 +209,7 @@ fn game_setup(mut commands: Commands, session: Res<ActiveGame>) {
             ))
             .id();
         number_pad::spawn(&mut commands, controls);
+        commands.insert_resource(number_pad::PadMode::default());
         commands.insert_resource(PuzzleCellBoard::new(side, side));
     }
 }
@@ -307,9 +323,10 @@ fn title_with_info(title: &'static str) -> impl Scene {
     }
 }
 
-fn clear_game_board(mut commands: Commands) {
+fn clear_game_board(mut commands: Commands, mut keyboard_buttons: ResMut<KeyboardButtonPresses>) {
     commands.remove_resource::<PuzzleCellBoard>();
     commands.remove_resource::<PuzzleInfoDialog>();
+    keyboard_buttons.clear();
 }
 
 fn layout_play_area(
@@ -319,7 +336,7 @@ fn layout_play_area(
     board: Query<Entity, With<ClassicBoard>>,
     pad: Query<Entity, With<number_pad::NumberPad>>,
     mut styles: Query<&mut Node>,
-    mut pad_digits: Query<&mut TextFont, With<number_pad::DigitLabel>>,
+    mut pad_digits: Query<(&number_pad::DigitLabel, &mut TextFont)>,
 ) {
     let (Ok((header_node, header_parent)), Ok((area, area_node)), Ok(controls), Ok(board), Ok(pad)) = (
         header.single(),
@@ -330,22 +347,21 @@ fn layout_play_area(
     ) else {
         return;
     };
-    let header_beside = header_parent.parent() == controls;
     let available = area_node.size() * area_node.inverse_scale_factor();
-    let (side, alongside) = fit_board(available, header_beside);
+    let landscape_controls =
+        (header_parent.parent() == controls).then(|| landscape_controls_width(available.x));
+    let narrow_pad = landscape_controls == Some(NARROW_LANDSCAPE_CONTROLS_WIDTH);
+    let (side, alongside) = fit_board(available, landscape_controls);
     let board_and_gap = side + PAD_GAP;
-    let pad_space = if header_beside {
+    let pad_space = if let Some(controls_width) = landscape_controls {
         let header_height = header_node.size().y * header_node.inverse_scale_factor();
-        Vec2::new(
-            LANDSCAPE_CONTROLS_WIDTH,
-            available.y - header_height - PAD_GAP,
-        )
+        Vec2::new(controls_width, available.y - header_height - PAD_GAP)
     } else if alongside {
         available - Vec2::new(board_and_gap, 0.0)
     } else {
         available - Vec2::new(0.0, board_and_gap)
     };
-    let pad_layout = number_pad::fit(side, pad_space);
+    let pad_layout = number_pad::fit(side, pad_space, narrow_pad);
 
     if let Ok(mut style) = styles.get_mut(area) {
         let (direction, align, justify) = if alongside {
@@ -375,37 +391,37 @@ fn layout_play_area(
         }
     }
     if let Ok(mut style) = styles.get_mut(controls) {
-        let width = px(if header_beside {
-            LANDSCAPE_CONTROLS_WIDTH
-        } else {
-            pad_layout.size.x
-        });
+        let width = px(landscape_controls.unwrap_or(pad_layout.size.x));
         if style.width != width {
             style.width = width;
         }
     }
     if let Ok(mut style) = styles.get_mut(pad) {
-        let width = px(pad_layout.size.x);
-        let height = px(pad_layout.size.y);
-        if style.width != width || style.height != height {
-            style.width = width;
-            style.height = height;
-        }
+        pad_layout.apply(&mut style);
     }
-    for mut font in &mut pad_digits {
-        if font.font_size != pad_layout.font_size {
-            font.font_size = pad_layout.font_size;
+    for (label, mut font) in &mut pad_digits {
+        let size = pad_layout.font_size(label);
+        if font.font_size != size {
+            font.font_size = size;
         }
     }
 }
 
-fn fit_board(available: Vec2, header_beside: bool) -> (f32, bool) {
-    let alongside = header_beside
-        || (available.x >= 520.0
+fn landscape_controls_width(available_width: f32) -> f32 {
+    if available_width < WIDE_PLAY_AREA_MIN_WIDTH {
+        NARROW_LANDSCAPE_CONTROLS_WIDTH
+    } else {
+        LANDSCAPE_CONTROLS_WIDTH
+    }
+}
+
+fn fit_board(available: Vec2, landscape_controls: Option<f32>) -> (f32, bool) {
+    let alongside = landscape_controls.is_some()
+        || (available.x >= WIDE_PLAY_AREA_MIN_WIDTH
             && available.x > available.y
             && available.y >= number_pad::COMPACT_HEIGHT);
-    let reserved = if header_beside {
-        Vec2::new(LANDSCAPE_CONTROLS_WIDTH + PAD_GAP, 0.0)
+    let reserved = if let Some(width) = landscape_controls {
+        Vec2::new(width + PAD_GAP, 0.0)
     } else if alongside {
         Vec2::new(number_pad::COMPACT_WIDTH + PAD_GAP, 0.0)
     } else {
@@ -433,27 +449,40 @@ fn place_game_header(
     let width = screen_size.x - 2.0 * NAV_BUTTON_INSET;
     let timer_height = timer_node.size().y * timer_node.inverse_scale_factor();
     let header_row_height = NAV_BUTTON_HEIGHT.max(timer_height);
-    let controls_height = header_row_height + PAD_GAP + number_pad::COMPACT_HEIGHT;
+    let controls_width = landscape_controls_width(width);
+    let narrow_pad = controls_width == NARROW_LANDSCAPE_CONTROLS_WIDTH;
+    let header_height = if narrow_pad {
+        // The title can wrap below Pause and the timer in the narrower control panel.
+        2.0 * NARROW_HEADER_ROW_HEIGHT + NARROW_HEADER_ROW_GAP
+    } else {
+        header_row_height
+    };
+    let controls_height = header_height + PAD_GAP + number_pad::minimum_height(narrow_pad);
     let landscape_height = screen_size.y - 2.0 * LANDSCAPE_VERTICAL_INSET;
-    let (board_beside, _) = fit_board(Vec2::new(width, landscape_height), true);
+    let (board_beside, _) = fit_board(Vec2::new(width, landscape_height), Some(controls_width));
     // One header row gives the layout with the header above the board its best case.
     // Its height does not depend on where the header is currently placed.
     let row_gap = screen_size.y * GAME_ROW_GAP_VH / 100.0;
     let height_below_header = screen_size.y - 2.0 * NAV_BUTTON_INSET - header_row_height - row_gap;
-    let (board_below, _) = fit_board(Vec2::new(width, height_below_header), false);
+    let (board_below, _) = fit_board(Vec2::new(width, height_below_header), None);
     let header_beside = (controls_height..=416.0).contains(&landscape_height)
         && board_beside >= 180.0
         && board_beside > board_below;
     let parent = if header_beside { *controls } else { screen };
-    if header_parent.parent() == parent {
-        return;
-    }
-
     let Ok([mut screen_style, mut header_style, mut pause_style, mut timer_style]) =
         styles.get_many_mut([screen, header, *pause, timer])
     else {
         return;
     };
+    let narrow_header = header_beside && narrow_pad;
+    let pause_height = px(if narrow_header {
+        NARROW_HEADER_ROW_HEIGHT
+    } else {
+        NAV_BUTTON_HEIGHT
+    });
+    if header_parent.parent() == parent && pause_style.height == pause_height {
+        return;
+    }
     let (vertical_inset, gap, pause_width, timer_padding) = if header_beside {
         (LANDSCAPE_VERTICAL_INSET, 8.0, 56.0, 8.0)
     } else {
@@ -461,9 +490,20 @@ fn place_game_header(
     };
     screen_style.padding = UiRect::axes(px(NAV_BUTTON_INSET), px(vertical_inset));
     header_style.column_gap = px(gap);
+    header_style.row_gap = px(if narrow_header {
+        NARROW_HEADER_ROW_GAP
+    } else {
+        PAD_GAP
+    });
     pause_style.width = px(pause_width);
-    timer_style.padding = UiRect::axes(px(timer_padding), px(12.0));
-    commands.entity(parent).insert_children(0, &[header]);
+    pause_style.height = pause_height;
+    timer_style.padding = UiRect::axes(
+        px(timer_padding),
+        px(if narrow_header { 6.0 } else { 12.0 }),
+    );
+    if header_parent.parent() != parent {
+        commands.entity(parent).insert_children(0, &[header]);
+    }
 }
 
 fn game_header_layout_system(
@@ -1156,6 +1196,108 @@ mod tests {
             (focused_position.row, focused_position.col),
             (position.row, position.col + 1)
         );
+    }
+
+    #[test]
+    #[cfg(not(target_family = "wasm"))]
+    fn hardware_keys_switch_modes_and_keep_pad_buttons_pressed_until_release() {
+        use crate::plugins::common::{
+            bundles::puzzle_cell::CandidateDigit, theme::focus::PointerFocusable,
+        };
+
+        let mut app = game_app();
+        let world = app.world_mut();
+        let cell = world
+            .query::<(Entity, &PuzzleCellPosition)>()
+            .iter(world)
+            .find_map(|(entity, position)| {
+                (position.row == 0 && position.col == 1).then_some(entity)
+            })
+            .unwrap();
+        let mut pad = world.query::<(Entity, &NumberPadKey)>();
+        let [toggle, six, erase] = [
+            NumberPadKey::ToggleMode,
+            NumberPadKey::Digit(6),
+            NumberPadKey::Erase,
+        ]
+        .map(|button| {
+            pad.iter(world)
+                .find_map(|(entity, key)| (*key == button).then_some(entity))
+                .unwrap()
+        });
+        assert!(pad
+            .iter(world)
+            .all(|(entity, _)| world.get::<PointerFocusable>(entity).is_none()));
+        world
+            .resource_mut::<InputFocus>()
+            .set(cell, bevy::input_focus::FocusCause::Navigated);
+        assert!(world.resource_mut::<ActiveGame>().set_entry(0, 1, Some(7)));
+        let pressed = world.resource::<Theme>().button_pressed_background;
+        let released = BackgroundColor(world.resource::<Theme>().button_normal_background_color());
+
+        press_key(&mut app, KeyCode::Space, Key::Space, false);
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(cell));
+        assert_eq!(
+            *app.world().get::<BackgroundColor>(toggle).unwrap(),
+            pressed
+        );
+        press_key(&mut app, KeyCode::Space, Key::Space, true);
+        assert!(matches!(
+            *app.world().resource::<PadMode>(),
+            PadMode::Candidates
+        ));
+
+        press_key(&mut app, KeyCode::Digit6, Key::Character("6".into()), false);
+        let world = app.world_mut();
+        let session = world.resource::<ActiveGame>();
+        assert_eq!(session.value(0, 1), None);
+        assert!(session.candidates()[0][1].has(6));
+        let existing_mark = world
+            .query_filtered::<Entity, With<CandidateDigit>>()
+            .single(world)
+            .unwrap();
+        assert_eq!(*world.get::<BackgroundColor>(six).unwrap(), pressed);
+
+        press_key(&mut app, KeyCode::Digit6, Key::Character("6".into()), true);
+        assert!(app.world().resource::<ActiveGame>().candidates()[0][1].has(6));
+        press_key(&mut app, KeyCode::Digit2, Key::Character("2".into()), false);
+        assert!(app.world().get::<CandidateDigit>(existing_mark).is_some());
+        assert_eq!(*app.world().get::<BackgroundColor>(six).unwrap(), pressed);
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::Digit6,
+            logical_key: Key::Character("6".into()),
+            state: ButtonState::Released,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        app.update();
+        assert_eq!(*app.world().get::<BackgroundColor>(six).unwrap(), released);
+
+        press_key(&mut app, KeyCode::Backspace, Key::Backspace, false);
+        let world = app.world();
+        assert!(world.resource::<ActiveGame>().candidates()[0][1].is_empty());
+        assert_eq!(*world.get::<BackgroundColor>(erase).unwrap(), pressed);
+        app.world_mut()
+            .write_message(bevy::input::keyboard::KeyboardFocusLost);
+        app.update();
+        assert_eq!(
+            *app.world().get::<BackgroundColor>(toggle).unwrap(),
+            released
+        );
+        assert_eq!(
+            *app.world().get::<BackgroundColor>(erase).unwrap(),
+            released
+        );
+
+        press_key(&mut app, KeyCode::Space, Key::Space, false);
+        press_key(
+            &mut app,
+            KeyCode::Numpad6,
+            Key::Character("6".into()),
+            false,
+        );
+        assert_eq!(app.world().resource::<ActiveGame>().value(0, 1), Some(6));
     }
 
     #[cfg_attr(not(target_family = "wasm"), test)]
