@@ -1,6 +1,8 @@
 use std::time::Duration;
 use web_time::{SystemTime, UNIX_EPOCH};
 
+use crate::utility::bitset::BitSet16;
+
 use super::{
     classic::{grid::NUM_ROWS, ClassicRules},
     CellValue, Grid, Puzzle, PuzzleType,
@@ -12,6 +14,7 @@ pub(crate) use save::{PlaythroughRecord, SavedPlaythrough};
 
 pub type ClassicDefinition = Puzzle<ClassicRules, NUM_ROWS>;
 pub(crate) type PlaythroughId = [u8; 16];
+pub(crate) type ClassicCandidates = [[BitSet16; NUM_ROWS]; NUM_ROWS];
 
 pub(crate) fn timestamp_ms() -> u64 {
     SystemTime::now()
@@ -29,6 +32,7 @@ pub struct GameSession {
     seed: String,
     classic: Option<ClassicDefinition>,
     entries: Grid<NUM_ROWS, NUM_ROWS>,
+    candidates: ClassicCandidates,
     elapsed: Duration,
 }
 
@@ -63,6 +67,7 @@ impl GameSession {
             seed,
             classic,
             entries: Grid::default(),
+            candidates: ClassicCandidates::default(),
             elapsed: Duration::ZERO,
         }
     }
@@ -95,6 +100,10 @@ impl GameSession {
         &self.entries
     }
 
+    pub(crate) fn candidates(&self) -> &ClassicCandidates {
+        &self.candidates
+    }
+
     pub fn value(&self, row: usize, col: usize) -> CellValue {
         let given = self.definition()?.givens().get(row)?.get(col)?;
         given.or(self.entries[row][col])
@@ -102,17 +111,36 @@ impl GameSession {
 
     /// Applies an edit to a playable, editable cell. Conflicting entries are allowed.
     pub fn set_entry(&mut self, row: usize, col: usize, value: CellValue) -> bool {
-        let Some(definition) = self.definition() else {
-            return false;
-        };
-        let Some(given) = definition.givens().get(row).and_then(|row| row.get(col)) else {
-            return false;
-        };
-        if given.is_some() || value.is_some_and(|digit| !definition.digits().contains(&digit)) {
+        if !self.can_edit(row, col, value) {
             return false;
         }
         self.entries[row][col] = value;
+        if value.is_some() {
+            self.candidates[row][col] = BitSet16::default();
+        }
         true
+    }
+
+    /// Clears a placed digit, then toggles a candidate or erases the candidate marks.
+    pub(crate) fn edit_candidates(&mut self, row: usize, col: usize, digit: CellValue) -> bool {
+        if !self.can_edit(row, col, digit) {
+            return false;
+        }
+        self.entries[row][col] = None;
+        let candidates = &mut self.candidates[row][col];
+        match digit {
+            Some(digit) if candidates.has(digit) => candidates.remove(digit),
+            Some(digit) => candidates.insert(digit),
+            None => *candidates = BitSet16::default(),
+        }
+        true
+    }
+
+    fn can_edit(&self, row: usize, col: usize, digit: CellValue) -> bool {
+        self.definition().is_some_and(|definition| {
+            definition.givens().get(row).and_then(|row| row.get(col)) == Some(&None)
+                && digit.is_none_or(|digit| definition.digits().contains(&digit))
+        })
     }
 
     pub fn elapsed(&self) -> Duration {
@@ -157,5 +185,32 @@ mod tests {
         assert_eq!(replacement.definition().unwrap().givens(), &givens);
         assert_eq!(replacement.value(0, 1), None);
         assert_eq!(replacement.elapsed(), Duration::ZERO);
+    }
+
+    #[test]
+    fn candidates_toggle_on_empty_editable_cells_and_clear_when_a_digit_is_placed() {
+        let mut session = GameSession::from_seed(PuzzleType::Classic, "test".into());
+        assert!(!session.edit_candidates(0, 0, Some(5)));
+        assert!(!session.edit_candidates(NUM_ROWS, 0, Some(5)));
+        assert!(!session.edit_candidates(0, 1, Some(0)));
+        assert!(!session.edit_candidates(0, 1, Some(10)));
+        assert!(session.edit_candidates(0, 1, Some(2)));
+        assert!(session.edit_candidates(0, 1, Some(9)));
+        assert!(session.edit_candidates(0, 1, Some(2)));
+        assert_eq!(session.value(0, 1), None);
+        assert_eq!(session.candidates()[0][1].iter().collect::<Vec<_>>(), [9]);
+        assert!(session.set_entry(0, 1, None));
+        assert!(session.candidates()[0][1].has(9));
+        assert!(session.set_entry(0, 1, Some(6)));
+        assert!(session.candidates()[0][1].is_empty());
+        assert!(session.edit_candidates(0, 1, Some(9)));
+        assert_eq!(session.value(0, 1), None);
+        assert!(session.candidates()[0][1].has(9));
+        assert!(session.set_entry(0, 1, Some(6)));
+        assert!(session.edit_candidates(0, 1, None));
+        assert_eq!(session.value(0, 1), None);
+        assert!(session.edit_candidates(0, 1, Some(4)));
+        assert!(session.edit_candidates(0, 1, None));
+        assert!(session.candidates()[0][1].is_empty());
     }
 }

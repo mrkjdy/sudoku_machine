@@ -8,6 +8,7 @@ use bevy::{
         pointer::{PointerButton, PointerId},
         Pickable,
     },
+    platform::collections::HashMap,
     prelude::*,
     ui::InteractionDisabled,
     ui_widgets::Activate,
@@ -37,8 +38,22 @@ pub(in crate::plugins) struct ActionButton;
 #[require(ActionButton)]
 pub(in crate::plugins) struct ActivateOnRelease;
 
+#[derive(Resource, Default)]
+pub(in crate::plugins) struct KeyboardButtonPresses(HashMap<KeyCode, Entity>);
+
+impl KeyboardButtonPresses {
+    pub(in crate::plugins) fn press(&mut self, key: KeyCode, button: Entity) {
+        self.0.insert(key, button);
+    }
+
+    pub(in crate::plugins) fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
 pub fn themed_button_plugin(app: &mut App) {
-    app.add_message::<WindowEvent>()
+    app.init_resource::<KeyboardButtonPresses>()
+        .add_message::<WindowEvent>()
         .add_observer(activate_on_primary_press)
         .add_observer(activate_on_touch_tap)
         .add_systems(Update, update_button_backgrounds)
@@ -82,8 +97,11 @@ fn sync_button_accessibility(
 #[allow(clippy::type_complexity)]
 fn update_button_backgrounds(
     theme: Res<Theme>,
-    pointers: Option<Res<PointerState>>,
-    hover_map: Option<Res<HoverMap>>,
+    (pointers, hover_map): (Option<Res<PointerState>>, Option<Res<HoverMap>>),
+    (mut keyboard, keys): (
+        ResMut<KeyboardButtonPresses>,
+        Option<Res<ButtonInput<KeyCode>>>,
+    ),
     window: Query<(Entity, &Window), With<PrimaryWindow>>,
     mut window_events: MessageReader<WindowEvent>,
     mut mouse_press_targets: Local<EntityHashSet>,
@@ -137,13 +155,18 @@ fn update_button_backgrounds(
     // still shows the pressed color for one frame, as legacy Interaction did.
     let quick_click_hits = mouse_hits
         .filter(|_| mouse_in_window && mouse_pressed_this_update && mouse_press == Some(false));
+    // Bevy also releases physical keys when the window loses keyboard focus.
+    keyboard
+        .0
+        .retain(|key, _| keys.as_ref().is_some_and(|keys| keys.pressed(*key)));
     for (entity, hovered, mut background, disabled) in &mut buttons {
         if disabled {
             background.set_if_neq(BackgroundColor(Color::NONE));
             continue;
         }
         // Only current hits can be pressed. PointerState can retain entries for old touches.
-        let pressed = quick_click_hits.is_some_and(|hits| hits.contains_key(&entity))
+        let pressed = keyboard.0.values().any(|&button| button == entity)
+            || quick_click_hits.is_some_and(|hits| hits.contains_key(&entity))
             || pointers
                 .as_deref()
                 .zip(hover_map)

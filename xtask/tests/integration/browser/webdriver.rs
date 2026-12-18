@@ -594,20 +594,51 @@ impl GameBrowser {
         self.touch_control(label, &control, false).await
     }
 
+    pub(super) async fn touch_pad_mode(&self) -> Result<()> {
+        self.touch_control("number pad mode", &json!("NumberPadMode"), false)
+            .await
+    }
+
+    pub(super) async fn wait_for_pad_mode(&self, pressed: bool) -> Result<()> {
+        self.driver
+            .cdp()
+            .send_raw("Accessibility.enable", ())
+            .await?;
+        let expected = if pressed { "true" } else { "false" };
+        wait_for_ui("Mark candidates toggle", json!(expected), async || {
+            let nodes = self.accessibility_nodes().await?;
+            let toggle = nodes
+                .iter()
+                .find(|node| {
+                    node["ignored"] == false
+                        && node["role"]["value"] == "button"
+                        && node["name"]["value"] == "Mark candidates"
+                })
+                .ok_or("Chrome did not expose the Mark candidates toggle")?;
+            Ok(ax_property(toggle, "pressed")
+                .map_or(Value::Null, |property| property["value"].clone()))
+        })
+        .await
+    }
+
     pub(super) async fn activate_accessible_pad_key(&self, label: &str) -> Result<()> {
         self.driver
             .execute(
                 r#"
-                    const button = [...document.querySelectorAll('[aria-label="Number pad"] button')]
+                    const button = [...document.querySelectorAll('[aria-label="Number pad"] [role="button"]')]
                         .find(button => button.textContent === arguments[0]);
-                    if (!button || button.disabled) throw new Error("Number pad button is unavailable");
+                    if (!button || button.getAttribute("aria-disabled") === "true") {
+                        throw new Error("Number pad button is unavailable");
+                    }
+                    const focused = document.activeElement;
                     button.focus();
-                    if (document.activeElement !== button) throw new Error("Number pad button did not take focus");
+                    if (document.activeElement !== focused) throw new Error("Number pad button took focus");
+                    button.click();
                 "#,
                 vec![json!(label)],
             )
             .await?;
-        self.send_keys(Key::Enter).await
+        Ok(())
     }
 
     async fn touch_target(
@@ -790,11 +821,12 @@ impl GameBrowser {
             let board = self.control_bounds("PuzzleBoard").await?;
             let one = self.bounds("1", &json!({"NumberPadDigit": 1})).await?;
             let erase = self.control_bounds("ErasePuzzleEntry").await?;
+            let toggle = self.control_bounds("NumberPadMode").await?;
 
             // Bounds use physical pixels. Pause's left inset is the game's gutter.
             let gutter = pause.left;
             let pad_width = erase.right - one.left;
-            let pad_height = erase.bottom - one.top;
+            let pad_height = erase.bottom - toggle.top;
             let gap = 12.0 * scale;
             let available_width = canvas_width - 2.0 * gutter;
             let available_height = canvas_height - board.top - gutter;
@@ -808,9 +840,9 @@ impl GameBrowser {
             let height = board.bottom - board.top;
             let pad_fits = if alongside {
                 (one.left - board.right - gap).abs() <= 1.0
-                    && (one.top - board.top).abs() <= 1.0
+                    && (toggle.top - board.top).abs() <= 1.0
             } else {
-                (one.top - board.bottom - gap).abs() <= 1.0
+                (toggle.top - board.bottom - gap).abs() <= 1.0
             };
             if (info.top >= pause.bottom) == wrapped
                 && board.top >= pause.bottom.max(info.bottom).max(timer.bottom)
@@ -821,6 +853,7 @@ impl GameBrowser {
                 && one.left >= gutter - 1.0
                 && erase.right <= canvas_width - gutter + 1.0
                 && erase.bottom <= canvas_height - gutter + 1.0
+                && (one.top - toggle.bottom - 6.0 * scale).abs() <= 1.0
                 && one.right - one.left >= 44.0 * scale - 1.0
                 && erase.bottom - erase.top >= 44.0 * scale - 1.0
                 && (width - height).abs() <= 1.0
@@ -852,6 +885,7 @@ impl GameBrowser {
             let timer = self.control_bounds("GameTimer").await?;
             let one = self.bounds("1", &json!({"NumberPadDigit": 1})).await?;
             let erase = self.control_bounds("ErasePuzzleEntry").await?;
+            let toggle = self.control_bounds("NumberPadMode").await?;
             let side = (board.right - board.left) / scale;
             let board_height = (board.bottom - board.top) / scale;
             let visible = |bounds: &Bounds| {
@@ -861,14 +895,15 @@ impl GameBrowser {
             if (side - f64::from(expected_side)).abs() > 1.0
                 || (side - board_height).abs() > 1.0
                 || !visible(&board)
-                || [&pause, &info, &timer, &one, &erase].into_iter().any(|control| {
+                || [&pause, &info, &timer, &one, &erase, &toggle].into_iter().any(|control| {
                     !visible(control) || control.left < board.right
                 })
                 || [&pause, &info, &one, &erase].into_iter().any(|control| {
                     control.right - control.left < 44.0 * scale - 1.0
                         || control.bottom - control.top < 44.0 * scale - 1.0
                 })
-                || one.top < pause.bottom.max(info.bottom).max(timer.bottom)
+                || toggle.top < pause.bottom.max(info.bottom).max(timer.bottom)
+                || (one.top - toggle.bottom - 6.0 * scale).abs() > 1.0
             {
                 return Err(format!(
                     "Expected a {expected_side}px square board beside its controls. Got a {side}×{board_height}px board at {board:?} in a {width}×{height} canvas with Pause {pause:?}, Puzzle info {info:?}, timer {timer:?}, 1 {one:?}, and Erase {erase:?}"
@@ -923,6 +958,7 @@ impl GameBrowser {
                     })
                     .ok_or("Chrome did not expose the number pad")?;
                 let buttons: Vec<_> = accessible_children(&nodes, pad, "button")
+                    .filter(|button| button["name"]["value"] != "Mark candidates")
                     .map(|button| {
                         let disabled = ax_property(button, "disabled")
                             .and_then(|value| value["value"].as_bool())

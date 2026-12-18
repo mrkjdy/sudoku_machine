@@ -3,7 +3,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    ClassicDefinition, ClassicRules, GameSession, Grid, PlaythroughId, PuzzleType, NUM_ROWS,
+    BitSet16, ClassicCandidates, ClassicDefinition, ClassicRules, GameSession, Grid, PlaythroughId,
+    PuzzleType, NUM_ROWS,
 };
 
 #[derive(Serialize, Deserialize)]
@@ -30,6 +31,7 @@ enum SavedPuzzle {
     Classic {
         givens: Grid<NUM_ROWS, NUM_ROWS>,
         entries: Grid<NUM_ROWS, NUM_ROWS>,
+        candidates: ClassicCandidates,
     },
 }
 
@@ -51,6 +53,7 @@ impl PlaythroughRecord {
             puzzle: SavedPuzzle::Classic {
                 givens: *session.definition()?.givens(),
                 entries: *session.entries(),
+                candidates: *session.candidates(),
             },
         })
     }
@@ -60,12 +63,17 @@ impl PlaythroughRecord {
     }
 
     pub(crate) fn matches(&self, session: &GameSession, playing: bool) -> bool {
-        let SavedPuzzle::Classic { entries, .. } = &self.puzzle;
+        let SavedPuzzle::Classic {
+            entries,
+            candidates,
+            ..
+        } = &self.puzzle;
         let elapsed = session.elapsed();
         // The clues, seed and creation timestamp are fixed for a playthrough.
         // Last played advances with elapsed time and follows the same save cadence.
         self.id() == session.playthrough_id()
             && entries == session.entries()
+            && candidates == session.candidates()
             && (self.elapsed == elapsed
                 || (playing
                     && self.elapsed < elapsed
@@ -73,11 +81,16 @@ impl PlaythroughRecord {
     }
 
     pub(crate) fn restore(self) -> Option<SavedPlaythrough> {
-        let SavedPuzzle::Classic { givens, entries } = self.puzzle;
+        let SavedPuzzle::Classic {
+            givens,
+            entries,
+            candidates,
+        } = self.puzzle;
         let classic = ClassicDefinition::new(givens, ClassicRules).ok()?;
         if classic.count_solutions_bounded(1) == 0 {
             return None;
         }
+        let allowed = BitSet16::from(classic.digits());
         let mut session = GameSession {
             playthrough_id: self.playthrough_id,
             created_at_ms: self.created_at_ms,
@@ -86,6 +99,7 @@ impl PlaythroughRecord {
             seed: self.seed,
             classic: Some(classic),
             entries: Grid::default(),
+            candidates: ClassicCandidates::default(),
             elapsed: self.elapsed,
         };
         for (row, values) in entries.into_iter().enumerate() {
@@ -93,8 +107,15 @@ impl PlaythroughRecord {
                 if value.is_some() && !session.set_entry(row, col, value) {
                     return None;
                 }
+                let marks = candidates[row][col];
+                if !marks.is_empty()
+                    && (session.value(row, col).is_some() || marks.intersection(&allowed) != marks)
+                {
+                    return None;
+                }
             }
         }
+        session.candidates = candidates;
         Some(SavedPlaythrough {
             session,
             saved_at_ms: self.saved_at_ms,

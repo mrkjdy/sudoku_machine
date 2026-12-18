@@ -31,13 +31,14 @@ use super::{
             text_input::{route_ime, TextInputKeyboard},
         },
         theme::{
-            button::ActionButton,
+            button::{ActionButton, KeyboardButtonPresses},
             focus::{request_pointer_focus, EscapeNavigation},
         },
     },
     nav::PauseButton,
     screens::{
-        prepare_history_keyboard, NumberPadKey, PuzzleInfoButton, PuzzleInfoDialog, ScreenState,
+        prepare_history_keyboard, NumberPadKey, PadMode, PuzzleInfoButton, PuzzleInfoDialog,
+        ScreenState,
     },
 };
 
@@ -83,6 +84,7 @@ struct KeyboardNavigationPlugin;
 impl Plugin for KeyboardNavigationPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<InputFocus>()
+            .init_resource::<KeyboardButtonPresses>()
             .init_resource::<WindowInputBatch>()
             .add_message::<KeyboardInput>()
             .add_message::<Ime>()
@@ -617,6 +619,20 @@ fn route_key(
 
     let current = focus.get();
     let control_pressed = key.copy_modifier;
+    if screen == Some(&ScreenState::Game)
+        && event.key_code == KeyCode::Space
+        && !control_pressed
+        && !key.alt
+        && !key.shift
+    {
+        if !event.repeat {
+            if let Some(toggle) = controls.game.pad_button(NumberPadKey::ToggleMode) {
+                controls.game.keyboard_buttons.press(event.key_code, toggle);
+                commands.trigger(Activate { entity: toggle });
+            }
+        }
+        return false;
+    }
     let next = match screen {
         Some(ScreenState::Game) => {
             controls
@@ -645,10 +661,12 @@ fn route_key(
             .board
             .as_deref()
             .and_then(|board| board.last_focused_cell);
-        if let Some(cell) = current.or(last) {
-            if controls.game.edit_cell(cell, &event.logical_key) && current.is_none() {
-                focus.set(cell, FocusCause::Navigated);
-            }
+        if let Some(cell) = controls
+            .game
+            .edit_cell(current.or(last), event)
+            .filter(|_| current.is_none())
+        {
+            focus.set(cell, FocusCause::Navigated);
         }
     }
     if let Some(entity) = current {
@@ -746,22 +764,42 @@ struct GameNavigation<'w, 's> {
     info: Option<Single<'w, 's, Entity, With<PuzzleInfoButton>>>,
     entries: CellEntries<'w, 's>,
     board: Option<ResMut<'w, PuzzleCellBoard>>,
+    pad_mode: Option<Res<'w, PadMode>>,
+    pad_keys: Query<'w, 's, (Entity, &'static NumberPadKey)>,
+    keyboard_buttons: ResMut<'w, KeyboardButtonPresses>,
 }
 
 impl GameNavigation<'_, '_> {
-    fn edit_cell(&mut self, cell: Entity, key: &Key) -> bool {
-        let value = match key {
+    fn pad_button(&self, key: NumberPadKey) -> Option<Entity> {
+        self.pad_keys
+            .iter()
+            .find_map(|(button, pad_key)| (*pad_key == key).then_some(button))
+    }
+
+    fn edit_cell(&mut self, cell: Option<Entity>, event: &KeyboardInput) -> Option<Entity> {
+        let (key, value) = match &event.logical_key {
             Key::Character(text) => {
                 let mut chars = text.chars();
                 match (chars.next().and_then(|ch| ch.to_digit(10)), chars.next()) {
-                    (Some(digit), None) => Some(digit as u8),
-                    _ => return false,
+                    (Some(digit @ 1..=9), None) => {
+                        (NumberPadKey::Digit(digit as u8), Some(digit as u8))
+                    }
+                    _ => return None,
                 }
             }
-            Key::Backspace | Key::Delete => None,
-            _ => return false,
+            Key::Backspace | Key::Delete => (NumberPadKey::Erase, None),
+            _ => return None,
         };
-        self.entries.apply(cell, value)
+        if !event.repeat {
+            if let Some(button) = self.pad_button(key) {
+                self.keyboard_buttons.press(event.key_code, button);
+            }
+        }
+        let mode = self.pad_mode.as_deref().copied().unwrap_or_default();
+        if mode == PadMode::Candidates && event.repeat && value.is_some() {
+            return None;
+        }
+        cell.filter(|&cell| mode.edit(&mut self.entries, cell, value))
     }
 
     fn target(

@@ -1,9 +1,11 @@
+use serde::{Deserialize, Serialize};
+
 /// A fixed-size set of bits, stored in a `u16` with a maximum length of 16.
 ///
 /// This struct is useful for efficiently representing a set of numbers between
 /// 1 and 16, inclusive. Each bit in the `u16` represents the presence or absence
 /// of a number in the set.
-#[derive(Copy, Clone, Debug, Default)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BitSet16(pub(super) u16);
 
 impl<I> From<I> for BitSet16
