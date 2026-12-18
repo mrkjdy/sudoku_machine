@@ -727,13 +727,27 @@ impl GameBrowser {
     }
 
     pub(super) async fn resize_viewport(&self, width: u32, height: u32) -> Result<()> {
+        self.set_viewport(width, height, false).await?;
+        self.wait_for_viewport_size(width, height).await
+    }
+
+    pub(super) async fn emulate_phone(&self, width: u32, height: u32) -> Result<()> {
+        self.set_viewport(width, height, true).await?;
+        self.emulate_touch_input().await
+    }
+
+    async fn set_viewport(&self, width: u32, height: u32, mobile: bool) -> Result<()> {
         self.driver
             .cdp()
             .send_raw(
                 "Emulation.setDeviceMetricsOverride",
-                json!({ "width": width, "height": height, "deviceScaleFactor": 0, "mobile": false }),
+                json!({ "width": width, "height": height, "deviceScaleFactor": 0, "mobile": mobile }),
             )
             .await?;
+        Ok(())
+    }
+
+    pub(super) async fn wait_for_viewport_size(&self, width: u32, height: u32) -> Result<()> {
         wait_for_ui("browser viewport", json!([width, height]), async || {
             let size = self
                 .driver
@@ -804,6 +818,29 @@ impl GameBrowser {
             right,
             bottom,
         })
+    }
+
+    pub(super) async fn wait_for_controls_in_canvas(&self, controls: &[&str]) -> Result<()> {
+        wait_for_ui("menu controls inside the canvas", json!(true), async || {
+            let [width, height]: [f64; 2] = self
+                .driver
+                .execute(
+                    "const canvas = document.querySelector('canvas'); return [canvas.width, canvas.height];",
+                    vec![],
+                )
+                .await?
+                .convert()?;
+            for control in controls {
+                let bounds = self.control_bounds(control).await?;
+                if bounds.left < -1.0 || bounds.top < -1.0
+                    || bounds.right > width + 1.0 || bounds.bottom > height + 1.0
+                {
+                    return Err(format!("{control} at {bounds:?} exceeds the {width}×{height} canvas").into());
+                }
+            }
+            Ok(json!(true))
+        })
+        .await
     }
 
     pub(super) async fn wait_for_board_fit(&self, wrapped: bool, alongside: bool) -> Result<()> {
