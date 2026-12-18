@@ -8,6 +8,39 @@ use crate::{
     steps::GameWorld,
 };
 
+#[given(expr = "the game is opened on a phone viewport of {int} by {int}")]
+async fn open_on_phone(world: &mut GameWorld, width: u32, height: u32) -> Result<()> {
+    let browser = world.game().browser()?;
+    browser.emulate_phone(width, height).await?;
+    browser.open().await?;
+    browser.wait_for_screen("Home").await
+}
+
+#[then(expr = "the page uses the phone viewport of {int} by {int}")]
+async fn see_phone_viewport(world: &mut GameWorld, width: u32, height: u32) -> Result<()> {
+    let browser = world.game().browser()?;
+    browser.wait_for_viewport_size(width, height).await?;
+    browser.wait_for_portrait_canvas().await
+}
+
+#[then("the Home controls fit on screen")]
+async fn see_home_controls_fit(world: &mut GameWorld) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .wait_for_controls_in_canvas(&["Continue", "NewPuzzle", "History"])
+        .await
+}
+
+#[then("the New Puzzle controls fit on screen")]
+async fn see_new_puzzle_controls_fit(world: &mut GameWorld) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .wait_for_controls_in_canvas(&["Back", "PuzzleType", "SeedInput", "Start"])
+        .await
+}
+
 #[when(expr = "I resize the browser viewport to {int} by {int}")]
 async fn resize_viewport(world: &mut GameWorld, width: u32, height: u32) -> Result<()> {
     world.game().browser()?.resize_viewport(width, height).await
