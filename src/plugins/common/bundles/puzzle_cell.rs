@@ -357,7 +357,7 @@ fn candidate_digit(digit: u8) -> impl Bundle {
         Text::new(digit.to_string()),
         TextFont::from_font_size(9.0),
         LineHeight::RelativeToFont(CANDIDATE_LINE_HEIGHT),
-        ThemedFontWeight::Bold,
+        ThemedFontWeight::Regular,
         ThemedTextColor,
         candidate_slot(digit),
     )
