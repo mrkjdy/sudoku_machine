@@ -30,11 +30,6 @@ pub struct FocusOutline {
 
 impl FocusOutline {
     #[must_use]
-    pub const fn new(normal: Color, focused: Option<Color>) -> Self {
-        Self { normal, focused }
-    }
-
-    #[must_use]
     pub const fn transparent() -> Self {
         Self {
             normal: Color::NONE,

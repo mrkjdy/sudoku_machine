@@ -11,8 +11,8 @@ use bevy::{
 use crate::{
     plugins::{
         common::theme::{
-            focus::{FocusOutline, PointerFocusable},
-            node::{ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect},
+            focus::PointerFocusable,
+            node::{ThemedBorderRadius, ThemedBorderRect},
             text::{ThemedFontWeight, ThemedTextColor},
         },
         puzzles::ActiveGame,
@@ -37,9 +37,6 @@ pub struct PuzzleCellBundleOptions {
     Hovered,
     Node,
     FocusPolicy::Block,
-    BorderColor,
-    FocusOutline,
-    ThemedBorderColor,
     ThemedBorderRadius,
     ThemedBorderRect
 )]
@@ -151,12 +148,6 @@ pub fn puzzle_cell_bundle(options: PuzzleCellBundleOptions) -> impl Bundle {
         ThemedFontWeight::Regular
     };
 
-    let focus_outline = if given {
-        FocusOutline::new(Color::NONE, Some(Color::srgb(0.6, 0.6, 0.6)))
-    } else {
-        FocusOutline::transparent()
-    };
-
     let kind = PuzzleCellKind::from(given);
     let mut accessible = AccessKitNode::new(Role::GridCell);
     accessible.set_row_index(position.row);
@@ -171,8 +162,8 @@ pub fn puzzle_cell_bundle(options: PuzzleCellBundleOptions) -> impl Bundle {
         kind,
         position,
         AccessibilityNode(accessible),
-        focus_outline,
-        BorderColor::DEFAULT,
+        // Draw the selection inside the cell to leave a gap by the grid lines.
+        Outline::new(px(3.0), px(-5.0), Color::NONE),
         cell_node,
         children![(
             PuzzleCellValue,
