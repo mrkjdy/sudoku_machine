@@ -157,15 +157,39 @@ async fn simulate_safe_area(world: &mut GameWorld, top: u32, bottom: u32) -> Res
 
 #[then(regex = r"^the browser (Seed|History Search) field remains focused above the keyboard$")]
 async fn see_visible_browser_input(world: &mut GameWorld, label: String) -> Result<()> {
-    let id = if label == "Seed" {
-        "new-puzzle-seed"
-    } else {
-        "history-search"
-    };
+    let (id, _) = browser_text_field(&label);
     world
         .game()
         .browser()?
         .wait_for_visible_browser_input(id)
+        .await
+}
+
+fn browser_text_field(label: &str) -> (&'static str, &'static str) {
+    if label == "Seed" {
+        ("new-puzzle-seed", "SeedInput")
+    } else {
+        ("history-search", "HistorySearch")
+    }
+}
+
+#[when(regex = r"^I tap beside (Seed|History Search)$")]
+async fn tap_beside_browser_text_field(world: &mut GameWorld, label: String) -> Result<()> {
+    let (id, _) = browser_text_field(&label);
+    world.game().browser()?.tap_beside_text_field(id).await
+}
+
+#[then(regex = r"^the browser and game (keep|lose) focus on (Seed|History Search)$")]
+async fn see_browser_text_focus(
+    world: &mut GameWorld,
+    action: String,
+    label: String,
+) -> Result<()> {
+    let (id, control) = browser_text_field(&label);
+    world
+        .game()
+        .browser()?
+        .wait_for_text_focus(id, control, action == "keep")
         .await
 }
 

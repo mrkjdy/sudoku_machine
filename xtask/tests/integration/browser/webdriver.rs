@@ -9,7 +9,7 @@ use tokio::time::{sleep, timeout};
 use xtask::{wasm::browser_integration::BrowserSessionConfig, Result};
 
 use crate::game_ui::{
-    cell_position, wait_for_ui, Game, TargetBounds, CELL_POSITION, CONTROL, POLL_INTERVAL,
+    cell_position, wait_for_ui, Game, TargetBounds, CELL_POSITION, CONTROL, FOCUS, POLL_INTERVAL,
     UI_TIMEOUT,
 };
 
@@ -521,6 +521,55 @@ impl GameBrowser {
                     )
                     .await?;
                 Ok(visible.json().clone())
+            },
+        )
+        .await
+    }
+
+    pub(super) async fn tap_beside_text_field(&self, id: &str) -> Result<()> {
+        let [x, y] = self
+            .driver
+            .execute(
+                r#"
+                    const canvas = document.querySelector('canvas');
+                    const field = document.getElementById(arguments[0]).getBoundingClientRect();
+                    const x = Math.floor(canvas.getBoundingClientRect().right - 3);
+                    const y = Math.floor(field.top + field.height / 2);
+                    if (document.elementFromPoint(x, y) !== canvas) {
+                        throw new Error('Expected blank canvas beside the text field');
+                    }
+                    return [x, y];
+                "#,
+                vec![json!(id)],
+            )
+            .await?
+            .convert::<[i64; 2]>()?;
+        self.touch_at(x, y, &[]).await
+    }
+
+    pub(super) async fn wait_for_text_focus(
+        &self,
+        id: &str,
+        control: &str,
+        expected: bool,
+    ) -> Result<()> {
+        wait_for_ui(
+            &format!("browser and game focus on {control}"),
+            json!({"browser": expected, "game": expected}),
+            async || {
+                let browser = self
+                    .driver
+                    .execute("return document.activeElement?.id;", vec![])
+                    .await?;
+                let focus = self
+                    .brp_request("world.get_resources", json!({ "resource": FOCUS }))
+                    .await?;
+                let rows = self.query(&[CONTROL], &[]).await?;
+                let game_focused = rows.iter().any(|row| {
+                    row["components"][CONTROL] == control
+                        && row["entity"] == focus["value"]["current_focus"]
+                });
+                Ok(json!({"browser": browser.json() == id, "game": game_focused}))
             },
         )
         .await

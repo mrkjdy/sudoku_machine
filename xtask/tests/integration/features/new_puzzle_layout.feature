@@ -35,13 +35,21 @@ Feature: Start a puzzle on a short screen
     Then the New Puzzle screen is shown
     When I tap Seed in New Puzzle
     Then the browser Seed field remains focused above the keyboard
+    When I tap beside Seed
+    Then the browser and game lose focus on Seed
+    When I tap Seed in New Puzzle
+    Then the browser and game keep focus on Seed
     When the simulated software keyboard leaves 105 vertical pixels visible at offset 16
     Then the game canvas is 105 pixels tall at offset 16
     And the browser Seed field remains focused above the keyboard
+    When I swipe up in the New Puzzle form
+    Then the browser and game keep focus on Seed
+    When I type "short-"
+    Then the seed field displays "short-"
     When the simulated software keyboard leaves 22 vertical pixels visible at offset 16
     Then the game canvas is 22 pixels tall at offset 16
     And the browser Seed field remains focused above the keyboard
-    When I type "short-screen-seed"
+    When I type "screen-seed"
     Then the seed field displays "short-screen-seed"
     When the simulated software keyboard closes
     Then the canvas fills the normal viewport

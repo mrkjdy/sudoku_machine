@@ -12,6 +12,8 @@ use bevy::{
 };
 
 use super::button::ActionButton;
+#[cfg(target_family = "wasm")]
+use crate::plugins::common::bundles::text_input::browser::active_text_input;
 use crate::plugins::screens::ScreenState;
 
 /// A control that can receive focus from a primary pointer press.
@@ -73,12 +75,21 @@ pub(in crate::plugins) fn request_pointer_focus(
     }
     // Resolve focus before picking observers activate buttons. The dropdown can
     // then move focus to its selected item before the keyboard router runs.
+    #[cfg(target_family = "wasm")]
+    let browser_input_focused = web_sys::window()
+        .and_then(|window| active_text_input(&window))
+        .is_some();
     for input in input_cursor.read(&inputs) {
         let (PointerAction::Press(button), NormalizedRenderTarget::Window(window)) =
             (&input.action, &input.location.target)
         else {
             continue;
         };
+        #[cfg(target_family = "wasm")]
+        if browser_input_focused && matches!(input.pointer_id, PointerId::Touch(_)) {
+            // A swipe starts with a press, but the browser may keep editing its input.
+            continue;
+        }
         let window = window.entity();
         let target = hover_map
             .get(&input.pointer_id)
