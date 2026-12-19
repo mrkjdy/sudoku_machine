@@ -16,7 +16,7 @@ use crate::{
             },
             scene::BundleScene,
             theme::{
-                button::KeyboardButtonPresses,
+                button::{update_button_backgrounds, KeyboardButtonPresses},
                 node::{
                     ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect,
                 },
@@ -137,7 +137,9 @@ pub fn game_plugin(app: &mut App) {
                 place_game_header.run_if(in_state(ScreenState::Game)),
                 game_header_layout_system.run_if(in_state(ScreenState::Game)),
                 layout_play_area.run_if(in_state(ScreenState::Game)),
-                number_pad::sync_enabled.run_if(in_state(ScreenState::Game)),
+                number_pad::sync_enabled
+                    .before(update_button_backgrounds)
+                    .run_if(in_state(ScreenState::Game)),
                 number_pad::sync_mode.run_if(in_state(ScreenState::Game)),
                 fit_classic_digits
                     .pipe(number_pad::fit_digits)
@@ -1322,6 +1324,8 @@ mod tests {
         assert!(world.resource_mut::<ActiveGame>().set_entry(0, 1, Some(7)));
         let pressed = world.resource::<Theme>().button_pressed_background;
         let released = BackgroundColor(world.resource::<Theme>().button_normal_background_color());
+        let erase_released =
+            BackgroundColor(world.resource::<Theme>().puzzle_given_background_color());
 
         press_key(&mut app, KeyCode::Space, Key::Space, false);
         assert_eq!(app.world().resource::<InputFocus>().get(), Some(cell));
@@ -1375,7 +1379,7 @@ mod tests {
         );
         assert_eq!(
             *app.world().get::<BackgroundColor>(erase).unwrap(),
-            released
+            erase_released
         );
 
         press_key(&mut app, KeyCode::Space, Key::Space, false);
@@ -1386,6 +1390,85 @@ mod tests {
             false,
         );
         assert_eq!(app.world().resource::<ActiveGame>().value(0, 1), Some(6));
+    }
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn quick_number_pad_taps_keep_visible_feedback_after_release() {
+        use bevy::input::touch::{TouchInput, TouchPhase};
+
+        let mut app = game_app();
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            16,
+        )));
+        let world = app.world_mut();
+        let window = world
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(world)
+            .unwrap();
+        let cell = world
+            .query::<(Entity, &PuzzleCellPosition)>()
+            .iter(world)
+            .find_map(|(entity, position)| {
+                (position.row == 0 && position.col == 1).then_some(entity)
+            })
+            .unwrap();
+        let mut keys = world.query::<(Entity, &NumberPadKey)>();
+        let [digit, erase] = [NumberPadKey::Digit(6), NumberPadKey::Erase].map(|key| {
+            keys.iter(world)
+                .find_map(|(entity, candidate)| (*candidate == key).then_some(entity))
+                .unwrap()
+        });
+        let theme = world.resource::<Theme>();
+        let pressed = theme.button_pressed_background;
+        let digit_idle = BackgroundColor(theme.button_normal_background_color());
+        let erase_idle = BackgroundColor(theme.puzzle_given_background_color());
+        let background = |app: &App, key| *app.world().get::<BackgroundColor>(key).unwrap();
+        let tap = |app: &mut App, key, id| {
+            let world = app.world_mut();
+            world.write_message(PointerHits::new(
+                PointerId::Touch(id),
+                vec![(key, HitData::new(window, 0.0, None, None))],
+                0.0,
+            ));
+            for phase in [TouchPhase::Started, TouchPhase::Ended] {
+                let touch = TouchInput {
+                    phase,
+                    position: Vec2::ONE,
+                    window,
+                    force: None,
+                    id,
+                };
+                world.write_message(touch);
+                world.write_message(WindowEvent::TouchInput(touch));
+            }
+            app.update();
+        };
+
+        let inactive = background(&app, digit);
+        assert_ne!(inactive, BackgroundColor(Color::NONE));
+        assert_ne!(inactive, digit_idle);
+        tap(&mut app, digit, 1);
+        assert_eq!(background(&app, digit), inactive);
+
+        app.world_mut()
+            .resource_mut::<InputFocus>()
+            .set(cell, bevy::input_focus::FocusCause::Navigated);
+        for (id, key, idle, value) in [
+            (2, digit, digit_idle, Some(6)),
+            (3, erase, erase_idle, None),
+        ] {
+            app.update();
+            assert_eq!(background(&app, key), idle);
+            tap(&mut app, key, id);
+            assert_eq!(app.world().resource::<ActiveGame>().value(0, 1), value);
+            app.update();
+            assert_eq!(background(&app, key), pressed);
+            for _ in 0..10 {
+                app.update();
+            }
+            assert_eq!(background(&app, key), idle);
+        }
     }
 
     #[cfg_attr(not(target_family = "wasm"), test)]

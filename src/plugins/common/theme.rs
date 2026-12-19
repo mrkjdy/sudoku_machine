@@ -27,6 +27,7 @@ pub struct Theme {
     button_normal_background: BackgroundColor, // (not hovered or pressed)
     pub(in crate::plugins) button_hovered_background: BackgroundColor,
     pub(in crate::plugins) button_pressed_background: BackgroundColor,
+    number_pad_inactive_background: BackgroundColor,
     puzzle_given_background: BackgroundColor,
     pub(in crate::plugins) puzzle_selection_background: Color,
     pub(in crate::plugins) puzzle_selection_outline: Color,
@@ -47,6 +48,7 @@ impl Theme {
             button_normal_background: BackgroundColor(Color::srgb_u8(21, 26, 35)), // #151A23
             button_hovered_background: BackgroundColor(Color::srgb(0.25, 0.25, 0.25)),
             button_pressed_background: BackgroundColor(Color::srgb(0.35, 0.35, 0.85)),
+            number_pad_inactive_background: BackgroundColor(Color::srgb_u8(16, 20, 27)),
             puzzle_given_background: BackgroundColor(Color::srgb_u8(31, 39, 52)), // #1F2734
             puzzle_selection_background: Color::srgb_u8(102, 100, 177),           // #6664B1
             puzzle_selection_outline: Color::srgb_u8(181, 206, 255),              // #B5CEFF
@@ -67,6 +69,7 @@ impl Theme {
             button_normal_background: BackgroundColor(Color::srgb(1.0, 1.0, 1.0)),
             button_hovered_background: BackgroundColor(Color::srgb(0.75, 0.75, 0.75)),
             button_pressed_background: BackgroundColor(Color::srgb(0.44, 0.44, 0.89)),
+            number_pad_inactive_background: BackgroundColor(Color::srgb_u8(244, 245, 248)),
             puzzle_given_background: BackgroundColor(Color::srgb(0.95, 0.96, 0.99)),
             puzzle_selection_background: Color::srgb_u8(185, 181, 239), // #B9B5EF
             puzzle_selection_outline: Color::srgb_u8(47, 85, 188),      // #2F55BC

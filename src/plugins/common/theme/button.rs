@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use accesskit::{Node as AccessKitNode, Role};
 use bevy::{
     a11y::{AccessibilityNode, AccessibilitySystems},
@@ -27,6 +29,26 @@ use crate::plugins::{common::bundles::touch_scroll::TouchScrollArea, screens::Sc
     AccessibilityNode(AccessKitNode::new(Role::Button))
 )]
 pub(in crate::plugins) struct ThemedButton;
+
+#[derive(Component)]
+pub(in crate::plugins) struct NumberPadButton {
+    erase: bool,
+    pressed_until: Duration,
+}
+
+impl NumberPadButton {
+    pub(in crate::plugins) fn new(erase: bool) -> Self {
+        Self {
+            erase,
+            pressed_until: Duration::ZERO,
+        }
+    }
+
+    pub(in crate::plugins) fn flash(&mut self, time: &Time<Real>) {
+        // A quick tap can start and end before the next rendered frame.
+        self.pressed_until = time.elapsed() + Duration::from_millis(150);
+    }
+}
 
 /// A control that activates on a primary pointer press or through keyboard navigation.
 #[derive(Component, Default)]
@@ -95,8 +117,8 @@ fn sync_button_accessibility(
 }
 
 #[allow(clippy::type_complexity)]
-fn update_button_backgrounds(
-    theme: Res<Theme>,
+pub(in crate::plugins) fn update_button_backgrounds(
+    (theme, time): (Res<Theme>, Option<Res<Time<Real>>>),
     (pointers, hover_map): (Option<Res<PointerState>>, Option<Res<HoverMap>>),
     (mut keyboard, keys): (
         ResMut<KeyboardButtonPresses>,
@@ -111,6 +133,7 @@ fn update_button_backgrounds(
             &Hovered,
             &mut BackgroundColor,
             Has<InteractionDisabled>,
+            Option<&NumberPadButton>,
         ),
         (With<ThemedButton>, With<ThemedBackgroundColor>),
     >,
@@ -159,13 +182,21 @@ fn update_button_backgrounds(
     keyboard
         .0
         .retain(|key, _| keys.as_ref().is_some_and(|keys| keys.pressed(*key)));
-    for (entity, hovered, mut background, disabled) in &mut buttons {
+    for (entity, hovered, mut background, disabled, pad_button) in &mut buttons {
         if disabled {
-            background.set_if_neq(BackgroundColor(Color::NONE));
+            let color = if pad_button.is_some() {
+                theme.number_pad_inactive_background
+            } else {
+                BackgroundColor(Color::NONE)
+            };
+            background.set_if_neq(color);
             continue;
         }
         // Only current hits can be pressed. PointerState can retain entries for old touches.
-        let pressed = keyboard.0.values().any(|&button| button == entity)
+        let pressed = pad_button
+            .zip(time.as_deref())
+            .is_some_and(|(button, time)| time.elapsed() < button.pressed_until)
+            || keyboard.0.values().any(|&button| button == entity)
             || quick_click_hits.is_some_and(|hits| hits.contains_key(&entity))
             || pointers
                 .as_deref()
@@ -184,6 +215,8 @@ fn update_button_backgrounds(
             theme.button_pressed_background
         } else if hovered.get() && mouse_in_window {
             theme.button_hovered_background
+        } else if pad_button.is_some_and(|button| button.erase) {
+            theme.puzzle_given_background
         } else {
             theme.button_normal_background
         };

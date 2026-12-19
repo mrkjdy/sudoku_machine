@@ -1,24 +1,28 @@
 Feature: Expose the Sudoku board to assistive technology
   @browser
-  Scenario: Enter, replace, and erase a digit using touch
+  Scenario Outline: Enter, replace, and erase a digit using touch in <orientation>
     Given the New Puzzle screen is open
-    When I resize the browser viewport to 390 by 844
+    When I resize the browser viewport to <width> by <height>
     And I enter the seed "test"
     And I choose Start
+    And I enable browser touch emulation
     Then the Game screen is shown
     And the browser exposes all number pad buttons as disabled
+    When I tap 6 on the number pad
+    And I tap backspace on the number pad
+    Then the browser exposes the Sudoku grid with no active cell
+    And row 1, column 2 is empty
     When I tap row 1, column 1
     Then the browser exposes the focused read-only cell as "Row 1, column 1, 5, read-only"
     And the browser exposes all number pad buttons as disabled
-    When I tap backspace on the number pad
+    When I tap 6 on the number pad
+    And I tap backspace on the number pad
     Then row 1, column 1 displays "5"
     When I tap row 1, column 2
     Then the browser exposes the focused editable cell as "Row 1, column 2, Empty"
     And the browser exposes all number pad buttons as enabled
     When I tap 6 on the number pad
     Then the browser exposes the focused editable cell as "Row 1, column 2, 6"
-    When I resize the browser viewport to 844 by 390
-    Then the 366-pixel square board fits beside the Game controls
     When I tap 9 on the number pad
     Then the browser exposes the focused editable cell as "Row 1, column 2, 9"
     When I tap backspace on the number pad
@@ -33,6 +37,11 @@ Feature: Expose the Sudoku board to assistive technology
     Then the browser exposes the focused editable cell as "Row 1, column 3, 8"
     When I press Delete
     Then the browser exposes the focused editable cell as "Row 1, column 3, Empty"
+
+    Examples:
+      | orientation | width | height |
+      | portrait    | 390   | 844    |
+      | landscape   | 844   | 390    |
 
   @browser
   Scenario: Mark, restore, and erase candidates with touch and keyboard
