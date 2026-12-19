@@ -83,6 +83,15 @@ pub(in crate::plugins) struct CandidateDigit(u8);
 pub(in crate::plugins) const CANDIDATE_INSET: f32 = 3.0;
 pub(in crate::plugins) const CANDIDATE_LINE_HEIGHT: f32 = 0.8;
 
+pub(in crate::plugins) fn candidate_font_fit(side: f32) -> f32 {
+    (side / (3.0 * CANDIDATE_LINE_HEIGHT)).floor()
+}
+
+pub(in crate::plugins) fn logical_content_size(node: &ComputedNode) -> Vec2 {
+    let inset = node.content_inset();
+    (node.size() - inset.min_inset - inset.max_inset) * node.inverse_scale_factor()
+}
+
 #[derive(SystemParam)]
 pub(in crate::plugins) struct CandidateNodes<'w, 's> {
     grids: Query<'w, 's, Option<&'static Children>, With<CandidateGrid>>,
