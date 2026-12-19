@@ -751,7 +751,7 @@ mod tests {
             .find_map(|(key, node)| (*key == NumberPadKey::Erase).then_some(node))
             .unwrap();
         assert_eq!(erase_key.role(), Role::Button);
-        assert_eq!(erase_key.label(), Some("Erase digit"));
+        assert_eq!(erase_key.label(), Some("Erase cell"));
 
         let givens = *world
             .resource::<ActiveGame>()
@@ -1196,6 +1196,100 @@ mod tests {
             (focused_position.row, focused_position.col),
             (position.row, position.col + 1)
         );
+    }
+
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    fn erase_clears_only_the_selected_editable_cell_in_both_modes() {
+        use crate::plugins::common::bundles::puzzle_cell::CandidateDigit;
+
+        for mode in [PadMode::Digits, PadMode::Candidates] {
+            for key in [
+                None,
+                Some((KeyCode::Backspace, Key::Backspace)),
+                Some((KeyCode::Delete, Key::Delete)),
+            ] {
+                let mut app = game_app();
+                let world = app.world_mut();
+                let window = world
+                    .query_filtered::<Entity, With<PrimaryWindow>>()
+                    .single(world)
+                    .unwrap();
+                let erase_button = world
+                    .query::<(Entity, &NumberPadKey)>()
+                    .iter(world)
+                    .find_map(|(entity, key)| (*key == NumberPadKey::Erase).then_some(entity))
+                    .unwrap();
+                let erase = |app: &mut App| {
+                    if let Some((code, key)) = &key {
+                        press_key(app, *code, key.clone(), false);
+                    } else {
+                        let world = app.world_mut();
+                        queue_mouse_press(world, window, Some(erase_button), MouseButton::Left);
+                        let release = MouseButtonInput {
+                            button: MouseButton::Left,
+                            state: ButtonState::Released,
+                            window,
+                        };
+                        world.write_message(release);
+                        world.write_message(WindowEvent::MouseButtonInput(release));
+                        app.update();
+                    }
+                    assert!(*app.world().resource::<PadMode>() == mode);
+                };
+                *world.resource_mut::<PadMode>() = mode;
+                press_key(&mut app, KeyCode::ArrowDown, Key::ArrowDown, false);
+                let given = app.world().resource::<InputFocus>().get().unwrap();
+                erase(&mut app);
+                assert_cell_value(app.world(), given, "5");
+                assert_eq!(app.world().resource::<InputFocus>().get(), Some(given));
+
+                press_key(&mut app, KeyCode::ArrowRight, Key::ArrowRight, false);
+                let cell = app.world().resource::<InputFocus>().get().unwrap();
+                let assert_empty = |app: &mut App| {
+                    let world = app.world_mut();
+                    assert_eq!(world.resource::<InputFocus>().get(), Some(cell));
+                    assert_cell_value(world, cell, "");
+                    assert_eq!(world.query::<&CandidateDigit>().iter(world).count(), 0);
+                    let session = world.resource::<ActiveGame>();
+                    assert_eq!(session.value(0, 1), None);
+                    assert!(session.candidates()[0][1].is_empty());
+                };
+
+                assert!(app
+                    .world_mut()
+                    .resource_mut::<ActiveGame>()
+                    .set_entry(0, 1, Some(6)));
+                app.update();
+                assert_cell_value(app.world(), cell, "6");
+                erase(&mut app);
+                assert_empty(&mut app);
+
+                let mut session = app.world_mut().resource_mut::<ActiveGame>();
+                assert!(session.toggle_candidate(0, 1, 2));
+                assert!(session.toggle_candidate(0, 1, 9));
+                app.update();
+                assert_eq!(
+                    app.world().get::<AccessibilityNode>(cell).unwrap().value(),
+                    Some("Candidates 2, 9")
+                );
+                let world = app.world_mut();
+                assert_eq!(world.query::<&CandidateDigit>().iter(world).count(), 2);
+                erase(&mut app);
+                assert_empty(&mut app);
+                erase(&mut app);
+                assert_empty(&mut app);
+
+                assert!(app
+                    .world_mut()
+                    .resource_mut::<ActiveGame>()
+                    .set_entry(0, 1, Some(6)));
+                press_key(&mut app, KeyCode::Escape, Key::Escape, false);
+                erase(&mut app);
+                assert_eq!(app.world().resource::<InputFocus>().get(), None);
+                assert_cell_value(app.world(), cell, "6");
+            }
+        }
     }
 
     #[test]

@@ -121,17 +121,29 @@ impl GameSession {
         true
     }
 
-    /// Clears a placed digit, then toggles a candidate or erases the candidate marks.
-    pub(crate) fn edit_candidates(&mut self, row: usize, col: usize, digit: CellValue) -> bool {
-        if !self.can_edit(row, col, digit) {
+    /// Clears the placed digit and all candidates from an editable cell.
+    pub(crate) fn clear_cell(&mut self, row: usize, col: usize) -> bool {
+        if !self.can_edit(row, col, None)
+            || (self.entries[row][col].is_none() && self.candidates[row][col].is_empty())
+        {
+            return false;
+        }
+        self.entries[row][col] = None;
+        self.candidates[row][col] = BitSet16::default();
+        true
+    }
+
+    /// Clears a placed digit, then toggles a candidate mark.
+    pub(crate) fn toggle_candidate(&mut self, row: usize, col: usize, digit: u8) -> bool {
+        if !self.can_edit(row, col, Some(digit)) {
             return false;
         }
         self.entries[row][col] = None;
         let candidates = &mut self.candidates[row][col];
-        match digit {
-            Some(digit) if candidates.has(digit) => candidates.remove(digit),
-            Some(digit) => candidates.insert(digit),
-            None => *candidates = BitSet16::default(),
+        if candidates.has(digit) {
+            candidates.remove(digit);
+        } else {
+            candidates.insert(digit);
         }
         true
     }
@@ -190,27 +202,30 @@ mod tests {
     #[test]
     fn candidates_toggle_on_empty_editable_cells_and_clear_when_a_digit_is_placed() {
         let mut session = GameSession::from_seed(PuzzleType::Classic, "test".into());
-        assert!(!session.edit_candidates(0, 0, Some(5)));
-        assert!(!session.edit_candidates(NUM_ROWS, 0, Some(5)));
-        assert!(!session.edit_candidates(0, 1, Some(0)));
-        assert!(!session.edit_candidates(0, 1, Some(10)));
-        assert!(session.edit_candidates(0, 1, Some(2)));
-        assert!(session.edit_candidates(0, 1, Some(9)));
-        assert!(session.edit_candidates(0, 1, Some(2)));
+        assert!(!session.toggle_candidate(0, 0, 5));
+        assert!(!session.toggle_candidate(NUM_ROWS, 0, 5));
+        assert!(!session.toggle_candidate(0, 1, 0));
+        assert!(!session.toggle_candidate(0, 1, 10));
+        assert!(session.toggle_candidate(0, 1, 2));
+        assert!(session.toggle_candidate(0, 1, 9));
+        assert!(session.toggle_candidate(0, 1, 2));
         assert_eq!(session.value(0, 1), None);
         assert_eq!(session.candidates()[0][1].iter().collect::<Vec<_>>(), [9]);
         assert!(session.set_entry(0, 1, None));
         assert!(session.candidates()[0][1].has(9));
         assert!(session.set_entry(0, 1, Some(6)));
         assert!(session.candidates()[0][1].is_empty());
-        assert!(session.edit_candidates(0, 1, Some(9)));
+        assert!(session.toggle_candidate(0, 1, 9));
         assert_eq!(session.value(0, 1), None);
         assert!(session.candidates()[0][1].has(9));
         assert!(session.set_entry(0, 1, Some(6)));
-        assert!(session.edit_candidates(0, 1, None));
+        assert!(session.clear_cell(0, 1));
         assert_eq!(session.value(0, 1), None);
-        assert!(session.edit_candidates(0, 1, Some(4)));
-        assert!(session.edit_candidates(0, 1, None));
+        assert!(session.toggle_candidate(0, 1, 4));
+        assert!(session.clear_cell(0, 1));
         assert!(session.candidates()[0][1].is_empty());
+        assert!(!session.clear_cell(0, 1));
+        assert!(!session.clear_cell(0, 0));
+        assert!(!session.clear_cell(NUM_ROWS, 0));
     }
 }

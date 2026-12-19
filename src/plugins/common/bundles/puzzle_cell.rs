@@ -18,7 +18,7 @@ use crate::{
         },
         puzzles::ActiveGame,
     },
-    puzzles::{classic::grid::NUM_ROWS, CellValue, ClassicCandidates, Grid},
+    puzzles::{classic::grid::NUM_ROWS, ClassicCandidates, Grid},
     utility::bitset::BitSet16,
 };
 
@@ -111,22 +111,31 @@ pub(in crate::plugins) struct CellEntries<'w, 's> {
 }
 
 impl CellEntries<'_, '_> {
-    pub(in crate::plugins) fn apply(&mut self, cell: Entity, value: CellValue) -> bool {
+    pub(in crate::plugins) fn place_digit(&mut self, cell: Entity, digit: u8) -> bool {
         let (Some(session), Ok((_, position))) =
             (self.session.as_deref_mut(), self.cells.get(cell))
         else {
             return false;
         };
-        session.set_entry(position.row, position.col, value)
+        session.set_entry(position.row, position.col, Some(digit))
     }
 
-    pub(in crate::plugins) fn edit_candidates(&mut self, cell: Entity, digit: CellValue) -> bool {
+    pub(in crate::plugins) fn toggle_candidate(&mut self, cell: Entity, digit: u8) -> bool {
         let (Some(session), Ok((_, position))) =
             (self.session.as_deref_mut(), self.cells.get(cell))
         else {
             return false;
         };
-        session.edit_candidates(position.row, position.col, digit)
+        session.toggle_candidate(position.row, position.col, digit)
+    }
+
+    pub(in crate::plugins) fn clear(&mut self, cell: Entity) -> bool {
+        let (Some(session), Ok((_, position))) =
+            (self.session.as_deref_mut(), self.cells.get(cell))
+        else {
+            return false;
+        };
+        session.clear_cell(position.row, position.col)
     }
 }
 

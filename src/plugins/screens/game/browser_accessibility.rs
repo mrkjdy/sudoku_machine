@@ -13,7 +13,7 @@ use crate::plugins::common::bundles::puzzle_cell::{
 
 use super::{
     browser_info::{BrowserButton, BrowserInfo, InfoAccess, VISUALLY_HIDDEN_STYLE},
-    number_pad::{NumberPadKey, PadMode, MODE_DESCRIPTION, MODE_LABEL, PAD_LABEL},
+    number_pad::{NumberPadKey, PadMode, ERASE_LABEL, MODE_DESCRIPTION, MODE_LABEL, PAD_LABEL},
 };
 
 type PadKeys<'w, 's> = Query<'w, 's, (Entity, &'static NumberPadKey, Has<InteractionDisabled>)>;
@@ -114,12 +114,9 @@ impl BrowserNumberPad {
                     &digit.to_string(),
                     activate,
                 )?,
-                NumberPadKey::Erase => BrowserButton::non_focusable(
-                    document,
-                    "game-pad-erase",
-                    PadMode::Digits.erase_label(),
-                    activate,
-                )?,
+                NumberPadKey::Erase => {
+                    BrowserButton::non_focusable(document, "game-pad-erase", ERASE_LABEL, activate)?
+                }
                 NumberPadKey::ToggleMode => {
                     let button = BrowserButton::non_focusable(
                         document,
@@ -179,23 +176,15 @@ impl BrowserNumberPad {
                     button.element.remove_attribute("aria-disabled")?;
                 }
             }
-            match key {
-                NumberPadKey::ToggleMode => {
-                    let pressed = if mode == PadMode::Candidates {
-                        "true"
-                    } else {
-                        "false"
-                    };
-                    if button.element.get_attribute("aria-pressed").as_deref() != Some(pressed) {
-                        button.element.set_attribute("aria-pressed", pressed)?;
-                    }
+            if *key == NumberPadKey::ToggleMode {
+                let pressed = if mode == PadMode::Candidates {
+                    "true"
+                } else {
+                    "false"
+                };
+                if button.element.get_attribute("aria-pressed").as_deref() != Some(pressed) {
+                    button.element.set_attribute("aria-pressed", pressed)?;
                 }
-                NumberPadKey::Erase
-                    if button.element.text_content().as_deref() != Some(mode.erase_label()) =>
-                {
-                    button.element.set_text_content(Some(mode.erase_label()));
-                }
-                _ => {}
             }
         }
         Ok(())

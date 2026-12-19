@@ -185,8 +185,8 @@ fn a_candidate_edit_is_a_save_change_even_with_the_same_number_of_marks() {
     let mut session = restore(CLASSIC_V1).unwrap().session;
     let record = PlaythroughRecord::capture(&session, 20).unwrap();
     assert!(record.matches(&session, true));
-    assert!(session.edit_candidates(0, 3, Some(2)));
-    assert!(session.edit_candidates(0, 3, Some(3)));
+    assert!(session.toggle_candidate(0, 3, 2));
+    assert!(session.toggle_candidate(0, 3, 3));
     assert!(!record.matches(&session, true));
 }
 
