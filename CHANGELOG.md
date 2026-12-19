@@ -6,6 +6,64 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 Game versions follow the [release versioning policy](README.md#release-versioning).
 
 
+## [0.5.0](https://github.com/mrkjdy/sudoku_machine/compare/sudoku_machine-v0.4.0...sudoku_machine-v0.5.0) - 2026-12-19
+
+### Added
+
+- add Pen and Pencil modes to Classic Sudoku ([#313](https://github.com/mrkjdy/sudoku_machine/pull/313))
+- enlarge the Sudoku board in mobile landscape ([#310](https://github.com/mrkjdy/sudoku_machine/pull/310))
+- support touch-only digit entry in Classic Sudoku ([#301](https://github.com/mrkjdy/sudoku_machine/pull/301))
+- add a Puzzle info dialog to the Game screen ([#299](https://github.com/mrkjdy/sudoku_machine/pull/299))
+- add search to puzzle History ([#288](https://github.com/mrkjdy/sudoku_machine/pull/288))
+- show created and last played dates in History ([#286](https://github.com/mrkjdy/sudoku_machine/pull/286))
+- persist last played timestamps for Sudoku attempts ([#285](https://github.com/mrkjdy/sudoku_machine/pull/285))
+- add Copy Seed to History playthrough cards ([#284](https://github.com/mrkjdy/sudoku_machine/pull/284))
+- add Retry to History playthrough cards ([#283](https://github.com/mrkjdy/sudoku_machine/pull/283))
+- show responsive playthrough cards in History ([#282](https://github.com/mrkjdy/sudoku_machine/pull/282))
+- add History and resume for Classic Sudoku ([#279](https://github.com/mrkjdy/sudoku_machine/pull/279))
+- unify Classic playthrough persistence across desktop and browser ([#275](https://github.com/mrkjdy/sudoku_machine/pull/275))
+- persist Classic Sudoku playthrough history ([#264](https://github.com/mrkjdy/sudoku_machine/pull/264))
+- persist Classic Sudoku progress across desktop sessions ([#263](https://github.com/mrkjdy/sudoku_machine/pull/263))
+- persist Classic Sudoku progress across browser sessions ([#262](https://github.com/mrkjdy/sudoku_machine/pull/262))
+- add versioned saves for classic Sudoku sessions ([#261](https://github.com/mrkjdy/sudoku_machine/pull/261))
+
+### Fixed
+
+- improve touch feedback on the Classic Sudoku number pad ([#325](https://github.com/mrkjdy/sudoku_machine/pull/325))
+- place the caret where players tap in the browser text fields ([#324](https://github.com/mrkjdy/sudoku_machine/pull/324))
+- match number pad digit sizes to the Sudoku grid ([#323](https://github.com/mrkjdy/sudoku_machine/pull/323))
+- keep browser text field focus in sync ([#322](https://github.com/mrkjdy/sudoku_machine/pull/322))
+- Clear the selected cell in both entry modes ([#321](https://github.com/mrkjdy/sudoku_machine/pull/321))
+- keep mobile text fields visible above the keyboard ([#320](https://github.com/mrkjdy/sudoku_machine/pull/320))
+- use regular font weight for penciled-in numbers ([#314](https://github.com/mrkjdy/sudoku_machine/pull/314))
+- make the selected Sudoku cell easier to see ([#312](https://github.com/mrkjdy/sudoku_machine/pull/312))
+- keep Start reachable on short New Puzzle screens ([#304](https://github.com/mrkjdy/sudoku_machine/pull/304))
+- open mobile keyboard for History and seed inputs ([#296](https://github.com/mrkjdy/sudoku_machine/pull/296))
+- preserve active puzzles across screen transitions ([#260](https://github.com/mrkjdy/sudoku_machine/pull/260))
+- validate Classic Sudoku boards before solving ([#256](https://github.com/mrkjdy/sudoku_machine/pull/256))
+- remove distinct clues from classic Sudoku puzzles ([#253](https://github.com/mrkjdy/sudoku_machine/pull/253))
+
+### Other
+
+- *(deps)* bump resvg from 0.50.0 to 0.51.0 ([#294](https://github.com/mrkjdy/sudoku_machine/pull/294))
+- *(deps)* bump tokio from 1.54.1 to 1.54.2 ([#293](https://github.com/mrkjdy/sudoku_machine/pull/293))
+- *(deps)* bump getrandom from 0.4.3 to 0.4.4 ([#292](https://github.com/mrkjdy/sudoku_machine/pull/292))
+- *(deps)* bump rustls from 0.23.48 to 0.23.49 ([#291](https://github.com/mrkjdy/sudoku_machine/pull/291))
+- *(deps)* bump rand from 0.10.4 to 0.10.5 ([#290](https://github.com/mrkjdy/sudoku_machine/pull/290))
+- cover Sudoku History resume after a restart ([#280](https://github.com/mrkjdy/sudoku_machine/pull/280))
+- share playthrough switching for Continue and New Puzzle ([#278](https://github.com/mrkjdy/sudoku_machine/pull/278))
+- limit browser integration concurrency ([#272](https://github.com/mrkjdy/sudoku_machine/pull/272))
+- reuse workspace builds for benchmark smoke tests ([#271](https://github.com/mrkjdy/sudoku_machine/pull/271))
+- split native and Wasm Rust checks ([#270](https://github.com/mrkjdy/sudoku_machine/pull/270))
+- render the Classic game from the shared puzzle model ([#259](https://github.com/mrkjdy/sudoku_machine/pull/259))
+- share seeded Sudoku generation across variants ([#258](https://github.com/mrkjdy/sudoku_machine/pull/258))
+- share the iterative Sudoku solver across variants ([#257](https://github.com/mrkjdy/sudoku_machine/pull/257))
+- *(deps)* bump rustls from 0.23.47 to 0.23.48 ([#249](https://github.com/mrkjdy/sudoku_machine/pull/249))
+- make Classic Sudoku benchmarks repeatable ([#254](https://github.com/mrkjdy/sudoku_machine/pull/254))
+- *(deps)* bump serde_json from 1.0.154 to 1.0.156 ([#250](https://github.com/mrkjdy/sudoku_machine/pull/250))
+- pin Release-plz tag format and exclude xtask ([#247](https://github.com/mrkjdy/sudoku_machine/pull/247))
+- fix the v0.4.0 changelog comparison link ([#246](https://github.com/mrkjdy/sudoku_machine/pull/246))
+
 ## [0.4.0](https://github.com/mrkjdy/sudoku_machine/compare/v0.3.0...sudoku_machine-v0.4.0) - 2026-12-07
 
 ### Added
