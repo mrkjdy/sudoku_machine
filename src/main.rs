@@ -1,5 +1,7 @@
 #[cfg(not(target_family = "wasm"))]
 use bevy::window::WindowMode;
+#[cfg(target_family = "wasm")]
+use bevy::window::WindowResizeConstraints;
 use bevy::{
     asset::{AssetMetaCheck, AssetPlugin},
     input_focus::{pointer_focus::PointerFocusPlugin, InputDispatchPlugin},
@@ -22,6 +24,12 @@ fn main() {
         present_mode: PresentMode::AutoVsync,
         #[cfg(not(target_family = "wasm"))]
         mode: WindowMode::BorderlessFullscreen(MonitorSelection::Primary),
+        // Let the canvas follow the visible area when a software keyboard leaves less than 120px.
+        #[cfg(target_family = "wasm")]
+        resize_constraints: WindowResizeConstraints {
+            min_height: 1.0,
+            ..default()
+        },
         // Tells bevy to use the system theme
         window_theme: None,
         // Tells Wasm to resize the window according to the available canvas

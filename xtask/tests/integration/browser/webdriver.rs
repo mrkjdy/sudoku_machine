@@ -261,6 +261,19 @@ impl GameBrowser {
         self.touch_control(control, &json!(control), drag).await
     }
 
+    pub(super) async fn wait_for_start_at_form_top(&self) -> Result<()> {
+        wait_for_ui(
+            "Start aligned with the top of the New Puzzle form",
+            json!(true),
+            async || {
+                let form = self.control_bounds("NewPuzzleForm").await?;
+                let start = self.control_bounds("Start").await?;
+                Ok(json!((start.top - form.top).abs() <= 2.0))
+            },
+        )
+        .await
+    }
+
     pub(super) async fn wait_for_new_puzzle_control_fit(
         &self,
         control: &str,
@@ -420,70 +433,91 @@ impl GameBrowser {
         }).await
     }
 
-    pub(super) async fn simulate_keyboard_height(&self, visible_height: u32) -> Result<()> {
+    pub(super) async fn simulate_keyboard_viewport(&self, height: u32, top: u32) -> Result<()> {
         self.driver
             .execute(
                 r#"
-                    Object.defineProperty(visualViewport, "height", {
-                        value: arguments[0],
-                        configurable: true,
+                    const [height, top] = arguments;
+                    Object.defineProperties(visualViewport, {
+                        height: {value: height, configurable: true},
+                        offsetTop: {value: top, configurable: true},
+                        pageTop: {value: scrollY + top, configurable: true},
                     });
                 "#,
-                vec![json!(visible_height)],
+                vec![json!(height), json!(top)],
             )
             .await?;
-        wait_for_ui("canvas height with the keyboard open", json!(visible_height), async || {
-            let height = self.driver.execute(
-                "return Math.round(document.querySelector('canvas').getBoundingClientRect().height);",
-                vec![],
-            ).await?;
-            Ok(height.json().clone())
-        })
-        .await
+        Ok(())
     }
 
     pub(super) async fn restore_visual_viewport(&self) -> Result<()> {
         self.driver
-            .execute("delete visualViewport.height;", vec![])
-            .await?;
-        wait_for_ui("canvas fills the restored viewport", json!(true), async || {
-            let restored = self.driver.execute(
-                "return Math.abs(document.querySelector('canvas').getBoundingClientRect().height - innerHeight) < 1;",
+            .execute(
+                "for (const key of ['height', 'offsetTop', 'pageTop']) delete visualViewport[key];",
                 vec![],
-            ).await?;
-            Ok(restored.json().clone())
-        })
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub(super) async fn simulate_safe_area(&self, top: u32, bottom: u32) -> Result<()> {
+        self.driver
+            .execute(
+                r#"
+                const style = document.documentElement.style;
+                style.setProperty('--safe-top', `${arguments[0]}px`);
+                style.setProperty('--safe-bottom', `${arguments[1]}px`);
+                "#,
+                vec![json!(top), json!(bottom)],
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub(super) async fn wait_for_canvas_viewport(
+        &self,
+        height: Option<u32>,
+        top: u32,
+    ) -> Result<()> {
+        wait_for_ui(
+            "canvas height and top offset",
+            json!({"heightDelta": 0, "top": top}),
+            async || {
+                let bounds = self
+                    .driver
+                    .execute(
+                        r#"
+                        const rect = document.querySelector('canvas').getBoundingClientRect();
+                        return {heightDelta: Math.round(rect.height - (arguments[0] ?? innerHeight)),
+                            top: Math.round(rect.top)};
+                        "#,
+                        vec![json!(height)],
+                    )
+                    .await?;
+                Ok(bounds.json().clone())
+            },
+        )
         .await
     }
 
-    pub(super) async fn wait_for_visible_browser_seed(&self) -> Result<()> {
+    pub(super) async fn wait_for_visible_browser_input(&self, id: &str) -> Result<()> {
         wait_for_ui(
-            "focused browser Seed input",
-            json!("new-puzzle-seed"),
-            async || {
-                let active = self
-                    .driver
-                    .execute("return document.activeElement.id;", vec![])
-                    .await?;
-                Ok(active.json().clone())
-            },
-        )
-        .await?;
-        wait_for_ui(
-            "focused HTML Seed fits above the keyboard",
+            &format!("focused browser input {id} fits above the keyboard"),
             json!(true),
             async || {
                 let visible = self
                     .driver
                     .execute(
                         r#"
-                    const input = document.getElementById("new-puzzle-seed");
+                    const input = document.getElementById(arguments[0]);
                     const rect = input?.getBoundingClientRect();
+                    const { height, offsetTop } = visualViewport;
                     return input === document.activeElement && !!rect
-                        && rect.height >= 43 && rect.top >= visualViewport.offsetTop
-                        && rect.bottom <= visualViewport.offsetTop + visualViewport.height;
+                        && getComputedStyle(input).opacity === '0'
+                        && rect.height >= Math.min(43, height - 1) && rect.top >= offsetTop - 1
+                        && rect.bottom <= offsetTop + height + 1;
                 "#,
-                        vec![],
+                        vec![json!(id)],
                     )
                     .await?;
                 Ok(visible.json().clone())
@@ -553,7 +587,18 @@ impl GameBrowser {
     pub(super) async fn tap_history_clear_search(&self) -> Result<()> {
         self.touch_control("History clear button", &json!("HistoryClearSearch"), false)
             .await?;
-        self.wait_for_history_search_focus().await
+        self.wait_for_history_search_focus().await?;
+        wait_for_ui("cleared History search input", json!(""), async || {
+            let result = self
+                .driver
+                .execute(
+                    "return document.getElementById('history-search')?.value;",
+                    vec![],
+                )
+                .await?;
+            Ok(result.json().clone())
+        })
+        .await
     }
 
     async fn wait_for_history_search_focus(&self) -> Result<()> {

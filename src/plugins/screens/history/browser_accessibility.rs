@@ -172,6 +172,12 @@ impl BrowserHistory {
             if let Some(search) = &mut search {
                 search.max.x = clear.min.x;
             }
+        } else {
+            set_attribute(
+                &self.clear_search.button,
+                "style",
+                "position:fixed;opacity:0;pointer-events:none",
+            )?;
         }
         self.search.position(search)
     }

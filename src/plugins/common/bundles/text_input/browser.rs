@@ -11,10 +11,14 @@ use bevy::{
     window::Window,
 };
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
-use web_sys::{Document, Element, Event, HtmlInputElement, KeyboardEvent, KeyboardEventInit};
+use web_sys::{
+    Document, Element, Event, HtmlElement, HtmlInputElement, KeyboardEvent, KeyboardEventInit,
+};
 
-const HIDDEN_INPUT: &str =
-    "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none;font-size:16px";
+const REGISTERED_INPUT: &str = "data-game-text-input";
+const VIEWPORT_HEIGHT: &str = "--keyboard-viewport-height";
+const VIEWPORT_TOP: &str = "--keyboard-viewport-top";
+const VIEWPORT_OFFSET: &str = "--keyboard-viewport-offset";
 
 pub(in crate::plugins) struct BrowserTextInput {
     pub element: HtmlInputElement,
@@ -37,8 +41,8 @@ impl BrowserTextInput {
         element.set_type(input_type);
         element.set_tab_index(-1);
         element.set_id(id);
+        element.set_attribute(REGISTERED_INPUT, "")?;
         element.set_attribute("aria-label", label)?;
-        element.set_attribute("style", HIDDEN_INPUT)?;
         element.set_attribute("autocomplete", "off")?;
         element.set_attribute("autocapitalize", "off")?;
         element.set_attribute("spellcheck", "false")?;
@@ -116,9 +120,24 @@ impl BrowserTextInput {
 
     pub fn position(&self, bounds: Option<Rect>) -> Result<(), JsValue> {
         if let Some(bounds) = bounds {
-            position_touch_control(&self.element, bounds)
+            set_attribute(
+                &self.element,
+                "style",
+                &format!(
+                    concat!(
+                        "--text-input-left:{}px;--text-input-top:{}px;",
+                        "--text-input-width:{}px;--text-input-height:{}px;",
+                        "--text-input-pointer-events:auto"
+                    ),
+                    bounds.min.x,
+                    bounds.min.y,
+                    bounds.width(),
+                    bounds.height(),
+                ),
+            )
         } else {
-            set_attribute(&self.element, "style", HIDDEN_INPUT)
+            self.element.remove_attribute("style")?;
+            Ok(())
         }
     }
 }
@@ -126,6 +145,93 @@ impl BrowserTextInput {
 impl Drop for BrowserTextInput {
     fn drop(&mut self) {
         self.element.remove();
+    }
+}
+
+pub(super) struct KeyboardViewport {
+    input: Element,
+    host: HtmlElement,
+    height: f64,
+    top: f64,
+    offset: f64,
+}
+
+impl KeyboardViewport {
+    fn measure(window: &web_sys::Window, input: Element) -> Option<Self> {
+        let host = input.parent_element()?.dyn_into::<HtmlElement>().ok()?;
+        let viewport = window.visual_viewport()?;
+        let layout_height = window.inner_height().ok()?.as_f64()?;
+        let height = viewport.height();
+        // A software keyboard can shrink and pan the visual viewport independently of dvh.
+        // Ignore the smaller viewport produced by pinch zoom.
+        (viewport.scale() == 1.0 && height > 0.0 && height + 1.0 < layout_height).then(|| Self {
+            input,
+            host,
+            height,
+            top: viewport.page_top().max(0.0),
+            offset: viewport.offset_top().max(0.0),
+        })
+    }
+
+    fn apply(&self) -> Result<(), JsValue> {
+        let style = self.host.style();
+        style.set_property(VIEWPORT_HEIGHT, &format!("{}px", self.height))?;
+        style.set_property(VIEWPORT_TOP, &format!("{}px", self.top))?;
+        style.set_property(VIEWPORT_OFFSET, &format!("{}px", self.offset))?;
+        Ok(())
+    }
+
+    fn clear(&self) -> Result<(), JsValue> {
+        let style = self.host.style();
+        style.remove_property(VIEWPORT_HEIGHT)?;
+        style.remove_property(VIEWPORT_TOP)?;
+        style.remove_property(VIEWPORT_OFFSET)?;
+        Ok(())
+    }
+}
+
+pub(super) fn sync_keyboard_viewport(applied: NonSendMut<Option<KeyboardViewport>>) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let applied = applied.into_inner();
+    let input = window
+        .document()
+        .and_then(|document| document.active_element())
+        .filter(|input| input.has_attribute(REGISTERED_INPUT))
+        .or_else(|| {
+            // Safari can blur the input before the keyboard finishes closing. Track the
+            // old field through that interval, but restore the canvas when its screen exits.
+            let previous = applied.as_ref()?;
+            previous
+                .input
+                .is_connected()
+                .then(|| previous.input.clone())
+        });
+    let next = input.and_then(|input| KeyboardViewport::measure(&window, input));
+
+    let result = (|| -> Result<(), JsValue> {
+        if let Some(previous) = applied
+            .as_ref()
+            .filter(|previous| next.as_ref().is_none_or(|next| next.host != previous.host))
+        {
+            previous.clear()?;
+        }
+        if let Some(next) = next.as_ref().filter(|next| {
+            applied.as_ref().is_none_or(|previous| {
+                previous.host != next.host
+                    || previous.height != next.height
+                    || previous.top != next.top
+                    || previous.offset != next.offset
+            })
+        }) {
+            next.apply()?;
+        }
+        Ok(())
+    })();
+    match result {
+        Ok(()) => *applied = next,
+        Err(error) => warn!("Could not adjust the canvas for the software keyboard: {error:?}"),
     }
 }
 

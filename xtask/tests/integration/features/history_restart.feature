@@ -113,6 +113,43 @@ Feature: Resume and retry puzzles from History
     And the seed "stone-garden" is displayed
 
   @browser
+  Scenario Outline: Keep History Search visible while the software keyboard pans the <orientation> viewport
+    Given the game is opened on a phone viewport of <width> by <height>
+    When I choose New Puzzle
+    Then the New Puzzle screen is shown
+    When I enter the seed "stone-garden"
+    And I choose Start
+    Then the Game screen is shown
+    When I choose Pause
+    And I choose History
+    Then the History screen is shown
+    When I tap the History search field
+    And the simulated software keyboard leaves <visible> vertical pixels visible at offset 32
+    Then the game canvas is <visible> pixels tall at offset 32
+    And the browser History Search field remains focused above the keyboard
+    When I type "stone"
+    And I tap the History clear button
+    Then the browser History Search field remains focused above the keyboard
+    When I press Escape
+    Then the History screen is shown
+    And the game canvas is <visible> pixels tall at offset 32
+    When the simulated software keyboard closes
+    Then the canvas fills the normal viewport
+    When I tap the History search field
+    And the simulated software keyboard leaves 22 vertical pixels visible at offset 32
+    Then the game canvas is 22 pixels tall at offset 32
+    And the browser History Search field remains focused above the keyboard
+    When I press Escape
+    And I press Escape
+    Then the Home screen is shown
+    And the canvas fills the normal viewport
+
+    Examples:
+      | orientation | width | height | visible |
+      | portrait    | 390   | 844    | 180     |
+      | landscape   | 844   | 390    | 125     |
+
+  @browser
   Scenario: Continue and retry a long-seed History card with the keyboard in a narrow window
     Given the New Puzzle screen is open
     When I enter the seed "1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopqrstuvwxyz"

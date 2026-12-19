@@ -5,7 +5,6 @@ use bevy::{
     text::EditableText,
     ui::UiSystems,
     ui_widgets::{Activate, ScrollIntoView},
-    window::PrimaryWindow,
 };
 use strum::IntoEnumIterator;
 
@@ -26,7 +25,7 @@ use crate::{
         },
     },
     plugins::keyboard_navigation::MenuTarget,
-    plugins::nav::{new_puzzle_header_size, NAV_BUTTON_INSET, NAV_BUTTON_WIDTH},
+    plugins::nav::menu_header,
     plugins::puzzles::{request_start, PlaythroughPersistence},
     puzzles::{GameSession, PuzzleType},
     utility::seed::SeedRng,
@@ -48,12 +47,12 @@ pub fn new_puzzle_menu_plugin(app: &mut App) {
         .add_plugins(dropdown::dropdown_plugin)
         .add_systems(
             Update,
-            (description_system, show_save_error, size_header)
-                .run_if(in_state(ScreenState::NewPuzzle)),
+            (description_system, show_save_error).run_if(in_state(ScreenState::NewPuzzle)),
         )
         .add_systems(
             PostUpdate,
-            reveal_form_control
+            (size_form_tail, reveal_form_control)
+                .chain()
                 .after(InputFocusSystems::FocusChangeEvents)
                 .after(UiSystems::PostLayout)
                 .run_if(in_state(ScreenState::NewPuzzle)),
@@ -68,10 +67,14 @@ pub fn new_puzzle_menu_plugin(app: &mut App) {
 struct NewPuzzleForm {
     reveal: Option<Entity>,
     size: Vec2,
+    content_height: f32,
 }
 
 #[derive(Component, Clone, Default)]
-struct NewPuzzleHeader;
+struct NewPuzzleContent;
+
+#[derive(Component, Clone, Default)]
+struct NewPuzzleScrollTail;
 
 #[derive(Component)]
 struct PuzzleTypeDropdown;
@@ -123,45 +126,28 @@ fn new_puzzle_menu_setup(mut commands: Commands) {
 
     commands.spawn_scene(bsn! {
         ~{DespawnOnExit(ScreenState::NewPuzzle)}
+        NewPuzzleForm
+        TouchScrollArea
         Node {
             width: percent(100.0),
             height: percent(100.0),
             align_items: AlignItems::Center,
-            justify_content: JustifyContent::Start,
             flex_direction: FlexDirection::Column,
-            row_gap: vh(1.5),
+            overflow: Overflow::scroll_y(),
         }
+        on(reveal_on_focus)
         Children [
-            NewPuzzleHeader
+            NewPuzzleContent
             Node {
                 width: percent(100.0),
-                // Leave room for Back while keeping the title centered.
-                padding: UiRect::horizontal(px(NAV_BUTTON_INSET + NAV_BUTTON_WIDTH + 4.0)),
                 flex_shrink: 0.0,
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-            }
-            Children [
-                Text("New Puzzle")
-                TextFont { font_size: FontSize::Rem(1.6) }
-                TextLayout::justify(Justify::Center)
-                ThemedFontWeight::Bold
-                ThemedTextColor
-            ]
-            --
-            NewPuzzleForm
-            TouchScrollArea
-            Node {
-                width: percent(100.0),
-                min_height: px(0.0),
-                flex_basis: px(0.0),
-                flex_grow: 1.0,
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
-                overflow: Overflow::scroll_y(),
+                row_gap: vh(1.5),
             }
-            on(reveal_on_focus)
             Children [
+                @menu_header("New Puzzle")
+                --
                 Node {
                     width: percent(92.0),
                     max_width: FORM_MAX_WIDTH,
@@ -193,19 +179,12 @@ fn new_puzzle_menu_setup(mut commands: Commands) {
                     ThemedTextColor
                 ]
             ]
+            --
+            NewPuzzleScrollTail
+            Pickable::IGNORE
+            Node { width: percent(100.0), flex_shrink: 0.0 }
         ]
     });
-}
-
-fn size_header(
-    mut header: Single<&mut Node, With<NewPuzzleHeader>>,
-    window: Option<Single<&Window, With<PrimaryWindow>>>,
-) {
-    let (top, height) = new_puzzle_header_size(window.map(Single::into_inner));
-    if header.margin.top != px(top) || header.min_height != px(height) {
-        header.margin.top = px(top);
-        header.min_height = px(height);
-    }
 }
 
 fn reveal_on_focus(focus: On<FocusGained>, mut forms: Query<&mut NewPuzzleForm>) {
@@ -216,6 +195,28 @@ fn reveal_on_focus(focus: On<FocusGained>, mut forms: Query<&mut NewPuzzleForm>)
     }
 }
 
+fn size_form_tail(
+    form: Single<&ComputedNode, With<NewPuzzleForm>>,
+    content: Single<(&ComputedNode, &UiGlobalTransform), With<NewPuzzleContent>>,
+    start: Single<(&ComputedNode, &UiGlobalTransform), With<StartButton>>,
+    mut tail: Single<&mut Node, With<NewPuzzleScrollTail>>,
+) {
+    let (content, content_transform) = content.into_inner();
+    let (start, start_transform) = start.into_inner();
+    let available = form.size().y;
+    let height = if content.size().y > available {
+        // Leave enough room for Start to reach the top of the scrollable form.
+        let content_bottom = content_transform.affine().translation.y + content.size().y / 2.0;
+        let start_top = start_transform.affine().translation.y - start.size().y / 2.0;
+        (available - (content_bottom - start_top)).max(0.0) * form.inverse_scale_factor()
+    } else {
+        0.0
+    };
+    if tail.height != px(height) {
+        tail.height = px(height);
+    }
+}
+
 fn reveal_form_control(
     form: Single<(&ComputedNode, &mut NewPuzzleForm)>,
     focus: Res<InputFocus>,
@@ -223,8 +224,9 @@ fn reveal_form_control(
     mut commands: Commands,
 ) {
     let (layout, mut form) = form.into_inner();
-    let resized = form.size != layout.size();
+    let resized = form.size != layout.size() || form.content_height != layout.content_size().y;
     form.size = layout.size();
+    form.content_height = layout.content_size().y;
     let requested = form.reveal.take();
     if let Ok((entity, error)) = errors.single() {
         if !error.is_empty() {

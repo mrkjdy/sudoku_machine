@@ -264,7 +264,7 @@ impl CopyState {
                         touch_clear: control.menu == MenuTarget::HistoryClearSearch
                             && event.pointer_type() == "touch",
                     });
-                    // Back and Clear act on press. Wait for Bevy to publish the updated controls.
+                    // Back and Clear can change the available controls. Wait for Bevy to publish them.
                     self.navigating |= hit.is_some_and(|control| {
                         matches!(
                             control.menu,
@@ -397,7 +397,7 @@ type HistoryControlLayout<'w, 's> = Query<
 pub(super) fn sync_targets(
     browser: NonSend<Option<BrowserHistory>>,
     window: Single<&Window, With<PrimaryWindow>>,
-    list: Option<Single<&HistoryList>>,
+    list: Option<Single<(&HistoryList, &ComputedNode, &UiGlobalTransform)>>,
     search: Option<Single<&EditableText, With<HistorySearch>>>,
     focus: Res<InputFocus>,
     buttons: HistoryControlLayout,
@@ -405,6 +405,7 @@ pub(super) fn sync_targets(
     let (Some(history), Some(list), Some(search)) = (browser.as_ref(), list, search) else {
         return;
     };
+    let (list, viewport, viewport_transform) = list.into_inner();
     let mut state = history.copy.state.borrow_mut();
     state.canvas_size = Vec2::new(
         window.physical_width() as f32,
@@ -435,12 +436,16 @@ pub(super) fn sync_targets(
     ));
     state.controls.sort_unstable_by_key(|control| control.order);
     if history.direct_touch {
+        let viewport = control_bounds(&history.canvas, &window, viewport, viewport_transform);
         let bounds = |target| {
             let control = state
                 .controls
                 .iter()
                 .find(|control| control.menu == target && control.visible)?;
             control_bounds(&history.canvas, &window, &control.node, &control.transform)
+                .zip(viewport)
+                .map(|(bounds, viewport)| bounds.intersect(viewport))
+                .filter(|bounds| !bounds.is_empty())
         };
         if let Err(error) = history.position_inputs(
             bounds(MenuTarget::HistorySearch),

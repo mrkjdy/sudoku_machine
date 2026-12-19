@@ -69,22 +69,23 @@ async fn touch_new_puzzle_control(
         .await
 }
 
-#[then(regex = r"^(Start|Seed) is (fully visible|clipped) in the New Puzzle form$")]
+#[then(regex = r"^(Back|Start|Seed) is (fully visible|clipped) in the New Puzzle form$")]
 async fn see_new_puzzle_control_fit(
     world: &mut GameWorld,
     label: String,
     fit: String,
 ) -> Result<()> {
-    let control = if label == "Seed" {
-        "SeedInput"
-    } else {
-        "Start"
-    };
+    let control = if label == "Seed" { "SeedInput" } else { &label };
     world
         .game()
         .browser()?
         .wait_for_new_puzzle_control_fit(control, fit == "fully visible")
         .await
+}
+
+#[then("Start reaches the top of the New Puzzle form")]
+async fn see_start_at_form_top(world: &mut GameWorld) -> Result<()> {
+    world.game().browser()?.wait_for_start_at_form_top().await
 }
 
 #[when("I enable browser touch emulation")]
@@ -129,12 +130,14 @@ async fn see_browser_page_edge(world: &mut GameWorld, edge: String) -> Result<()
         .await
 }
 
-#[when(expr = "the simulated software keyboard leaves {int} vertical pixels visible")]
-async fn simulate_keyboard_height(world: &mut GameWorld, height: u32) -> Result<()> {
+#[when(
+    expr = "the simulated software keyboard leaves {int} vertical pixels visible at offset {int}"
+)]
+async fn simulate_keyboard_viewport(world: &mut GameWorld, height: u32, top: u32) -> Result<()> {
     world
         .game()
         .browser()?
-        .simulate_keyboard_height(height)
+        .simulate_keyboard_viewport(height, top)
         .await
 }
 
@@ -143,12 +146,44 @@ async fn restore_visual_viewport(world: &mut GameWorld) -> Result<()> {
     world.game().browser()?.restore_visual_viewport().await
 }
 
-#[then("the browser Seed field remains focused above the keyboard")]
-async fn see_visible_browser_seed(world: &mut GameWorld) -> Result<()> {
+#[when(expr = "the simulated safe area has a {int}-pixel top inset and a {int}-pixel bottom inset")]
+async fn simulate_safe_area(world: &mut GameWorld, top: u32, bottom: u32) -> Result<()> {
     world
         .game()
         .browser()?
-        .wait_for_visible_browser_seed()
+        .simulate_safe_area(top, bottom)
+        .await
+}
+
+#[then(regex = r"^the browser (Seed|History Search) field remains focused above the keyboard$")]
+async fn see_visible_browser_input(world: &mut GameWorld, label: String) -> Result<()> {
+    let id = if label == "Seed" {
+        "new-puzzle-seed"
+    } else {
+        "history-search"
+    };
+    world
+        .game()
+        .browser()?
+        .wait_for_visible_browser_input(id)
+        .await
+}
+
+#[then(expr = "the game canvas is {int} pixels tall at offset {int}")]
+async fn see_canvas_bounds(world: &mut GameWorld, height: u32, top: u32) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .wait_for_canvas_viewport(Some(height), top)
+        .await
+}
+
+#[then("the canvas fills the normal viewport")]
+async fn see_normal_canvas_viewport(world: &mut GameWorld) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .wait_for_canvas_viewport(None, 0)
         .await
 }
 

@@ -70,7 +70,10 @@ mod tests {
 
     #[cfg(target_family = "wasm")]
     use crate::plugins::{
-        common::bundles::puzzle_cell::{PuzzleCell, PuzzleCellBoard},
+        common::bundles::{
+            puzzle_cell::{PuzzleCell, PuzzleCellBoard},
+            touch_scroll::TouchScrollArea,
+        },
         nav::NavButton,
     };
     #[cfg(target_family = "wasm")]
@@ -90,17 +93,10 @@ mod tests {
             nav_plugin,
         ));
         let world = app.world_mut();
-        world.run_schedule(Startup);
         world.run_schedule(StateTransition);
 
-        let nav = world
-            .query_filtered::<Entity, With<NavButton>>()
-            .single(world)
-            .unwrap();
-        let nav_icon = world.get::<Children>(nav).unwrap()[0];
-        let mut game_nav = world.query_filtered::<Entity, (With<NavButton>, With<ChildOf>)>();
-        let mut screen_roots =
-            world.query_filtered::<Entity, (With<Node>, Without<ChildOf>, Without<NavButton>)>();
+        let mut nav = world.query_filtered::<Entity, With<NavButton>>();
+        let mut screen_roots = world.query_filtered::<Entity, (With<Node>, Without<ChildOf>)>();
 
         for screen in [
             ScreenState::History,
@@ -110,6 +106,7 @@ mod tests {
         ] {
             let old_root = screen_roots.single(world).unwrap();
             let old_child = world.get::<Children>(old_root).unwrap()[0];
+            let old_nav = nav.single(world).ok();
             if screen == ScreenState::Game {
                 use crate::puzzles::{GameSession, PuzzleType};
 
@@ -127,11 +124,9 @@ mod tests {
             assert_eq!(world.resource::<InputFocus>().get(), None);
             assert!(world.get_entity(old_root).is_err());
             assert!(world.get_entity(old_child).is_err());
-            assert!(world.get::<NavButton>(nav).is_some());
-            assert_eq!(world.get::<ChildOf>(nav_icon).unwrap().parent(), nav);
-            assert!(world.get::<ChildOf>(nav).is_none());
+            assert!(old_nav.is_none_or(|entity| world.get_entity(entity).is_err()));
             if screen == ScreenState::Game {
-                let button = game_nav.single(world).unwrap();
+                let button = nav.single(world).unwrap();
                 let header = world.get::<ChildOf>(button).unwrap().parent();
                 assert_eq!(
                     world.get::<ChildOf>(header).unwrap().parent(),
@@ -147,8 +142,16 @@ mod tests {
                     .resource_mut::<InputFocus>()
                     .set(cell, FocusCause::Navigated);
             } else {
-                assert!(game_nav.iter(world).next().is_none());
                 assert!(!world.contains_resource::<PuzzleCellBoard>());
+                if matches!(screen, ScreenState::NewPuzzle | ScreenState::History) {
+                    let button = nav.single(world).unwrap();
+                    let header = world.get::<ChildOf>(button).unwrap().parent();
+                    let scroll = world.get::<ChildOf>(header).unwrap().parent();
+                    let scroll = world.get::<ChildOf>(scroll).map_or(scroll, ChildOf::parent);
+                    assert!(world.get::<TouchScrollArea>(scroll).is_some());
+                } else {
+                    assert!(nav.iter(world).next().is_none());
+                }
             }
             assert_eq!(
                 world.contains_resource::<ActiveGame>(),
