@@ -14,11 +14,17 @@
 
             body {
                 --visible-height: min(var(--game-height), var(--keyboard-viewport-height, var(--game-height)));
+                --visible-offset: var(--keyboard-viewport-offset, 0px);
+                --visible-end: calc(var(--visible-offset) + var(--visible-height));
+                /* Use only the parts of the layout viewport's safe-area insets that are visible. */
+                --visible-safe-top: clamp(0px, calc(var(--safe-top) - var(--visible-offset)), var(--visible-height));
+                --visible-safe-bottom: max(0px, calc(min(var(--visible-end), var(--game-height))
+                    - max(var(--visible-offset), calc(var(--game-height) - var(--safe-bottom)))));
                 position: relative;
                 top: var(--keyboard-viewport-top, 0px);
-                margin: var(--safe-top) env(safe-area-inset-right, 0px)
-                    var(--safe-bottom) env(safe-area-inset-left, 0px);
-                height: calc(var(--visible-height) - var(--safe-top) - var(--safe-bottom));
+                margin: var(--visible-safe-top) env(safe-area-inset-right, 0px)
+                    var(--visible-safe-bottom) env(safe-area-inset-left, 0px);
+                height: max(0px, calc(var(--visible-height) - var(--visible-safe-top) - var(--visible-safe-bottom)));
                 overflow: hidden;
                 background: #fff;
                 color: #0d1117;

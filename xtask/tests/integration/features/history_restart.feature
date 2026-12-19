@@ -125,18 +125,20 @@ Feature: Resume and retry puzzles from History
     Then the History screen is shown
     When I tap the History search field
     And the simulated software keyboard leaves <visible> vertical pixels visible at offset 32
-    Then the browser History Search field remains focused above the keyboard
+    Then the game canvas is <visible> pixels tall at offset 32
+    And the browser History Search field remains focused above the keyboard
     When I type "stone"
     And I tap the History clear button
     Then the browser History Search field remains focused above the keyboard
     When I press Escape
     Then the History screen is shown
-    And the canvas still uses the keyboard viewport of <visible> pixels at offset 32
+    And the game canvas is <visible> pixels tall at offset 32
     When the simulated software keyboard closes
     Then the canvas fills the normal viewport
     When I tap the History search field
     And the simulated software keyboard leaves 22 vertical pixels visible at offset 32
-    Then the browser History Search field remains focused above the keyboard
+    Then the game canvas is 22 pixels tall at offset 32
+    And the browser History Search field remains focused above the keyboard
     When I press Escape
     And I press Escape
     Then the Home screen is shown

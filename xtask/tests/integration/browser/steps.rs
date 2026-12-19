@@ -146,6 +146,15 @@ async fn restore_visual_viewport(world: &mut GameWorld) -> Result<()> {
     world.game().browser()?.restore_visual_viewport().await
 }
 
+#[when(expr = "the simulated safe area has a {int}-pixel top inset and a {int}-pixel bottom inset")]
+async fn simulate_safe_area(world: &mut GameWorld, top: u32, bottom: u32) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .simulate_safe_area(top, bottom)
+        .await
+}
+
 #[then(regex = r"^the browser (Seed|History Search) field remains focused above the keyboard$")]
 async fn see_visible_browser_input(world: &mut GameWorld, label: String) -> Result<()> {
     let id = if label == "Seed" {
@@ -160,8 +169,8 @@ async fn see_visible_browser_input(world: &mut GameWorld, label: String) -> Resu
         .await
 }
 
-#[then(expr = "the canvas still uses the keyboard viewport of {int} pixels at offset {int}")]
-async fn see_keyboard_viewport(world: &mut GameWorld, height: u32, top: u32) -> Result<()> {
+#[then(expr = "the game canvas is {int} pixels tall at offset {int}")]
+async fn see_canvas_bounds(world: &mut GameWorld, height: u32, top: u32) -> Result<()> {
     world
         .game()
         .browser()?

@@ -358,6 +358,28 @@ fn history_arrows_scroll_the_focused_action_into_view() {
 
 #[cfg_attr(not(target_family = "wasm"), test)]
 #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+fn idle_history_preserves_the_list_change_tick() {
+    let (mut app, _, list) = history_app();
+    app.update(); // Record the viewport size from the fixture.
+    let changed = app
+        .world()
+        .entity(list)
+        .get_ref::<HistoryList>()
+        .unwrap()
+        .last_changed();
+    app.update();
+    assert_eq!(
+        app.world()
+            .entity(list)
+            .get_ref::<HistoryList>()
+            .unwrap()
+            .last_changed(),
+        changed,
+    );
+}
+
+#[cfg_attr(not(target_family = "wasm"), test)]
+#[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
 fn history_wheel_and_touch_drag_scroll_without_activating_an_action() {
     let (mut app, window, list) = history_app();
     let world = app.world_mut();

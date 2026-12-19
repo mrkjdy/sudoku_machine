@@ -18,6 +18,7 @@ use web_sys::{
 const REGISTERED_INPUT: &str = "data-game-text-input";
 const VIEWPORT_HEIGHT: &str = "--keyboard-viewport-height";
 const VIEWPORT_TOP: &str = "--keyboard-viewport-top";
+const VIEWPORT_OFFSET: &str = "--keyboard-viewport-offset";
 
 pub(in crate::plugins) struct BrowserTextInput {
     pub element: HtmlInputElement,
@@ -152,6 +153,7 @@ pub(super) struct KeyboardViewport {
     host: HtmlElement,
     height: f64,
     top: f64,
+    offset: f64,
 }
 
 impl KeyboardViewport {
@@ -167,6 +169,7 @@ impl KeyboardViewport {
             host,
             height,
             top: viewport.page_top().max(0.0),
+            offset: viewport.offset_top().max(0.0),
         })
     }
 
@@ -174,6 +177,7 @@ impl KeyboardViewport {
         let style = self.host.style();
         style.set_property(VIEWPORT_HEIGHT, &format!("{}px", self.height))?;
         style.set_property(VIEWPORT_TOP, &format!("{}px", self.top))?;
+        style.set_property(VIEWPORT_OFFSET, &format!("{}px", self.offset))?;
         Ok(())
     }
 
@@ -181,6 +185,7 @@ impl KeyboardViewport {
         let style = self.host.style();
         style.remove_property(VIEWPORT_HEIGHT)?;
         style.remove_property(VIEWPORT_TOP)?;
+        style.remove_property(VIEWPORT_OFFSET)?;
         Ok(())
     }
 }
@@ -217,6 +222,7 @@ pub(super) fn sync_keyboard_viewport(applied: NonSendMut<Option<KeyboardViewport
                 previous.host != next.host
                     || previous.height != next.height
                     || previous.top != next.top
+                    || previous.offset != next.offset
             })
         }) {
             next.apply()?;

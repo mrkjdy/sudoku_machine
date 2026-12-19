@@ -447,7 +447,7 @@ impl GameBrowser {
                 vec![json!(height), json!(top)],
             )
             .await?;
-        self.wait_for_canvas_viewport(Some(height), top).await
+        Ok(())
     }
 
     pub(super) async fn restore_visual_viewport(&self) -> Result<()> {
@@ -457,7 +457,21 @@ impl GameBrowser {
                 vec![],
             )
             .await?;
-        self.wait_for_canvas_viewport(None, 0).await
+        Ok(())
+    }
+
+    pub(super) async fn simulate_safe_area(&self, top: u32, bottom: u32) -> Result<()> {
+        self.driver
+            .execute(
+                r#"
+                const style = document.documentElement.style;
+                style.setProperty('--safe-top', `${arguments[0]}px`);
+                style.setProperty('--safe-bottom', `${arguments[1]}px`);
+                "#,
+                vec![json!(top), json!(bottom)],
+            )
+            .await?;
+        Ok(())
     }
 
     pub(super) async fn wait_for_canvas_viewport(

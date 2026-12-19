@@ -1110,9 +1110,15 @@ fn scroll_to_focused_control(
     mut commands: Commands,
 ) {
     let (layout, mut list) = list.into_inner();
-    let resized = list.viewport_height != layout.size().y;
-    list.viewport_height = layout.size().y;
-    let requested = list.reveal.take();
+    let viewport_height = layout.size().y;
+    let resized = list.viewport_height != viewport_height;
+    if resized {
+        list.viewport_height = viewport_height;
+    }
+    let requested = list.reveal;
+    if requested.is_some() {
+        list.reveal = None;
+    }
     if let Some(entity) = focus
         .get()
         .filter(|&entity| resized || requested == Some(entity))
