@@ -7,10 +7,12 @@ Feature: Start a puzzle on a short screen
     Then Start is clipped in the New Puzzle form
     When I swipe up in the New Puzzle form
     Then Start is fully visible in the New Puzzle form
+    And Back is clipped in the New Puzzle form
     When I drag from Start in New Puzzle
     Then the New Puzzle screen is shown
     When I swipe up in the New Puzzle form
     Then Start is fully visible in the New Puzzle form
+    And Start reaches the top of the New Puzzle form
     When I tap Start in New Puzzle
     Then the Game screen is shown
 
@@ -33,7 +35,9 @@ Feature: Start a puzzle on a short screen
     Then the New Puzzle screen is shown
     When I tap Seed in New Puzzle
     Then the browser Seed field remains focused above the keyboard
-    When the simulated software keyboard leaves 125 vertical pixels visible
+    When the simulated software keyboard leaves 105 vertical pixels visible at offset 16
+    Then the browser Seed field remains focused above the keyboard
+    When the simulated software keyboard leaves 22 vertical pixels visible at offset 16
     Then the browser Seed field remains focused above the keyboard
     When I type "short-screen-seed"
     Then the seed field displays "short-screen-seed"

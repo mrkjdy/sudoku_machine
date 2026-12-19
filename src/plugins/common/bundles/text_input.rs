@@ -27,6 +27,10 @@ use crate::plugins::common::{
 pub(in crate::plugins) mod browser;
 
 pub fn text_input_plugin(app: &mut App) {
+    #[cfg(target_family = "wasm")]
+    app.init_non_send::<Option<browser::KeyboardViewport>>()
+        .add_systems(Last, browser::sync_keyboard_viewport);
+
     app.add_plugins((
         clipboard_plugin,
         crate::plugins::keyboard_navigation::keyboard_navigation_plugin,

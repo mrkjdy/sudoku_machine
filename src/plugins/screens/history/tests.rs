@@ -234,7 +234,7 @@ fn typing_filters_history_without_moving_focus_and_clearing_restores_the_list() 
     );
     assert_eq!(world.get::<Text>(status).unwrap().0, "No matching puzzles.");
     assert!(world.get::<HistoryList>(list).unwrap().cards.is_empty());
-    assert_eq!(world.get::<ScrollPosition>(list).unwrap().y, 0.0);
+    assert_eq!(world.get::<ScrollPosition>(list).unwrap().y, 50.0);
 
     press(&mut app, KeyCode::ArrowDown, Key::ArrowDown);
     assert_eq!(app.world().resource::<InputFocus>().get(), Some(clear));
@@ -459,10 +459,16 @@ fn show_cards(app: &mut App, cards: Vec<HistoryCardData>) {
         .run_system_once_with(
             |In(cards): In<Vec<HistoryCardData>>,
              mut commands: Commands,
-             list: Single<(Entity, &mut HistoryList)>,
+             list: Single<&mut HistoryList>,
+             card_container: Single<Entity, With<HistoryCards>>,
              focus: Res<InputFocus>| {
-                let (entity, mut list) = list.into_inner();
-                reconcile_cards(&mut commands, entity, &mut list, cards, focus.get());
+                reconcile_cards(
+                    &mut commands,
+                    *card_container,
+                    &mut list.into_inner(),
+                    cards,
+                    focus.get(),
+                );
             },
             cards,
         )
@@ -631,7 +637,9 @@ fn refreshing_and_reordering_cards_preserves_focus_and_playthrough_targets() {
     show_cards(&mut app, history_cards(&saved, Some(saved[2].clone()), ""));
     let world = app.world();
     assert_eq!(world.resource::<InputFocus>().get(), Some(copy));
-    assert_eq!(world.get::<Children>(list).unwrap()[0], container);
+    let cards = world.get::<ChildOf>(container).unwrap().parent();
+    assert!(world.get::<HistoryCards>(cards).is_some());
+    assert_eq!(world.get::<Children>(cards).unwrap()[0], container);
     assert!(matches!(
         world.get::<MenuTarget>(copy),
         Some(MenuTarget::HistoryAction(0))
@@ -779,7 +787,8 @@ fn history_metadata_and_actions_fit_at_narrow_widths_and_larger_text_sizes() {
         for input in [search, clear] {
             assert!(layout(input).size().x <= layout(list).size().x);
             assert!(layout(input).size().y >= 44.0);
-            assert!(position(input).y + layout(input).size().y / 2.0 <= top(list));
+            assert!(top(input) >= top(list));
+            assert!(position(input).y + layout(input).size().y / 2.0 <= top(card.container));
         }
         let right = |entity| position(entity).x + layout(entity).size().x / 2.0;
         assert!(layout(clear).size().x >= CLEAR_SEARCH_TARGET_SIZE);

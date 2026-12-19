@@ -29,7 +29,7 @@ use crate::{
             },
         },
         keyboard_navigation::MenuTarget,
-        nav::{NAV_BUTTON_HEIGHT, NAV_BUTTON_INSET, NAV_BUTTON_WIDTH},
+        nav::menu_header,
         puzzles::{ActiveGame, HistoryEntry, HistorySaves, PlaythroughPersistence},
     },
     puzzles::PlaythroughId,
@@ -77,9 +77,9 @@ pub(super) fn history_menu_plugin(app: &mut App) {
         )
         .add_systems(
             PostUpdate,
-            scroll_to_focused_action
+            scroll_to_focused_control
                 .after(InputFocusSystems::FocusChangeEvents)
-                .after(UiSystems::Layout)
+                .after(UiSystems::PostLayout)
                 .run_if(in_state(ScreenState::History)),
         );
 }
@@ -122,7 +122,11 @@ struct HistoryList {
     cards: Vec<HistoryCard>,
     query: String,
     reveal: Option<Entity>,
+    viewport_height: f32,
 }
+
+#[derive(Component, Clone, Default)]
+struct HistoryCards;
 
 #[derive(PartialEq, Eq)]
 struct HistoryCardData {
@@ -216,7 +220,6 @@ impl HistoryActionKind {
 }
 
 fn spawn_history(mut commands: Commands) {
-    let back_button_space = px(NAV_BUTTON_INSET + NAV_BUTTON_WIDTH + 4.0);
     let list = BundleScene(HistoryList::default);
     #[cfg(any(
         all(target_family = "wasm", feature = "browser-test-ui"),
@@ -228,68 +231,54 @@ fn spawn_history(mut commands: Commands) {
     };
     commands.spawn_scene(bsn! {
         ~{DespawnOnExit(ScreenState::History)}
+        @list
+        TouchScrollArea
+        Pickable::default()
         Node {
             width: percent(100.0),
             min_width: px(0.0),
             height: percent(100.0),
             align_items: AlignItems::Center,
             flex_direction: FlexDirection::Column,
-            padding: UiRect::vertical(px(NAV_BUTTON_INSET)),
-            row_gap: rem(0.65),
+            row_gap: rem(0.5),
+            overflow: Overflow::scroll_y(),
         }
+        on(reveal_focused_control)
         Children [
-            Node {
-                width: percent(100.0),
-                min_width: px(0.0),
-                min_height: px(NAV_BUTTON_HEIGHT),
-                flex_shrink: 0.0,
-                padding: UiRect::left(back_button_space),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-            }
-            Children [
-                Text("History")
-                TextFont { font_size: FontSize::Rem(1.6) }
-                TextLayout::new(Justify::Center, LineBreak::WordOrCharacter)
-                ThemedFontWeight::Bold
-                ThemedTextColor
-                Node {
-                    flex_shrink: 0.0,
-                    max_width: percent(100.0),
-                }
-                --
-                // Balance the Back button's space when the title fits.
-                Node { flex_basis: back_button_space }
-            ]
+            @menu_header("History")
             --
-            @history_search()
-            --
-            HistoryStatus
-            Text::default()
-            TextLayout::new(Justify::Center, LineBreak::WordOrCharacter)
-            ThemedFontWeight::Regular
-            ThemedTextColor
-            Node {
-                display: Display::None,
-                width: percent(92.0),
-                max_width: rem(34.0),
-                flex_shrink: 0.0,
-            }
-            --
-            @list
-            TouchScrollArea
-            Pickable::default()
             Node {
                 width: percent(92.0),
                 max_width: rem(34.0),
                 min_width: px(0.0),
-                min_height: px(0.0),
-                flex_basis: px(0.0),
-                flex_grow: 1.0,
+                flex_shrink: 0.0,
                 flex_direction: FlexDirection::Column,
                 row_gap: rem(0.5),
-                overflow: Overflow::scroll_y(),
+                padding: UiRect::bottom(rem(0.5)),
             }
+            Children [
+                @history_search()
+                --
+                HistoryStatus
+                Text::default()
+                TextLayout::new(Justify::Center, LineBreak::WordOrCharacter)
+                ThemedFontWeight::Regular
+                ThemedTextColor
+                Node {
+                    display: Display::None,
+                    width: percent(100.0),
+                    flex_shrink: 0.0,
+                }
+                --
+                HistoryCards
+                Node {
+                    width: percent(100.0),
+                    min_width: px(0.0),
+                    flex_shrink: 0.0,
+                    flex_direction: FlexDirection::Column,
+                    row_gap: rem(0.5),
+                }
+            ]
         ]
     });
 }
@@ -322,8 +311,7 @@ fn history_search() -> impl Scene {
     });
     bsn! {
         Node {
-            width: percent(92.0),
-            max_width: rem(34.0),
+            width: percent(100.0),
             flex_direction: FlexDirection::Column,
             flex_shrink: 0.0,
             row_gap: rem(0.25),
@@ -417,14 +405,15 @@ fn apply_search_edits(
 
 fn update_history(
     mut commands: Commands,
-    list: Single<(Entity, &mut HistoryList, &mut ScrollPosition)>,
-    search: Single<&EditableText, With<HistorySearch>>,
+    list: Single<(&mut HistoryList, &mut ScrollPosition)>,
+    card_container: Single<Entity, With<HistoryCards>>,
+    search: Single<(Entity, &EditableText), With<HistorySearch>>,
     status: Single<(&mut Text, &mut Node), With<HistoryStatus>>,
-    persistence: Option<Res<PlaythroughPersistence>>,
-    active: Option<Res<ActiveGame>>,
+    (persistence, active): (Option<Res<PlaythroughPersistence>>, Option<Res<ActiveGame>>),
     focus: Res<InputFocus>,
 ) {
-    let (entity, mut list, mut scroll) = list.into_inner();
+    let (mut list, mut scroll) = list.into_inner();
+    let (search_entity, search) = search.into_inner();
     let query = search.value();
     let query_changed = query != list.query.as_str();
     if !list.is_added()
@@ -436,7 +425,10 @@ fn update_history(
     }
     if query_changed {
         list.query = query.to_string();
-        scroll.y = 0.0;
+        if focus.get() != Some(search_entity) {
+            scroll.y = 0.0;
+            list.reveal = focus.get();
+        }
     }
 
     let saves = persistence.as_ref().map(|state| &state.history_saves);
@@ -476,7 +468,13 @@ fn update_history(
         };
     }
     if !list.cards.iter().map(|card| &card.data).eq(&cards) {
-        reconcile_cards(&mut commands, entity, &mut list, cards, focus.get());
+        reconcile_cards(
+            &mut commands,
+            *card_container,
+            &mut list,
+            cards,
+            focus.get(),
+        );
     }
 }
 
@@ -631,7 +629,6 @@ impl HistoryCard {
             ))
             .apply_scene(copy_button(history_seed_button(&data, index)))
             .observe(click_action)
-            .observe(reveal_focused_action)
             .id();
         #[cfg(any(
             all(target_family = "wasm", feature = "browser-test-ui"),
@@ -954,7 +951,6 @@ impl HistoryButton {
         let entity = button
             .observe(click_action)
             .observe(activate_action)
-            .observe(reveal_focused_action)
             .add_children(&[text, name])
             .id();
         let button = Self {
@@ -1100,26 +1096,28 @@ fn activate_action(
     }
 }
 
-fn reveal_focused_action(focus: On<FocusGained>, list: Single<&mut HistoryList>) {
+fn reveal_focused_control(focus: On<FocusGained>, mut list: Query<&mut HistoryList>) {
     if focus.cause == FocusCause::Navigated {
-        list.into_inner().reveal = Some(focus.entity);
+        if let Ok(mut list) = list.get_mut(focus.entity) {
+            list.reveal = Some(focus.original_event_target());
+        }
     }
 }
 
-fn scroll_to_focused_action(
-    list: Single<&mut HistoryList>,
+fn scroll_to_focused_control(
+    list: Single<(&ComputedNode, &mut HistoryList)>,
     focus: Res<InputFocus>,
     mut commands: Commands,
 ) {
-    let mut list = list.into_inner();
-    if list.reveal.is_some() {
-        if let Some(entity) = list
-            .reveal
-            .take()
-            .filter(|&entity| focus.get() == Some(entity))
-        {
-            commands.trigger(ScrollIntoView { entity });
-        }
+    let (layout, mut list) = list.into_inner();
+    let resized = list.viewport_height != layout.size().y;
+    list.viewport_height = layout.size().y;
+    let requested = list.reveal.take();
+    if let Some(entity) = focus
+        .get()
+        .filter(|&entity| resized || requested == Some(entity))
+    {
+        commands.trigger(ScrollIntoView { entity });
     }
 }
 
