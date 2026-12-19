@@ -69,6 +69,22 @@ async fn touch_new_puzzle_control(
         .await
 }
 
+#[when(regex = r"^I (tap at|drag away from and back to|hold at) the start of the Seed text$")]
+async fn touch_seed_text(world: &mut GameWorld, gesture: String) -> Result<()> {
+    world.game().browser()?.touch_seed_text(&gesture).await
+}
+
+#[then(
+    regex = r"^the Seed touch (places the caret and prevents the browser default|leaves caret placement to the browser)$"
+)]
+async fn see_seed_touch_result(world: &mut GameWorld, outcome: String) -> Result<()> {
+    world
+        .game()
+        .browser()?
+        .wait_for_seed_touch_result(outcome == "places the caret and prevents the browser default")
+        .await
+}
+
 #[then(regex = r"^(Back|Start|Seed) is (fully visible|clipped) in the New Puzzle form$")]
 async fn see_new_puzzle_control_fit(
     world: &mut GameWorld,
