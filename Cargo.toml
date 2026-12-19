@@ -55,9 +55,10 @@ tempfile = "3"
 bevy_remote = { version = "0.20", default-features = false, optional = true }
 getrandom = { version = "0.4", features = ["wasm_js"] }
 js-sys = { version = "0.3", optional = true }
+parley = { version = "0.11", default-features = false }
 rexie = "0.6.2"
 wasm-bindgen = "0.2"
-web-sys = { version = "0.3", features = ["Clipboard", "CssStyleDeclaration", "Document", "DomRect", "Element", "Event", "HtmlInputElement", "KeyboardEvent", "KeyboardEventInit", "MediaQueryList", "Navigator", "Node", "PointerEvent", "VisualViewport", "Window", "console"] }
+web-sys = { version = "0.3", features = ["Clipboard", "CssStyleDeclaration", "Document", "DomRect", "Element", "Event", "HtmlInputElement", "KeyboardEvent", "KeyboardEventInit", "MediaQueryList", "Navigator", "Node", "PointerEvent", "Touch", "TouchEvent", "TouchList", "VisualViewport", "Window", "console"] }
 wasm-bindgen-futures = "0.4"
 
 [target.'cfg(target_family = "wasm")'.dev-dependencies]

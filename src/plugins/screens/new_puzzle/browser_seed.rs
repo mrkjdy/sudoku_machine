@@ -10,7 +10,7 @@ use web_sys::{Element, KeyboardEvent};
 
 use crate::plugins::common::bundles::{
     dropdown::DropdownList,
-    text_input::browser::{control_bounds, touch_primary, BrowserTextInput},
+    text_input::browser::{control_bounds, touch_primary, BrowserTextInput, TextInputPosition},
 };
 
 use super::{NewPuzzleForm, SeedTextInput};
@@ -117,7 +117,7 @@ fn sync_seed_input(
         let (form, form_transform) = form.into_inner();
         browser.input.sync(seed)?;
         // The open type menu is drawn above the seed field.
-        let bounds = if dropdown.is_some_and(|visibility| **visibility != Visibility::Hidden) {
+        let position = if dropdown.is_some_and(|visibility| **visibility != Visibility::Hidden) {
             None
         } else {
             control_bounds(&browser.canvas, window, node, transform)
@@ -127,10 +127,9 @@ fn sync_seed_input(
                     form,
                     form_transform,
                 ))
-                .map(|(input, viewport)| input.intersect(viewport))
-                .filter(|bounds| !bounds.is_empty())
+                .and_then(|(input, viewport)| TextInputPosition::new(input, viewport, node))
         };
-        browser.input.position(bounds)
+        browser.input.position(position, seed)
     })();
     if let Err(error) = result {
         *browser = None;

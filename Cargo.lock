@@ -6620,6 +6620,7 @@ dependencies = [
  "indoc",
  "js-sys",
  "num_enum",
+ "parley",
  "rand",
  "rand_seeder",
  "resvg",
