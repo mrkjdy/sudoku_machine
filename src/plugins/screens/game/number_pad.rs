@@ -23,6 +23,7 @@ use crate::{
 use super::PuzzleInfoDialog;
 
 pub(super) const PAD_LABEL: &str = "Number pad";
+pub(super) const ERASE_LABEL: &str = "Erase cell";
 pub(super) const MODE_LABEL: &str = "Mark candidates";
 pub(super) const MODE_DESCRIPTION: &str = "Press Space on the board to switch entry modes.";
 const WIDE_COLUMNS: u16 = 5;
@@ -49,9 +50,6 @@ pub(super) struct NumberPad;
 
 #[derive(Component)]
 pub(super) struct DigitLabel(PadMode);
-
-#[derive(Component)]
-pub(super) struct EraseLabel;
 
 #[derive(Component)]
 pub(super) struct ModeButton;
@@ -141,16 +139,10 @@ impl PadMode {
         cell: Entity,
         value: CellValue,
     ) -> bool {
-        match self {
-            Self::Digits => entries.apply(cell, value),
-            Self::Candidates => entries.edit_candidates(cell, value),
-        }
-    }
-
-    pub(super) fn erase_label(self) -> &'static str {
-        match self {
-            Self::Digits => "Erase digit",
-            Self::Candidates => "Erase candidates",
+        match (value, self) {
+            (None, _) => entries.clear(cell),
+            (Some(digit), Self::Digits) => entries.place_digit(cell, digit),
+            (Some(digit), Self::Candidates) => entries.toggle_candidate(cell, digit),
         }
     }
 }
@@ -258,7 +250,7 @@ pub(super) fn spawn(commands: &mut Commands, parent: Entity) {
                         ..default()
                     },
                 ));
-                parent.spawn((EraseLabel, icon_label(PadMode::Digits.erase_label())));
+                parent.spawn(icon_label(ERASE_LABEL));
             }
             NumberPadKey::ToggleMode => unreachable!("the mode toggle sits above the keypad"),
         });
@@ -380,17 +372,10 @@ pub(super) fn sync_enabled(
 pub(super) fn sync_mode(
     mode: Res<PadMode>,
     theme: Option<Res<Theme>>,
-    mut erase: Query<&mut Text, With<EraseLabel>>,
     mut toggles: Query<&mut AccessibilityNode, With<ModeButton>>,
     mut icons: Query<(&ModeIcon, &mut BackgroundColor)>,
     mut labels: Query<(&DigitLabel, &mut Visibility)>,
 ) {
-    for mut label in &mut erase {
-        let name = mode.erase_label();
-        if label.0 != name {
-            label.0 = name.to_owned();
-        }
-    }
     let pressed = if *mode == PadMode::Candidates {
         Toggled::True
     } else {

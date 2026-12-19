@@ -1023,7 +1023,7 @@ impl GameBrowser {
             .await?;
         let expected: Vec<_> = (1..=9)
             .map(|digit| digit.to_string())
-            .chain(["Erase digit".to_owned()])
+            .chain(["Erase cell".to_owned()])
             .map(|label| json!([label, enabled]))
             .collect();
         wait_for_ui(

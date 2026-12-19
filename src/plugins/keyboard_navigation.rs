@@ -663,7 +663,7 @@ fn route_key(
             .and_then(|board| board.last_focused_cell);
         if let Some(cell) = controls
             .game
-            .edit_cell(current.or(last), event)
+            .edit_cell(current, last, event)
             .filter(|_| current.is_none())
         {
             focus.set(cell, FocusCause::Navigated);
@@ -776,7 +776,12 @@ impl GameNavigation<'_, '_> {
             .find_map(|(button, pad_key)| (*pad_key == key).then_some(button))
     }
 
-    fn edit_cell(&mut self, cell: Option<Entity>, event: &KeyboardInput) -> Option<Entity> {
+    fn edit_cell(
+        &mut self,
+        current: Option<Entity>,
+        last_cell: Option<Entity>,
+        event: &KeyboardInput,
+    ) -> Option<Entity> {
         let (key, value) = match &event.logical_key {
             Key::Character(text) => {
                 let mut chars = text.chars();
@@ -799,6 +804,11 @@ impl GameNavigation<'_, '_> {
         if mode == PadMode::Candidates && event.repeat && value.is_some() {
             return None;
         }
+        let cell = if value.is_some() {
+            current.or(last_cell)
+        } else {
+            current
+        };
         cell.filter(|&cell| mode.edit(&mut self.entries, cell, value))
     }
 

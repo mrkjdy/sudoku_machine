@@ -232,7 +232,7 @@ async fn see_pad_mode(world: &mut GameWorld, state: String) -> Result<()> {
         .await
 }
 
-#[when(regex = r"^I activate (\d|Erase digit|Mark candidates) from the accessible number pad$")]
+#[when(regex = r"^I activate (\d|Erase cell|Mark candidates) from the accessible number pad$")]
 async fn activate_accessible_pad_key(world: &mut GameWorld, label: String) -> Result<()> {
     world
         .game()
@@ -374,7 +374,7 @@ async fn checkpoint(world: &mut GameWorld) -> Result<()> {
     world.game().browser()?.capture_checkpoint().await
 }
 
-#[when(regex = r"^I press (Arrow Down|Arrow Up|Arrow Right|Delete|Enter|Space|Tab)$")]
+#[when(regex = r"^I press (Arrow Down|Arrow Up|Arrow Right|Backspace|Delete|Enter|Space|Tab)$")]
 async fn press_game_key(world: &mut GameWorld, key: String) -> Result<()> {
     world.game().browser()?.send_keys(game_key(&key)?).await
 }
@@ -425,6 +425,7 @@ fn game_key(key: &str) -> Result<Key> {
         "Arrow Down" => Ok(Key::Down),
         "Arrow Up" => Ok(Key::Up),
         "Arrow Right" => Ok(Key::Right),
+        "Backspace" => Ok(Key::Backspace),
         "Delete" => Ok(Key::Delete),
         "Enter" => Ok(Key::Enter),
         "Space" => Ok(Key::Space),

@@ -25,7 +25,7 @@ Feature: Expose the Sudoku board to assistive technology
     Then the browser exposes the focused editable cell as "Row 1, column 2, Empty"
     When I activate 4 from the accessible number pad
     Then the browser exposes the focused editable cell as "Row 1, column 2, 4"
-    When I activate Erase digit from the accessible number pad
+    When I activate Erase cell from the accessible number pad
     Then the browser exposes the focused editable cell as "Row 1, column 2, Empty"
     When I press Arrow Right
     Then the browser exposes the focused editable cell as "Row 1, column 3, Empty"
@@ -35,7 +35,7 @@ Feature: Expose the Sudoku board to assistive technology
     Then the browser exposes the focused editable cell as "Row 1, column 3, Empty"
 
   @browser
-  Scenario: Mark candidates with touch and restore them after reopening
+  Scenario: Mark, restore, and erase candidates with touch and keyboard
     Given the New Puzzle screen is open
     When I resize the browser viewport to 320 by 568
     And I enter the seed "test"
@@ -58,32 +58,50 @@ Feature: Expose the Sudoku board to assistive technology
     And the browser exposes the focused editable cell as "Row 1, column 2, Candidates 2, 6, 9"
     When I tap 6 on the number pad
     Then the browser exposes the focused editable cell as "Row 1, column 2, Candidates 2, 9"
-    When I tap the number pad mode toggle
-    And I tap backspace on the number pad
-    Then the browser exposes the focused editable cell as "Row 1, column 2, Candidates 2, 9"
     When I choose Pause
-    And I close and reopen the game
+    Then the Home screen is shown
+    When I close and reopen the game
     And I choose Continue
     Then the browser exposes the Mark candidates toggle as released
     When I tap row 1, column 2
     Then the browser exposes the focused editable cell as "Row 1, column 2, Candidates 2, 9"
-    When I activate Mark candidates from the accessible number pad
-    Then the browser exposes the Mark candidates toggle as pressed
-    When I press Delete
+    When I tap backspace on the number pad
     Then the browser exposes the focused editable cell as "Row 1, column 2, Empty"
+    And the browser exposes the Mark candidates toggle as released
+    When I tap row 1, column 3
+    And I tap 6 on the number pad
+    Then the browser exposes the focused editable cell as "Row 1, column 3, 6"
+    When I activate Mark candidates from the accessible number pad
+    And I activate Erase cell from the accessible number pad
+    Then the browser exposes the Mark candidates toggle as pressed
+    And the browser exposes the focused editable cell as "Row 1, column 3, Empty"
     When I press Space
     And I tap 6 on the number pad
-    Then the browser exposes the focused editable cell as "Row 1, column 2, 6"
+    Then the browser exposes the focused editable cell as "Row 1, column 3, 6"
     When I press Space
     Then the browser exposes the Mark candidates toggle as pressed
     When I tap 7 on the number pad
-    Then the browser exposes the focused editable cell as "Row 1, column 2, Candidates 7"
+    And I tap 9 on the number pad
+    Then the browser exposes the focused editable cell as "Row 1, column 3, Candidates 7, 9"
+    When I press Backspace
+    Then the browser exposes the focused editable cell as "Row 1, column 3, Empty"
+    And the browser exposes the Mark candidates toggle as pressed
     When I press Space
     And I type "6"
-    Then the browser exposes the focused editable cell as "Row 1, column 2, 6"
+    Then the browser exposes the focused editable cell as "Row 1, column 3, 6"
     When I press Space
     And I press Delete
+    Then the browser exposes the focused editable cell as "Row 1, column 3, Empty"
+    And the browser exposes the Mark candidates toggle as pressed
+    When I choose Pause
+    Then the Home screen is shown
+    When I close and reopen the game
+    And I choose Continue
+    Then the Game screen is shown
+    When I tap row 1, column 2
     Then the browser exposes the focused editable cell as "Row 1, column 2, Empty"
+    When I tap row 1, column 3
+    Then the browser exposes the focused editable cell as "Row 1, column 3, Empty"
 
   @browser
   Scenario: Navigate and edit the accessible Sudoku grid
