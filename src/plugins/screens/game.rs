@@ -140,6 +140,7 @@ pub fn game_plugin(app: &mut App) {
                 number_pad::sync_enabled.run_if(in_state(ScreenState::Game)),
                 number_pad::sync_mode.run_if(in_state(ScreenState::Game)),
                 fit_classic_digits
+                    .pipe(number_pad::fit_digits)
                     .after(sync_puzzle_cell_values)
                     .run_if(in_state(ScreenState::Game)),
                 game_timer_system
@@ -336,7 +337,6 @@ fn layout_play_area(
     board: Query<Entity, With<ClassicBoard>>,
     pad: Query<Entity, With<number_pad::NumberPad>>,
     mut styles: Query<&mut Node>,
-    mut pad_digits: Query<(&number_pad::DigitLabel, &mut TextFont)>,
 ) {
     let (Ok((header_node, header_parent)), Ok((area, area_node)), Ok(controls), Ok(board), Ok(pad)) = (
         header.single(),
@@ -398,12 +398,6 @@ fn layout_play_area(
     }
     if let Ok(mut style) = styles.get_mut(pad) {
         pad_layout.apply(&mut style);
-    }
-    for (label, mut font) in &mut pad_digits {
-        let size = pad_layout.font_size(label);
-        if font.font_size != size {
-            font.font_size = size;
-        }
     }
 }
 

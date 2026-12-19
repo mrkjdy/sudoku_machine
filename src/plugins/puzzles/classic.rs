@@ -9,9 +9,9 @@ use bevy::{
 use crate::{
     plugins::common::{
         bundles::puzzle_cell::{
-            puzzle_cell_bundle, CandidateDigit, PuzzleCell, PuzzleCellBundleOptions,
-            PuzzleCellPosition, PuzzleCellValue, CANDIDATE_INSET, CANDIDATE_LINE_HEIGHT,
-            PUZZLE_BOARD_LABEL,
+            candidate_font_fit, logical_content_size, puzzle_cell_bundle, CandidateDigit,
+            PuzzleCell, PuzzleCellBundleOptions, PuzzleCellPosition, PuzzleCellValue,
+            CANDIDATE_INSET, PUZZLE_BOARD_LABEL,
         },
         theme::node::{
             ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect,
@@ -160,43 +160,42 @@ type CellDigits<'w, 's> = Query<
     Or<(With<PuzzleCellValue>, With<CandidateDigit>)>,
 >;
 
+pub(in crate::plugins) struct ClassicDigitSizes {
+    pub(in crate::plugins) placed: f32,
+    pub(in crate::plugins) candidate: f32,
+}
+
 pub(in crate::plugins) fn fit_classic_digits(
     cells: Query<&ComputedNode, With<PuzzleCell>>,
     mut values: CellDigits,
     rem_size: Option<Res<RemSize>>,
-) {
-    let Some(cell_side) = cells
+) -> Option<ClassicDigitSizes> {
+    let cell_side = cells
         .iter()
         .filter(|cell| !cell.is_empty())
-        .map(|cell| {
-            let inset = cell.content_inset();
-            let inner_size = cell.size() - inset.min_inset - inset.max_inset;
-            inner_size.min_element() * cell.inverse_scale_factor()
-        })
-        .reduce(f32::min)
-    else {
-        return;
-    };
+        .map(|cell| logical_content_size(cell).min_element())
+        .reduce(f32::min)?;
 
     let rem_size = rem_size.map_or(DEFAULT_REM_SIZE_PX, |size| size.0);
     // Keep the font uniform across cells and leave room for the 1.2em line height.
-    let fit = (cell_side * 0.75).floor().max(1.0);
-    let font_size = if fit < DIGIT_SIZE_REM * rem_size {
-        FontSize::Px(fit)
-    } else {
-        FontSize::Rem(DIGIT_SIZE_REM)
-    };
-    let candidate_size = FontSize::Px(
-        ((cell_side - 2.0 * CANDIDATE_INSET) / (3.0 * CANDIDATE_LINE_HEIGHT))
+    let sizes = ClassicDigitSizes {
+        placed: (cell_side * 0.75)
             .floor()
-            .clamp(1.0, rem_size),
-    );
+            .max(1.0)
+            .min(DIGIT_SIZE_REM * rem_size),
+        candidate: candidate_font_fit(cell_side - 2.0 * CANDIDATE_INSET).clamp(1.0, rem_size),
+    };
     for (mut font, candidate) in &mut values {
-        let size = if candidate { candidate_size } else { font_size };
+        let size = FontSize::Px(if candidate {
+            sizes.candidate
+        } else {
+            sizes.placed
+        });
         if font.font_size != size {
             font.font_size = size;
         }
     }
+    Some(sizes)
 }
 
 #[cfg(test)]
@@ -208,7 +207,7 @@ mod tests {
         for scale in [1.0_f32, 2.0] {
             let mut app = App::new();
             app.insert_resource(RemSize(25.0))
-                .add_systems(Update, fit_classic_digits);
+                .add_systems(Update, fit_classic_digits.map(drop));
 
             // Give the smaller cell a 2px border per side. Its usable width
             // starts just below the 60 logical pixels needed for 1.8rem text.
@@ -232,7 +231,7 @@ mod tests {
                 world.spawn(PuzzleCellValue).id(),
             ];
 
-            for (width, expected) in [(63.0, FontSize::Px(44.0)), (64.0, FontSize::Rem(1.8))] {
+            for (width, expected) in [(63.0, FontSize::Px(44.0)), (64.0, FontSize::Px(45.0))] {
                 app.world_mut()
                     .get_mut::<ComputedNode>(small_cell)
                     .unwrap()

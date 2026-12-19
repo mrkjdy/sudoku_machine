@@ -1,21 +1,27 @@
 use accesskit::{Node as AccessKitNode, Role, Toggled};
 use bevy::{
     a11y::AccessibilityNode, input_focus::InputFocus, picking::Pickable, prelude::*,
-    ui::InteractionDisabled, ui_widgets::Activate,
+    text::LineHeight, ui::InteractionDisabled, ui_widgets::Activate,
 };
 
 use crate::{
-    plugins::common::{
-        bundles::puzzle_cell::{candidate_grid_node, candidate_slot, CellEntries, PuzzleCellKind},
-        svg::{icon_label, SvgIcon},
-        theme::{
-            button::ThemedButton,
-            node::{
-                ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect,
+    plugins::{
+        common::{
+            bundles::puzzle_cell::{
+                candidate_font_fit, candidate_grid_node, candidate_slot, logical_content_size,
+                CellEntries, PuzzleCellKind, CANDIDATE_LINE_HEIGHT,
             },
-            text::{ThemedFontWeight, ThemedTextColor},
-            Theme,
+            svg::{icon_label, SvgIcon},
+            theme::{
+                button::ThemedButton,
+                node::{
+                    ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect,
+                },
+                text::{ThemedFontWeight, ThemedTextColor},
+                Theme,
+            },
         },
+        puzzles::classic::ClassicDigitSizes,
     },
     puzzles::{classic::grid::NUM_COLS, CellValue},
 };
@@ -35,7 +41,9 @@ pub(super) const MODE_ROW_HEIGHT: f32 = MODE_HEIGHT + KEY_GAP;
 const MIN_KEY_WIDTH: f32 = 48.0;
 const MIN_KEY_HEIGHT: f32 = 44.0;
 const KEY_GAP: f32 = 6.0;
-const DIGIT_FONT_SIZE: f32 = 16.0;
+const PEN_LINE_HEIGHT: f32 = 1.2;
+const MIN_PEN_FONT_SIZE: f32 = 12.0;
+const MIN_CANDIDATE_FONT_SIZE: f32 = 10.0;
 pub(super) const COMPACT_WIDTH: f32 =
     MIN_KEY_WIDTH * WIDE_COLUMNS as f32 + (WIDE_COLUMNS - 1) as f32 * KEY_GAP;
 pub(super) const COMPACT_HEIGHT: f32 = minimum_height(false);
@@ -59,19 +67,11 @@ pub(super) struct ModeIcon(PadMode);
 
 pub(super) struct PadLayout {
     pub(super) size: Vec2,
-    font_size: f32,
     columns: u16,
     rows: u16,
 }
 
 impl PadLayout {
-    pub(super) fn font_size(&self, label: &DigitLabel) -> FontSize {
-        FontSize::Px(match label.0 {
-            PadMode::Digits => self.font_size,
-            PadMode::Candidates => (self.font_size * 0.65).round(),
-        })
-    }
-
     pub(super) fn apply(&self, style: &mut Mut<Node>) {
         let width = px(self.size.x);
         let height = px(self.size.y);
@@ -105,9 +105,47 @@ pub(super) fn fit(board_side: f32, available: Vec2, narrow: bool) -> PadLayout {
             (key_width * columns as f32 + column_gaps).min(available.x.max(0.0)),
             key_height * rows as f32 + row_gaps,
         ),
-        font_size: (DIGIT_FONT_SIZE * key_height / MIN_KEY_HEIGHT).round(),
         columns,
         rows,
+    }
+}
+
+pub(super) fn fit_digits(
+    In(board_sizes): In<Option<ClassicDigitSizes>>,
+    keys: Query<(&NumberPadKey, &ComputedNode)>,
+    mut labels: Query<(&DigitLabel, &mut TextFont)>,
+) {
+    let Some(board_sizes) = board_sizes else {
+        return;
+    };
+    let Some(key_size) = keys
+        .iter()
+        .filter(|(key, node)| matches!(key, NumberPadKey::Digit(_)) && !node.is_empty())
+        .map(|(_, node)| logical_content_size(node))
+        .reduce(Vec2::min)
+    else {
+        return;
+    };
+
+    // A short board can have tiny digits even when its touch targets have room.
+    let pen_fit = key_size.x.min(key_size.y / PEN_LINE_HEIGHT).floor();
+    let pen = FontSize::Px(board_sizes.placed.min(pen_fit).max(MIN_PEN_FONT_SIZE));
+    let pencil_fit = candidate_font_fit(key_size.min_element());
+    let pencil = FontSize::Px(
+        board_sizes
+            .candidate
+            .min(pencil_fit)
+            .max(MIN_CANDIDATE_FONT_SIZE),
+    );
+
+    for (label, mut font) in &mut labels {
+        let size = match label.0 {
+            PadMode::Digits => pen,
+            PadMode::Candidates => pencil,
+        };
+        if font.font_size != size {
+            font.font_size = size;
+        }
     }
 }
 
@@ -218,7 +256,8 @@ pub(super) fn spawn(commands: &mut Commands, parent: Entity) {
                 parent.spawn((
                     DigitLabel(PadMode::Candidates),
                     Text::new(digit.to_string()),
-                    TextFont::from_font_size(10.0),
+                    TextFont::from_font_size(MIN_CANDIDATE_FONT_SIZE),
+                    LineHeight::RelativeToFont(CANDIDATE_LINE_HEIGHT),
                     ThemedFontWeight::Bold,
                     ThemedTextColor,
                     Pickable::IGNORE,
@@ -228,7 +267,7 @@ pub(super) fn spawn(commands: &mut Commands, parent: Entity) {
                 parent.spawn((
                     DigitLabel(PadMode::Digits),
                     Text::new(digit.to_string()),
-                    TextFont::from_font_size(DIGIT_FONT_SIZE),
+                    LineHeight::RelativeToFont(PEN_LINE_HEIGHT),
                     ThemedFontWeight::Bold,
                     ThemedTextColor,
                     Pickable::IGNORE,
@@ -427,5 +466,56 @@ fn activate(
     };
     if let Some(cell) = focus.get() {
         mode.edit(&mut entries, cell, value);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugins::{
+        common::bundles::puzzle_cell::{PuzzleCell, PuzzleCellValue},
+        puzzles::classic::fit_classic_digits,
+    };
+
+    #[test]
+    fn labels_follow_the_board_until_key_fit_or_legibility_limits() {
+        let mut app = App::new();
+        app.add_systems(Update, fit_classic_digits.pipe(fit_digits));
+        let world = app.world_mut();
+        let cell = world.spawn(PuzzleCell).id();
+        let value = world.spawn(PuzzleCellValue).id();
+        let key = world
+            .spawn((NumberPadKey::Digit(1), ComputedNode::default()))
+            .id();
+        let pen = world
+            .spawn((DigitLabel(PadMode::Digits), TextFont::default()))
+            .id();
+        let pencil = world
+            .spawn((DigitLabel(PadMode::Candidates), TextFont::default()))
+            .id();
+
+        // Sizes are the logical content boxes, after padding and borders.
+        for (cell_side, key_size, placed, pen_size, pencil_size) in [
+            (68.0, Vec2::splat(62.0), 36.0, 36.0, 20.0),
+            (34.0, Vec2::new(38.0, 34.0), 25.0, 25.0, 11.0),
+            (22.0, Vec2::new(38.0, 34.0), 16.0, 16.0, 10.0),
+            (5.0, Vec2::new(38.0, 34.0), 3.0, 12.0, 10.0),
+            (68.0, Vec2::new(38.0, 34.0), 36.0, 28.0, 14.0),
+            (68.0, Vec2::splat(62.0), 36.0, 36.0, 20.0),
+        ] {
+            let world = app.world_mut();
+            world.get_mut::<ComputedNode>(cell).unwrap().size = Vec2::splat(cell_side);
+            world.get_mut::<ComputedNode>(key).unwrap().size = key_size;
+            app.update();
+
+            for (entity, expected) in [(value, placed), (pen, pen_size), (pencil, pencil_size)] {
+                let font = app.world().get::<TextFont>(entity).unwrap();
+                assert_eq!(
+                    font.font_size,
+                    FontSize::Px(expected),
+                    "cell {cell_side}, key {key_size}"
+                );
+            }
+        }
     }
 }
