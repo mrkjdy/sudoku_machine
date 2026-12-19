@@ -1,7 +1,4 @@
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{cell::RefCell, rc::Rc};
 
 use bevy::{
     input_focus::{FocusCause, InputFocus},
@@ -22,10 +19,22 @@ const VIEWPORT_OFFSET: &str = "--keyboard-viewport-offset";
 
 pub(in crate::plugins) struct BrowserTextInput {
     pub element: HtmlInputElement,
-    focus_requested: Rc<Cell<bool>>,
-    pending_edit: Rc<RefCell<Option<BrowserEdit>>>,
+    pending: Rc<RefCell<PendingInput>>,
     _on_focus: Closure<dyn FnMut(Event)>,
     _on_blur: Closure<dyn FnMut(Event)>,
+}
+
+#[derive(Default)]
+struct PendingInput {
+    edit: Option<BrowserEdit>,
+    focus: Option<BrowserFocusChange>,
+    forwarding_navigation: bool,
+}
+
+#[derive(PartialEq)]
+enum BrowserFocusChange {
+    Gained,
+    Lost,
 }
 
 impl BrowserTextInput {
@@ -47,26 +56,30 @@ impl BrowserTextInput {
         element.set_attribute("autocapitalize", "off")?;
         element.set_attribute("spellcheck", "false")?;
 
-        let focus_requested = Rc::new(Cell::new(false));
+        let pending = Rc::new(RefCell::new(PendingInput::default()));
         let on_focus = {
-            let request = focus_requested.clone();
-            Closure::<dyn FnMut(Event)>::new(move |_| request.set(true))
+            let pending = pending.clone();
+            Closure::<dyn FnMut(Event)>::new(move |_| {
+                pending.borrow_mut().focus = Some(BrowserFocusChange::Gained);
+            })
         };
         element.add_event_listener_with_callback("focus", on_focus.as_ref().unchecked_ref())?;
-        let pending_edit = Rc::new(RefCell::new(None));
         let on_blur = {
-            let pending = pending_edit.clone();
+            let pending = pending.clone();
             let element = element.clone();
             Closure::<dyn FnMut(Event)>::new(move |_| {
-                *pending.borrow_mut() = Some(BrowserEdit::read(&element));
+                let mut pending = pending.borrow_mut();
+                if !pending.forwarding_navigation {
+                    pending.focus = Some(BrowserFocusChange::Lost);
+                }
+                pending.edit = Some(BrowserEdit::read(&element));
             })
         };
         element.add_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())?;
 
         Ok(Self {
             element,
-            focus_requested,
-            pending_edit,
+            pending,
             _on_focus: on_focus,
             _on_blur: on_blur,
         })
@@ -80,12 +93,26 @@ impl BrowserTextInput {
         fonts: &mut FontCx,
         layout: &mut LayoutCx,
     ) {
-        if self.focus_requested.replace(false) {
-            focus.set(entity, FocusCause::Navigated);
+        let dom_focused = has_dom_focus(&self.element);
+        let (focus_change, last_edit) = {
+            let mut pending = self.pending.borrow_mut();
+            (pending.focus.take(), pending.edit.take())
+        };
+        let bevy_focused = focus.get() == Some(entity);
+        let requested = focus_change == Some(BrowserFocusChange::Gained);
+        if (dom_focused || requested) && !bevy_focused {
+            // Restore focus without scrolling the field into view again during a swipe.
+            let cause = if requested {
+                FocusCause::Navigated
+            } else {
+                FocusCause::Auto
+            };
+            focus.set(entity, cause);
+        } else if !dom_focused && bevy_focused && focus_change == Some(BrowserFocusChange::Lost) {
+            focus.clear();
         }
-        let last_edit = self.pending_edit.take();
         // Selection-only edits have no input event. Read the final selection on blur as well.
-        if let Some(edit) = has_dom_focus(&self.element)
+        if let Some(edit) = dom_focused
             .then(|| BrowserEdit::read(&self.element))
             .or(last_edit)
         {
@@ -107,14 +134,31 @@ impl BrowserTextInput {
 
     pub fn clear_action(&self) -> impl Fn() + 'static {
         let input = self.element.clone();
-        let focus_requested = self.focus_requested.clone();
-        let pending = self.pending_edit.clone();
+        let pending = self.pending.clone();
         move || {
             input.set_value("");
             // Preserve the clear even if a browser declines to restore DOM focus.
-            *pending.borrow_mut() = Some(BrowserEdit::read(&input));
-            focus_requested.set(true);
+            {
+                let mut pending = pending.borrow_mut();
+                pending.edit = Some(BrowserEdit::read(&input));
+                pending.focus = Some(BrowserFocusChange::Gained);
+            }
             let _ = input.focus();
+        }
+    }
+
+    pub fn navigation_forwarder(
+        &self,
+        canvas: Element,
+    ) -> impl Fn(&KeyboardEvent) -> Result<(), JsValue> + 'static {
+        let pending = self.pending.clone();
+        move |event| {
+            // The canvas takes DOM focus to deliver the key. Bevy still needs the
+            // field's focus to route that key from the correct control.
+            pending.borrow_mut().forwarding_navigation = true;
+            let result = forward_navigation(&canvas, event);
+            pending.borrow_mut().forwarding_navigation = false;
+            result
         }
     }
 
@@ -195,19 +239,15 @@ pub(super) fn sync_keyboard_viewport(applied: NonSendMut<Option<KeyboardViewport
         return;
     };
     let applied = applied.into_inner();
-    let input = window
-        .document()
-        .and_then(|document| document.active_element())
-        .filter(|input| input.has_attribute(REGISTERED_INPUT))
-        .or_else(|| {
-            // Safari can blur the input before the keyboard finishes closing. Track the
-            // old field through that interval, but restore the canvas when its screen exits.
-            let previous = applied.as_ref()?;
-            previous
-                .input
-                .is_connected()
-                .then(|| previous.input.clone())
-        });
+    let input = active_text_input(&window).or_else(|| {
+        // Safari can blur the input before the keyboard finishes closing. Track the
+        // old field through that interval, but restore the canvas when its screen exits.
+        let previous = applied.as_ref()?;
+        previous
+            .input
+            .is_connected()
+            .then(|| previous.input.clone())
+    });
     let next = input.and_then(|input| KeyboardViewport::measure(&window, input));
 
     let result = (|| -> Result<(), JsValue> {
@@ -233,6 +273,13 @@ pub(super) fn sync_keyboard_viewport(applied: NonSendMut<Option<KeyboardViewport
         Ok(()) => *applied = next,
         Err(error) => warn!("Could not adjust the canvas for the software keyboard: {error:?}"),
     }
+}
+
+pub(in crate::plugins) fn active_text_input(window: &web_sys::Window) -> Option<Element> {
+    window
+        .document()?
+        .active_element()
+        .filter(|input| input.has_attribute(REGISTERED_INPUT))
 }
 
 pub(in crate::plugins) fn touch_primary() -> bool {
@@ -433,6 +480,66 @@ fn has_dom_focus(input: &HtmlInputElement) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn browser_input_syncs_focus_and_preserves_keyboard_navigation() {
+        let document = web_sys::window().unwrap().document().unwrap();
+        let body = document.body().unwrap();
+        let canvas = document.create_element("canvas").unwrap();
+        canvas.set_attribute("tabindex", "-1").unwrap();
+        body.append_child(&canvas).unwrap();
+
+        for (id, label, input_type) in [
+            ("new-puzzle-seed", "Seed", "text"),
+            ("history-search", "Search History", "search"),
+        ] {
+            let browser = BrowserTextInput::new(&document, id, label, input_type).unwrap();
+            body.append_child(&browser.element).unwrap();
+            let entity = World::new().spawn_empty().id();
+            let mut focus = InputFocus::default();
+            let mut input = EditableText::default();
+            let mut fonts = FontCx::default();
+            let mut layout = LayoutCx::default();
+            let mut accept = |input: &mut EditableText, focus: &mut InputFocus| {
+                browser.accept(entity, input, focus, &mut fonts, &mut layout);
+            };
+
+            browser.element.focus().unwrap();
+            accept(&mut input, &mut focus);
+            assert!(has_dom_focus(&browser.element), "{label}");
+            assert_eq!(focus.get(), Some(entity), "{label}");
+
+            // A swipe can clear Bevy focus while Safari keeps the HTML input active.
+            focus.clear();
+            accept(&mut input, &mut focus);
+            assert!(has_dom_focus(&browser.element), "{label}");
+            assert_eq!(focus.get(), Some(entity), "{label}");
+
+            browser.element.set_value("stone");
+            accept(&mut input, &mut focus);
+            assert_eq!(input.value(), "stone", "{label}");
+            assert_eq!(focus.get(), Some(entity), "{label}");
+
+            // An outside tap can blur the HTML input after Bevy has handled the press.
+            browser.element.set_value("stone-garden");
+            browser.element.blur().unwrap();
+            accept(&mut input, &mut focus);
+            assert!(!has_dom_focus(&browser.element), "{label}");
+            assert_eq!(focus.get(), None, "{label}");
+            assert_eq!(input.value(), "stone-garden", "{label}");
+
+            browser.element.focus().unwrap();
+            let init = KeyboardEventInit::new();
+            init.set_key("Escape");
+            let escape =
+                KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init).unwrap();
+            browser.navigation_forwarder(canvas.clone())(&escape).unwrap();
+            accept(&mut input, &mut focus);
+            assert_eq!(document.active_element().as_ref(), Some(&canvas), "{label}");
+            assert_eq!(focus.get(), Some(entity), "{label}");
+        }
+        canvas.remove();
+    }
 
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn browser_input_mirrors_backward_selection_and_caret_moves_without_an_edit() {

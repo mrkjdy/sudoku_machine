@@ -43,7 +43,7 @@ impl BrowserHistory {
         group.set_attribute("aria-label", "Saved playthroughs")?;
         let activate = Rc::new(Cell::new(None));
         let search = BrowserTextInput::new(document, "history-search", SEARCH_LABEL, "search")?;
-        let copy = BrowserCopy::new(canvas.clone(), search.element.clone())?;
+        let copy = BrowserCopy::new(canvas.clone(), &search)?;
         let direct_touch = touch_primary();
         let clear_search = {
             let clear_input = search.clear_action();

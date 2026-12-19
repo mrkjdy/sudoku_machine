@@ -10,7 +10,7 @@ use web_sys::{Element, KeyboardEvent};
 
 use crate::plugins::common::bundles::{
     dropdown::DropdownList,
-    text_input::browser::{control_bounds, forward_navigation, touch_primary, BrowserTextInput},
+    text_input::browser::{control_bounds, touch_primary, BrowserTextInput},
 };
 
 use super::{NewPuzzleForm, SeedTextInput};
@@ -41,7 +41,7 @@ impl BrowserSeed {
         };
         let input = BrowserTextInput::new(&document, "new-puzzle-seed", "Seed", "text")?;
         let on_navigation = {
-            let canvas = canvas.clone();
+            let forward_navigation = input.navigation_forwarder(canvas.clone());
             Closure::<dyn FnMut(KeyboardEvent)>::new(move |event: KeyboardEvent| {
                 if event.is_trusted()
                     && !event.is_composing()
@@ -51,7 +51,7 @@ impl BrowserSeed {
                     && !event.meta_key()
                     && matches!(event.key().as_str(), "ArrowUp" | "ArrowDown" | "Escape")
                 {
-                    if let Err(error) = forward_navigation(&canvas, &event) {
+                    if let Err(error) = forward_navigation(&event) {
                         warn!("Could not forward seed field navigation: {error:?}");
                     }
                 }

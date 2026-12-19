@@ -96,13 +96,20 @@ Feature: Resume and retry puzzles from History
 
   @browser
   Scenario: Touching Clear restores browser focus after leaving History search with the keyboard
-    Given the New Puzzle screen is open
+    Given the game is opened on a phone viewport of 390 by 844
+    When I choose New Puzzle
+    Then the New Puzzle screen is shown
     When I enter the seed "stone-garden"
     And I choose Start
     Then the Game screen is shown
     When I choose Pause
     And I choose History
     Then the History screen is shown
+    When I tap the History search field
+    And I drag from the Copy Seed button for History attempt 1
+    Then the browser and game keep focus on History Search
+    When I tap beside History Search
+    Then the browser and game lose focus on History Search
     When I tap the History search field
     And I type "missing"
     And I press Arrow Down

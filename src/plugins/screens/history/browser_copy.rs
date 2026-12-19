@@ -12,7 +12,7 @@ use web_sys::{Element, Event, HtmlInputElement, KeyboardEvent, PointerEvent};
 use crate::plugins::{
     common::{
         bundles::copy_button::{CopyButton, CopyFeedback},
-        bundles::text_input::browser::{control_bounds, forward_navigation},
+        bundles::text_input::browser::{control_bounds, BrowserTextInput},
         bundles::touch_scroll::is_drag,
         clipboard::ClipboardResource,
     },
@@ -87,8 +87,10 @@ struct Press {
 }
 
 impl BrowserCopy {
-    pub(super) fn new(canvas: Element, search: HtmlInputElement) -> Result<Self, JsValue> {
+    pub(super) fn new(canvas: Element, search: &BrowserTextInput) -> Result<Self, JsValue> {
         let window = web_sys::window().ok_or_else(|| JsValue::from_str("Window unavailable"))?;
+        let forward_navigation = search.navigation_forwarder(canvas.clone());
+        let search = search.element.clone();
         let state = Rc::new(RefCell::new(CopyState::default()));
         let pointer_state = state.clone();
         let pointer_canvas = canvas.clone();
@@ -122,7 +124,7 @@ impl BrowserCopy {
                     state.navigating |= pending_filter;
                     state.handle_key(&event);
                 }
-                if let Err(error) = forward_navigation(&canvas, &event) {
+                if let Err(error) = forward_navigation(&event) {
                     warn!("Could not forward History search navigation: {error:?}");
                 }
             }
