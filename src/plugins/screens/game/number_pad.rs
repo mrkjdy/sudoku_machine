@@ -13,7 +13,7 @@ use crate::{
             },
             svg::{icon_label, SvgIcon},
             theme::{
-                button::ThemedButton,
+                button::{NumberPadButton, ThemedButton},
                 node::{
                     ThemedBackgroundColor, ThemedBorderColor, ThemedBorderRadius, ThemedBorderRect,
                 },
@@ -228,29 +228,34 @@ pub(super) fn spawn(commands: &mut Commands, parent: Entity) {
         .map(NumberPadKey::Digit)
         .chain([NumberPadKey::Erase])
     {
-        let node = if matches!(key, NumberPadKey::Digit(_)) {
-            Node {
-                padding: UiRect::all(px(3.0)),
-                ..candidate_grid_node()
-            }
-        } else {
+        let erase = key == NumberPadKey::Erase;
+        let node = if erase {
             Node {
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
+                border_radius: BorderRadius::all(px(16.0)),
                 ..default()
+            }
+        } else {
+            Node {
+                padding: UiRect::all(px(3.0)),
+                ..candidate_grid_node()
             }
         };
         let mut button = commands.spawn((
             key,
             ChildOf(pad),
             ThemedButton,
+            NumberPadButton::new(erase),
             InteractionDisabled,
             ThemedBackgroundColor,
             ThemedBorderColor,
-            ThemedBorderRadius,
             ThemedBorderRect,
             node,
         ));
+        if !erase {
+            button.insert(ThemedBorderRadius);
+        }
         button.with_children(|parent| match key {
             NumberPadKey::Digit(digit) => {
                 parent.spawn((
@@ -447,13 +452,14 @@ pub(super) fn sync_mode(
 
 fn activate(
     event: On<Activate>,
-    keys: Query<&NumberPadKey>,
-    focus: Res<InputFocus>,
+    mut keys: Query<(&NumberPadKey, Option<&mut NumberPadButton>)>,
+    (focus, cells): (Res<InputFocus>, Query<&PuzzleCellKind>),
     dialog: Option<Res<PuzzleInfoDialog>>,
+    time: Res<Time<Real>>,
     mut mode: ResMut<PadMode>,
     mut entries: CellEntries,
 ) {
-    let (None, Ok(key)) = (dialog, keys.get(event.entity)) else {
+    let (None, Ok((key, feedback))) = (dialog, keys.get_mut(event.entity)) else {
         return;
     };
     let value: CellValue = match *key {
@@ -464,8 +470,14 @@ fn activate(
         NumberPadKey::Digit(digit) => Some(digit),
         NumberPadKey::Erase => None,
     };
-    if let Some(cell) = focus.get() {
+    if let Some(cell) = focus
+        .get()
+        .filter(|&cell| cells.get(cell) == Ok(&PuzzleCellKind::Editable))
+    {
         mode.edit(&mut entries, cell, value);
+        if let Some(mut feedback) = feedback {
+            feedback.flash(&time);
+        }
     }
 }
 
