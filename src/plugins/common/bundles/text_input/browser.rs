@@ -12,6 +12,10 @@ use web_sys::{
     Document, Element, Event, HtmlElement, HtmlInputElement, KeyboardEvent, KeyboardEventInit,
 };
 
+mod tap;
+pub(in crate::plugins) use tap::TextInputPosition;
+use tap::TouchCaret;
+
 const REGISTERED_INPUT: &str = "data-game-text-input";
 const VIEWPORT_HEIGHT: &str = "--keyboard-viewport-height";
 const VIEWPORT_TOP: &str = "--keyboard-viewport-top";
@@ -20,6 +24,7 @@ const VIEWPORT_OFFSET: &str = "--keyboard-viewport-offset";
 pub(in crate::plugins) struct BrowserTextInput {
     pub element: HtmlInputElement,
     pending: Rc<RefCell<PendingInput>>,
+    touch_caret: TouchCaret,
     _on_focus: Closure<dyn FnMut(Event)>,
     _on_blur: Closure<dyn FnMut(Event)>,
 }
@@ -76,10 +81,12 @@ impl BrowserTextInput {
             })
         };
         element.add_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())?;
+        let touch_caret = TouchCaret::new(&element)?;
 
         Ok(Self {
             element,
             pending,
+            touch_caret,
             _on_focus: on_focus,
             _on_blur: on_blur,
         })
@@ -162,8 +169,14 @@ impl BrowserTextInput {
         }
     }
 
-    pub fn position(&self, bounds: Option<Rect>) -> Result<(), JsValue> {
-        if let Some(bounds) = bounds {
+    pub fn position(
+        &self,
+        position: Option<TextInputPosition>,
+        editor: &EditableText,
+    ) -> Result<(), JsValue> {
+        let position = position.filter(|position| !position.bounds.is_empty());
+        self.touch_caret.sync(position, editor);
+        if let Some(TextInputPosition { bounds, .. }) = position {
             set_attribute(
                 &self.element,
                 "style",

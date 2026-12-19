@@ -12,7 +12,7 @@ use web_sys::{Element, Event, HtmlInputElement, KeyboardEvent, PointerEvent};
 use crate::plugins::{
     common::{
         bundles::copy_button::{CopyButton, CopyFeedback},
-        bundles::text_input::browser::{control_bounds, BrowserTextInput},
+        bundles::text_input::browser::{control_bounds, BrowserTextInput, TextInputPosition},
         bundles::touch_scroll::is_drag,
         clipboard::ClipboardResource,
     },
@@ -445,14 +445,18 @@ pub(super) fn sync_targets(
                 .iter()
                 .find(|control| control.menu == target && control.visible)?;
             control_bounds(&history.canvas, &window, &control.node, &control.transform)
-                .zip(viewport)
-                .map(|(bounds, viewport)| bounds.intersect(viewport))
-                .filter(|bounds| !bounds.is_empty())
+                .map(|bounds| (bounds, &control.node))
         };
-        if let Err(error) = history.position_inputs(
-            bounds(MenuTarget::HistorySearch),
-            bounds(MenuTarget::HistoryClearSearch),
-        ) {
+        let search_position = bounds(MenuTarget::HistorySearch)
+            .zip(viewport)
+            .and_then(|((bounds, node), viewport)| TextInputPosition::new(bounds, viewport, node));
+        let clear_bounds = bounds(MenuTarget::HistoryClearSearch)
+            .zip(viewport)
+            .map(|((bounds, _), viewport)| bounds.intersect(viewport))
+            .filter(|bounds| !bounds.is_empty());
+        if let Err(error) =
+            history.position_inputs(search_position, search.into_inner(), clear_bounds)
+        {
             warn!("Could not position History touch controls: {error:?}");
         }
     }

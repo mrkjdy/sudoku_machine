@@ -9,7 +9,7 @@ use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{Document, Element, Event};
 
 use crate::plugins::common::bundles::text_input::browser::{
-    position_touch_control, set_attribute, touch_primary, BrowserTextInput,
+    position_touch_control, set_attribute, touch_primary, BrowserTextInput, TextInputPosition,
 };
 
 use super::{
@@ -164,13 +164,14 @@ impl BrowserHistory {
 
     pub(super) fn position_inputs(
         &self,
-        mut search: Option<Rect>,
+        mut search: Option<TextInputPosition>,
+        editor: &EditableText,
         clear: Option<Rect>,
     ) -> Result<(), JsValue> {
         if let Some(clear) = clear {
             position_touch_control(&self.clear_search.button, clear)?;
             if let Some(search) = &mut search {
-                search.max.x = clear.min.x;
+                search.bounds.max.x = clear.min.x;
             }
         } else {
             set_attribute(
@@ -179,7 +180,7 @@ impl BrowserHistory {
                 "position:fixed;opacity:0;pointer-events:none",
             )?;
         }
-        self.search.position(search)
+        self.search.position(search, editor)
     }
 }
 

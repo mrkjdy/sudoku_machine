@@ -10,6 +10,23 @@ Feature: Edit the seed on the New Puzzle screen
     When I type "x"
     Then the seed field displays "example-seedx"
 
+  @browser
+  Scenario: Place the Seed caret only on a tap
+    Given the game is opened on a phone viewport of 390 by 844
+    When I choose New Puzzle
+    And I tap Seed in New Puzzle
+    Then the browser and game keep focus on Seed
+    When I type "example-seed"
+    Then the seed field displays "example-seed"
+    When I tap at the start of the Seed text
+    Then the Seed touch places the caret and prevents the browser default
+    When I type "x"
+    Then the seed field displays "xexample-seed"
+    When I drag away from and back to the start of the Seed text
+    Then the Seed touch leaves caret placement to the browser
+    When I hold at the start of the Seed text
+    Then the Seed touch leaves caret placement to the browser
+
   Scenario: Start a puzzle with a pasted seed edit
     Given the New Puzzle screen is open
     And I have entered the seed "example-seed"

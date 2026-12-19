@@ -547,6 +547,77 @@ impl GameBrowser {
         self.touch_at(x, y, &[]).await
     }
 
+    pub(super) async fn touch_seed_text(&self, gesture: &str) -> Result<()> {
+        let [x, y] = self
+            .driver
+            .execute(
+                r#"
+                    const input = document.getElementById('new-puzzle-seed');
+                    const rect = input.getBoundingClientRect();
+                    const x = Math.ceil(rect.left) + 2;
+                    const y = Math.floor(rect.top + rect.height / 2);
+                    if (document.elementFromPoint(x, y) !== input || document.activeElement !== input) {
+                        throw new Error('Expected a visible, focused Seed field');
+                    }
+                    if (arguments[0]) {
+                        // Suppress native scrolling so the drag still has a cancelable touchend.
+                        const preventScroll = event => event.preventDefault();
+                        input.addEventListener('touchmove', preventScroll, { passive: false });
+                        input.addEventListener('touchend', () => {
+                            input.removeEventListener('touchmove', preventScroll);
+                        }, { once: true });
+                    }
+                    input.setSelectionRange(input.value.length, input.value.length);
+                    window.seedTouchResult = null;
+                    const selection = () => [input.selectionStart, input.selectionEnd];
+                    let before;
+                    // Observe selection around the game's listener, before native default handling.
+                    input.addEventListener('touchend', () => { before = selection(); },
+                        { capture: true, once: true });
+                    input.addEventListener('touchend', event => {
+                        const after = selection();
+                        const preservesSelection = before[0] === after[0] && before[1] === after[1];
+                        window.seedTouchResult = {
+                            placesCaret: !preservesSelection && after[0] === 0 && after[1] === 0,
+                            preservesSelection,
+                            prevented: event.defaultPrevented,
+                            cancelable: event.cancelable,
+                            trusted: event.isTrusted,
+                        };
+                    }, { once: true });
+                    return [x, y];
+                "#,
+                vec![json!(gesture == "drag away from and back to")],
+            )
+            .await?
+            .convert::<[i64; 2]>()?;
+        match gesture {
+            "tap at" => self.touch_at(x, y, &[]).await,
+            "drag away from and back to" => self.touch_at(x, y, &[y - 30, y]).await,
+            "hold at" => {
+                self.touch_at_with_hold(x, y, &[], Duration::from_millis(700))
+                    .await
+            }
+            _ => Err(format!("Unknown Seed gesture: {gesture}").into()),
+        }
+    }
+
+    pub(super) async fn wait_for_seed_touch_result(&self, places_caret: bool) -> Result<()> {
+        wait_for_ui(
+            "effect of the Seed touch on the DOM selection",
+            json!({"placesCaret": places_caret, "preservesSelection": !places_caret,
+                "prevented": places_caret, "cancelable": true, "trusted": true}),
+            async || {
+                let result = self
+                    .driver
+                    .execute("return window.seedTouchResult;", vec![])
+                    .await?;
+                Ok(result.json().clone())
+            },
+        )
+        .await
+    }
+
     pub(super) async fn wait_for_text_focus(
         &self,
         id: &str,
@@ -749,6 +820,16 @@ impl GameBrowser {
     }
 
     async fn touch_at(&self, x: i64, y: i64, moves: &[i64]) -> Result<()> {
+        self.touch_at_with_hold(x, y, moves, Duration::ZERO).await
+    }
+
+    async fn touch_at_with_hold(
+        &self,
+        x: i64,
+        y: i64,
+        moves: &[i64],
+        hold: Duration,
+    ) -> Result<()> {
         let cdp = self.driver.cdp();
         cdp.send_raw(
             "Input.dispatchTouchEvent",
@@ -761,6 +842,9 @@ impl GameBrowser {
                 json!({"type": "touchMove", "touchPoints": [{"x": x, "y": y}]}),
             )
             .await?;
+        }
+        if !hold.is_zero() {
+            sleep(hold).await;
         }
         cdp.send_raw(
             "Input.dispatchTouchEvent",
