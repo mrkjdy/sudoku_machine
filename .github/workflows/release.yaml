@@ -17,7 +17,7 @@ jobs:
       release_tag: ${{ steps.release.outputs.releases_created == 'true' && fromJSON(steps.release.outputs.releases)[0].tag || '' }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           token: ${{ secrets.RELEASE_PLZ_TOKEN }}
@@ -29,7 +29,7 @@ jobs:
         uses: ./.github/actions/install-linux-dependencies
       - name: Run release-plz
         id: release
-        uses: release-plz/action@v0.5
+        uses: release-plz/action@v0.5.150
         with:
           command: release
         env:
@@ -93,7 +93,7 @@ jobs:
       PACKAGE_NAME: ${{ needs.build-packages.outputs.package_name }}
       RELEASE_TAG: ${{ needs.plan-release.outputs.release_tag }}
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v8.0.2
         with:
           path: packages
       - name: Stage release assets
@@ -136,13 +136,13 @@ jobs:
     env:
       package_name: ${{ needs.build-packages.outputs.package_name }}
     steps:
-      - uses: actions/configure-pages@v6
-      - uses: actions/download-artifact@v8
+      - uses: actions/configure-pages@v6.0.0
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: wasm
       - run: unzip "$package_name.zip" -d wasm-artifact
-      - uses: actions/upload-pages-artifact@v5
+      - uses: actions/upload-pages-artifact@v5.0.1
         with:
           path: wasm-artifact
       - id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@v5.0.1

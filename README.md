@@ -369,6 +369,10 @@ curl http://127.0.0.1:15702/ --json '{
 Input calls queue Bevy window events. Poll the snapshot for the expected UI
 state after submitting input.
 
+### GitHub Actions
+
+When changing workflows, follow the [action update and lockfile guide](.github/actions.md).
+
 ### Release versioning
 
 Sudoku Machine versions describe changes to the game. Use `feat:` for

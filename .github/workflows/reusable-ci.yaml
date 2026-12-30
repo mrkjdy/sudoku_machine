@@ -19,7 +19,7 @@ jobs:
       CARGO_TARGET_DIR: target/ci-native
     steps:
       - name: Checkout sources
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Install Rust toolchain
@@ -27,7 +27,7 @@ jobs:
         with:
           profile: minimal
           components: clippy,rustfmt
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           # Native integration restores this cache on the same runner image.
           shared-key: rust-ci-native
@@ -65,7 +65,7 @@ jobs:
       CARGO_TARGET_DIR: target/ci-wasm
     steps:
       - name: Checkout sources
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Install Rust toolchain
@@ -75,7 +75,7 @@ jobs:
           profile: minimal
           components: clippy
           targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: rust-ci-wasm
           workspaces: . -> ${{ env.CARGO_TARGET_DIR }}
@@ -98,13 +98,13 @@ jobs:
           printf 'chrome=%s\nwasm-bindgen=%s\n' "$chrome_version" "$wasm_bindgen_version" >> "$GITHUB_OUTPUT"
       - name: Cache wasm-bindgen test runner
         if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
-        uses: actions/cache@v6
+        uses: actions/cache@v6.1.0
         with:
           path: target/wasm-bindgen-cli/${{ steps.tools.outputs.wasm-bindgen }}
           key: wasm-bindgen-test-runner-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.wasm-bindgen }}-${{ hashFiles('rust-toolchain.toml') }}
       - name: Cache Chrome for Testing
         if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
-        uses: actions/cache@v6
+        uses: actions/cache@v6.1.0
         with:
           path: target/chrome-for-testing
           key: chrome-for-testing-rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.chrome }}
@@ -124,9 +124,11 @@ jobs:
     steps:
       - name: Checkout sources
         id: checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      - name: Verify GitHub Actions lockfile
+        uses: github/gh-actions-lock@verify/v0.5.1
       - name: Install Actionlint
         shell: bash
         env:
