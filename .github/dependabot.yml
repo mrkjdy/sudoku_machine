@@ -20,6 +20,8 @@ updates:
       time: "06:00"
       timezone: "America/New_York"
     open-pull-requests-limit: 10
+    allow:
+      - dependency-type: "all"
     cooldown:
       default-days: 7
     commit-message:
@@ -28,7 +30,7 @@ updates:
       # First match wins. Keep related crates together across all release types.
       bevy:
         applies-to: "version-updates"
-        patterns: ["bevy", "bevy_remote"]
+        patterns: ["bevy", "bevy_*"]
       wasm-bindgen:
         applies-to: "version-updates"
         patterns: ["wasm-bindgen*", "js-sys", "web-sys"]
@@ -42,9 +44,11 @@ updates:
         # Review accessibility, text layout and randomness changes individually.
         exclude-patterns:
           - "accesskit"
+          - "accesskit_*"
           - "parley"
+          - "parley_*"
           - "rand"
-          - "rand_seeder"
+          - "rand_*"
           - "fastrand"
           - "getrandom"
 
