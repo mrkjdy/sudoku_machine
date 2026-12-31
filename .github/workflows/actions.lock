@@ -10,7 +10,8 @@ workflows:
     '.github/workflows/presubmit-release-preview.yaml': []
     '.github/workflows/presubmit-title.yaml':
         - 'actions/checkout@v7.0.1'
-    '.github/workflows/presubmit.yaml': []
+    '.github/workflows/presubmit.yaml':
+        - 'actions/dependency-review-action@v5.0.1'
     '.github/workflows/release-pr.yaml':
         - 'actions/checkout@v7.0.1'
         - 'release-plz/action@v0.5.150'
@@ -57,6 +58,11 @@ dependencies:
         commit: 'sha1-45bfe0192ca1faeb007ade9deae92b16b8254a0d'
         owner_id: 44036562
         repo_id: 513659658
+    'actions/dependency-review-action@v5.0.1':
+        ref: 'v5.0.1'
+        commit: 'sha1-bbc44d14a204704ccc493733616cd1e93a0321ec'
+        owner_id: 44036562
+        repo_id: 476372928
     'actions/deploy-pages@v5.0.1':
         ref: 'v5.0.1'
         commit: 'sha1-368f82528645a54fb793d4d04e342629a3f51346'

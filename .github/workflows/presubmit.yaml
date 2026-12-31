@@ -3,6 +3,7 @@ name: Pre-submit
 on:
   pull_request:
     branches: [main]
+    types: [opened, reopened, synchronize, edited]
 
 concurrency:
   group: presubmit-${{ github.event.pull_request.number }}
@@ -15,3 +16,16 @@ jobs:
   checks:
     name: Checks
     uses: ./.github/workflows/reusable-ci.yaml
+
+  dependency-review:
+    name: Dependency review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Review dependency changes
+        uses: actions/dependency-review-action@v5.0.1
+        with:
+          fail-on-severity: moderate
+          fail-on-scopes: runtime, development, unknown
+          license-check: false
+          show-openssf-scorecard: false
