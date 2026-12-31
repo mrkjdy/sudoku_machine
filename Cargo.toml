@@ -55,6 +55,9 @@ tempfile = "3"
 bevy_remote = { version = "0.20", default-features = false, optional = true }
 getrandom = { version = "0.4", features = ["wasm_js"] }
 js-sys = { version = "0.3", optional = true }
+# Keep Parley aligned with bevy_text when upgrading Bevy. Browser caret placement
+# uses its editor's Layout and Generation types, which must come from the same
+# Parley version. bevy_text also enables Parley's std feature.
 parley = { version = "0.11", default-features = false }
 rexie = "0.6.2"
 wasm-bindgen = "0.2"
