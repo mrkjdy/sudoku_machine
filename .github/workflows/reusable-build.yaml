@@ -76,7 +76,7 @@ jobs:
           fi
 
       - name: Checkout sources
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
@@ -92,7 +92,7 @@ jobs:
         if: inputs.mode == 'package'
         uses: ./.github/actions/read-cargo-metadata
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: cargo-downloads
           cache-targets: false
@@ -149,7 +149,7 @@ jobs:
 
       - name: Upload package artifact
         if: inputs.mode == 'package'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           path: >-
             ${{ startsWith(env.artifact_name, 'macOS-')

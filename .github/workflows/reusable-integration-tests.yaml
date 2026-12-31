@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout sources
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Install Rust toolchain
@@ -25,14 +25,14 @@ jobs:
         with:
           profile: minimal
           targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: cargo-downloads
           cache-targets: false
           cache-bin: false
           cache-on-failure: true
       - name: Cache wasm-bindgen tools
-        uses: actions/cache@v6
+        uses: actions/cache@v6.1.0
         with:
           path: target/wasm-bindgen-cli
           key: wasm-bindgen-cli-integration-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
@@ -43,7 +43,7 @@ jobs:
           chrome_version="$(cargo xtask wasm info --json | jq -er '.chrome')"
           printf 'version=%s\n' "$chrome_version" >> "$GITHUB_OUTPUT"
       - name: Cache Chrome for Testing
-        uses: actions/cache@v6
+        uses: actions/cache@v6.1.0
         with:
           path: target/chrome-for-testing
           key: chrome-for-testing-rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.chrome.outputs.version }}
@@ -55,7 +55,7 @@ jobs:
         run: cargo test --locked -p xtask --test integration --features integration-tests -- --backend browser --concurrency 2
       - name: Upload browser screenshots
         if: ${{ failure() && steps.suite.outcome == 'failure' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: browser-integration-screenshots-${{ github.run_attempt }}
           path: target/browser-integration/**/*.png
@@ -70,12 +70,12 @@ jobs:
       CARGO_TARGET_DIR: target/ci-native
     steps:
       - name: Checkout sources
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Install Rust toolchain
         uses: ./.github/actions/install-rust-toolchain
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: rust-ci-native
           workspaces: . -> ${{ env.CARGO_TARGET_DIR }}
@@ -94,7 +94,7 @@ jobs:
         run: xvfb-run -a cargo intn
       - name: Upload native integration diagnostics
         if: ${{ failure() && steps.suite.outcome == 'failure' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: native-integration-diagnostics-${{ github.run_attempt }}
           path: target/native-integration/run-*/
