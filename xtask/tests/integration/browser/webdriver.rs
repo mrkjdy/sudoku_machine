@@ -13,6 +13,11 @@ use crate::game_ui::{
     UI_TIMEOUT,
 };
 
+enum PointerKind {
+    Mouse,
+    Touch,
+}
+
 #[derive(PartialEq)]
 struct TargetLocation {
     layout: TargetBounds,
@@ -813,8 +818,9 @@ impl GameBrowser {
         value: &Value,
         drag: bool,
     ) -> Result<()> {
-        let target = self.target_location(label, component, value).await?;
-        let (x, y) = target.viewport_center;
+        let (x, y) = self
+            .wait_for_target(label, component, value, PointerKind::Touch)
+            .await?;
         let moves = [y - 30, y];
         self.touch_at(x, y, if drag { &moves } else { &[] }).await
     }
@@ -1338,6 +1344,45 @@ impl GameBrowser {
         Ok(serde_json::from_value(tree["nodes"].take())?)
     }
 
+    async fn wait_for_target(
+        &self,
+        label: &str,
+        component: &str,
+        value: &Value,
+        pointer: PointerKind,
+    ) -> Result<(i64, i64)> {
+        let mut observed = "no BRP response".to_owned();
+        timeout(UI_TIMEOUT, async {
+            let mut previous = None;
+            loop {
+                match self.target_location(label, component, value).await {
+                    Ok(target) if previous.as_ref() == Some(&target) => {
+                        return Result::Ok(target.viewport_center);
+                    }
+                    Ok(target) => {
+                        observed = format!("bounds {}", target.layout.bounds);
+                        if matches!(pointer, PointerKind::Mouse) {
+                            let (x, y) = target.viewport_center;
+                            self.driver.action_chain().move_to(x, y).perform().await?;
+                        }
+                        previous = Some(target);
+                    }
+                    Err(error) => {
+                        observed = error.to_string();
+                        previous = None;
+                    }
+                }
+                // Confirm the same entity and position across layout updates. Only a
+                // mouse needs to hover first so Bevy can update its hover map.
+                sleep(POLL_INTERVAL).await;
+            }
+        })
+        .await
+        .map_err(|_| {
+            format!("Timed out waiting for stable {label:?} bounds. Observed {observed}")
+        })?
+    }
+
     async fn target_location(
         &self,
         label: &str,
@@ -1345,7 +1390,7 @@ impl GameBrowser {
         value: &Value,
     ) -> Result<TargetLocation> {
         let layout = self.target_bounds(label, component, value).await?;
-        let position = self
+        let [x, y, width, height]: [i64; 4] = self
             .driver
             .execute(
                 r#"
@@ -1355,15 +1400,27 @@ impl GameBrowser {
                     return [
                         Math.round(rect.left + (bounds.left + bounds.right) / 2 * rect.width / canvas.width),
                         Math.round(rect.top + (bounds.top + bounds.bottom) / 2 * rect.height / canvas.height),
+                        innerWidth, innerHeight,
                     ];
                 "#,
                 vec![layout.bounds.clone()],
             )
-            .await?;
+            .await?
+            .convert()?;
+
+        // Chrome can resize before Bevy publishes bounds for the new viewport.
+        // Wait for fresh coordinates instead of moving to an off-screen point.
+        if !(0..width).contains(&x) || !(0..height).contains(&y) {
+            return Err(format!(
+                "center ({x}, {y}) outside {width}x{height} viewport, bounds {}",
+                layout.bounds
+            )
+            .into());
+        }
 
         Ok(TargetLocation {
             layout,
-            viewport_center: position.convert()?,
+            viewport_center: (x, y),
         })
     }
 
@@ -1456,35 +1513,8 @@ impl Game for GameBrowser {
     }
 
     async fn click_target(&self, label: &str, component: &str, value: Value) -> Result<()> {
-        let mut observed = "no BRP response".to_owned();
-        timeout(UI_TIMEOUT, async {
-            let mut hovered = None;
-            loop {
-                match self.target_location(label, component, &value).await {
-                    Ok(target) if hovered.as_ref() == Some(&target) => {
-                        return Result::Ok(());
-                    }
-                    Ok(target) => {
-                        observed = format!("bounds {}", target.layout.bounds);
-                        let (x, y) = target.viewport_center;
-                        self.driver.action_chain().move_to(x, y).perform().await?;
-                        hovered = Some(target);
-                    }
-                    Err(error) => {
-                        observed = error.to_string();
-                        hovered = None;
-                    }
-                }
-                // Let Bevy update its hover map, then confirm the pointer is still over
-                // the same target at the same location before pressing.
-                sleep(POLL_INTERVAL).await;
-            }
-        })
-        .await
-        .map_err(|_| {
-            format!("Timed out waiting for stable {label:?} bounds. Observed {observed}")
-        })??;
-
+        self.wait_for_target(label, component, &value, PointerKind::Mouse)
+            .await?;
         self.driver.action_chain().click().perform().await?;
         Ok(())
     }
