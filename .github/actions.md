@@ -1,11 +1,32 @@
-# Updating GitHub Actions
+# GitHub Actions
+
+## Dependency review
+
+The [pre-submit workflow](workflows/presubmit.yaml) runs **Dependency review**
+on every PR to `main`, including Dependabot updates. It blocks newly introduced
+moderate, high and critical vulnerabilities across all dependency scopes,
+including transitive crates in `Cargo.lock`. Unchanged dependencies with
+existing advisories do not block the PR.
+
+Open the failed check's **Vulnerabilities** log group or the workflow summary
+for the package, version, severity and advisory link. For a transitive crate,
+run `cargo tree --locked --workspace --target all -i name@version` with the
+reported crate and version to find what pulls it in. Update the crate or its
+parent to a patched version, or revert the change. Push the updated lockfile
+to rerun the check.
+
+Require **Dependency review** from GitHub Actions in the `main` branch ruleset
+after the check first passes. Keep the job name stable and avoid path or
+label filters so every PR can satisfy the rule.
+
+## Updating actions
 
 Use full release tags in workflow steps so Dependabot can propose patch and
 minor updates. Review the upstream release and the changes from the previous
 commit, including any actions called by composite actions. Check that the
 [lockfile](workflows/actions.lock) changes in the same PR as the workflow.
 
-## Version rules
+### Version rules
 
 The [version check](scripts/check_action_versions.py) reads workflow and
 local composite YAML. For external steps, use a stable three-part release
@@ -21,7 +42,7 @@ need no version.
 Run `python3 .github/scripts/check_action_versions.py` locally with PyYAML
 installed. CI uses the Ubuntu runner's system Python.
 
-## Regenerate and verify
+### Regenerate and verify
 
 Install the [GitHub CLI extension](https://github.com/github/gh-actions-lock)
 once with `gh extension install github/gh-actions-lock`. From the repository
@@ -46,7 +67,7 @@ if the move is unexplained. For an intentional move, run
 `gh actions-lock --relock`, review every changed pin and verify again.
 Never automate acceptance of moved tags or edit pins by hand.
 
-## Local actions
+### Local actions
 
 The four [local composites](actions/) use only `run:` steps. Keep their
 `./` paths so the toolchain, Cargo metadata and packaging scripts come from
@@ -56,7 +77,7 @@ that it cannot follow these paths. Before adding a nested `uses:`, review
 The `$/` form loads the action from the workflow commit and is rejected by
 Actionlint 1.7.12. Keep reusable workflow calls under `./.github/workflows/`.
 
-## Repository policy
+### Repository policy
 
 Track rollout in [#333](https://github.com/mrkjdy/sudoku_machine/issues/333).
 Once all workflows pass on `main`, require the **Checks / GitHub** status

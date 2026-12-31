@@ -371,7 +371,8 @@ state after submitting input.
 
 ### GitHub Actions
 
-When changing workflows, follow the [action update and lockfile guide](.github/actions.md).
+See [Dependency review](.github/actions.md#dependency-review) to investigate a failed check.
+When changing workflows, follow the [action update and lockfile guide](.github/actions.md#updating-actions).
 
 ### Release versioning
 
