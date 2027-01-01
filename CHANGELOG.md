@@ -6,6 +6,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 Game versions follow the [release versioning policy](README.md#release-versioning).
 
 
+## [0.5.1](https://github.com/mrkjdy/sudoku_machine/compare/sudoku_machine-v0.5.0...sudoku_machine-v0.5.1) - 2027-01-01
+
+### Other
+
+- *(deps)* bump fearless_simd from 1.3.0 to 1.4.0 ([#365](https://github.com/mrkjdy/sudoku_machine/pull/365))
+- *(deps)* bump uuid from 1.29.3 to 1.30.0 ([#364](https://github.com/mrkjdy/sudoku_machine/pull/364))
+- *(deps)* bump skrifa from 0.44.0 to 0.50.0 ([#363](https://github.com/mrkjdy/sudoku_machine/pull/363))
+- *(deps)* bump unicode-segmentation from 1.13.3 to 1.14.0 ([#362](https://github.com/mrkjdy/sudoku_machine/pull/362))
+- *(deps)* bump async-task from 4.7.1 to 4.8.0 ([#361](https://github.com/mrkjdy/sudoku_machine/pull/361))
+- *(deps)* bump zbus from 5.19.0 to 5.19.3 ([#359](https://github.com/mrkjdy/sudoku_machine/pull/359))
+- *(deps)* bump moxcms from 0.8.1 to 0.8.2 ([#358](https://github.com/mrkjdy/sudoku_machine/pull/358))
+- *(deps)* bump smallvec from 1.16.7 to 1.16.8 ([#357](https://github.com/mrkjdy/sudoku_machine/pull/357))
+- *(deps)* bump pastey from 0.2.3 to 0.2.4 in the patches group ([#356](https://github.com/mrkjdy/sudoku_machine/pull/356))
+- *(deps)* explain why Parley must stay aligned with Bevy ([#355](https://github.com/mrkjdy/sudoku_machine/pull/355))
+- review dependency vulnerabilities on pull requests to main ([#354](https://github.com/mrkjdy/sudoku_machine/pull/354))
+- *(deps)* bump async-io from 2.6.0 to 2.7.0 ([#351](https://github.com/mrkjdy/sudoku_machine/pull/351))
+- *(deps)* bump async-fs from 2.2.0 to 2.3.0 ([#350](https://github.com/mrkjdy/sudoku_machine/pull/350))
+- *(deps)* bump tokio from 1.54.2 to 1.55.0 ([#349](https://github.com/mrkjdy/sudoku_machine/pull/349))
+- *(deps)* bump polling from 3.11.0 to 3.12.0 ([#348](https://github.com/mrkjdy/sudoku_machine/pull/348))
+- *(deps)* bump async-process from 2.5.0 to 2.6.0 ([#347](https://github.com/mrkjdy/sudoku_machine/pull/347))
+- *(deps)* bump indexmap from 2.14.2 to 2.15.0 ([#346](https://github.com/mrkjdy/sudoku_machine/pull/346))
+- *(deps)* bump futures-lite from 2.6.1 to 2.7.0 ([#345](https://github.com/mrkjdy/sudoku_machine/pull/345))
+- *(deps)* bump cc from 1.12.0 to 1.15.0 ([#344](https://github.com/mrkjdy/sudoku_machine/pull/344))
+- *(deps)* bump http from 1.5.0 to 1.6.0 ([#343](https://github.com/mrkjdy/sudoku_machine/pull/343))
+- *(deps)* bump the patches group with 51 updates ([#342](https://github.com/mrkjdy/sudoku_machine/pull/342))
+- *(deps)* bump rust-toolchain from 1.100 to 1.101 ([#338](https://github.com/mrkjdy/sudoku_machine/pull/338))
+- lock GitHub Actions dependencies and verify workflow coverage ([#337](https://github.com/mrkjdy/sudoku_machine/pull/337))
+- *(deps)* group routine Dependabot updates and check Cargo every weekday ([#336](https://github.com/mrkjdy/sudoku_machine/pull/336))
+- *(deps)* bump tracing from 0.1.44 to 0.1.45 ([#330](https://github.com/mrkjdy/sudoku_machine/pull/330))
+- *(deps)* bump serde from 1.0.229 to 1.0.230 ([#329](https://github.com/mrkjdy/sudoku_machine/pull/329))
+- *(deps)* bump serde_json from 1.0.156 to 1.0.157 ([#328](https://github.com/mrkjdy/sudoku_machine/pull/328))
+- *(deps)* bump tracing-subscriber from 0.3.23 to 0.3.24 ([#327](https://github.com/mrkjdy/sudoku_machine/pull/327))
+- *(deps)* bump indoc from 2.0.8 to 2.0.9 ([#326](https://github.com/mrkjdy/sudoku_machine/pull/326))
+
 ## [0.5.0](https://github.com/mrkjdy/sudoku_machine/compare/sudoku_machine-v0.4.0...sudoku_machine-v0.5.0) - 2026-12-19
 
 ### Added
